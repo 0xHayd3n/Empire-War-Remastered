@@ -139,7 +139,7 @@ try {
   update();
   dependencies();
   // A clean revision can safely reuse its own server. Dirty previews get a new instance.
-  const id = hash(root, git('rev-parse', 'HEAD'), dirty() ? randomUUID() : 'clean');
+  const id = hash(root, git('rev-parse', 'HEAD'), process.env.SWR_GAME || '', process.env.SWR_UNIVERSAL_LIBRARY || '', dirty() ? randomUUID() : 'clean');
   const result = await start(first, id);
   console.log(`${result.reused ? 'Reusing' : 'Launched'} Universal Nightly: ${result.url}`);
   if (result.log) console.log(`Server log: ${result.log}`);

@@ -9,7 +9,7 @@ The sibling classic edition is not the Nightly upload source.
 
 ## Launch from the coding chat
 
-Open your Nightly checkout in T3/Pi and say **“Update and launch Nightly”**, or use `/skill:launch-nightly`. If the skill was just installed, reopen the project (or use `/reload` in Pi).
+Open your Nightly checkout in T3/Pi and say **“Update and launch Nightly”**, or use `/skill:launch-nightly`. If the skill was just added, reopen the project (or use `/reload` in Pi). Pi loads project skills only after you trust the checkout.
 
 The launcher fast-forwards a clean checkout and starts Universal. With local edits or diverged commits, it launches your local version without merging. It leaves other servers running and may use a different port; browser saves and settings stay on their original port. It never pushes or releases anything. You still need your local Gold Pack installation.
 

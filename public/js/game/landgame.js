@@ -7,6 +7,7 @@ import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlaye
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
+import { paintPortraitBadge } from './portraitbadge.js';
 import { prepareDetachments } from './skirmishdetachments.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
@@ -170,12 +171,12 @@ import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import { executeLand } from './landcommands.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './netgame.js';
+import { toggleTacticalPause, showPauseView, mountPauseView } from './pauseview.js';
 import { unitHash } from './desyncreport.js';
 import { ticker } from '../net.js';
 import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen } from './loadscreen.js';
-import { showSplash, battleDestination } from '../splash.js';
 import { pressed, held, bothButtonsRotate, keysOf, keyName } from './keybinds.js';
 import { battleMessage } from './battlemessages.js';
 import { viewOptions as prefs, tacticalWheel, landZoomStep, showUnitVitals } from './viewpreferences.js';
@@ -391,6 +392,7 @@ export class LandGame {
   }
 
   dispose() {
+    this.pauseView?.close();
     clearSkyAtlas();
     this.world?.weaponCasts?.dispose();
     this.closeShadow?.dispose();
@@ -469,9 +471,8 @@ export class LandGame {
   message(text, cls, color, life) {
     this.say(text, cls, color, life);
   }
-  togglePause() {
-    if (this.lock) this.lock.togglePause();
-    else this.paused = !this.paused;
+  togglePause(manual = true) {
+    toggleTacticalPause(this,manual);
   }
   setSpeed(s) {
     if (this.lock) {
@@ -644,6 +645,7 @@ export class LandGame {
     await Promise.all(this.freeStoreJobs || []);
     this.speed = 1;
     this.lock = new Lockstep(this, this.setup.net);
+    this.lock.onPause = on => showPauseView(this,on);
     this.progress('Waiting for the other players', 1);
     await this.lock.ready();
     if (globalThis.autofireDefault) this.command({ c: 'autofire', on: true });
@@ -712,14 +714,25 @@ export class LandGame {
   }
 
   async start() {
-    const P = this.progress,
-      setup = this.setup;
-    await prepareDetachments(setup);
     $('lobby').classList.add('hidden');
-    const finishSplash = !setup.attract && showSplash(setup.restore ? 'save' : 'land', battleDestination(setup));
+    const briefing = this.setup.attract ? null : showLoadScreen({ setup: this.setup, land: true });
+    try {
+      await this.loadBattle(briefing);
+    } catch (error) {
+      briefing?.close();
+      throw error;
+    }
+  }
+
+  async loadBattle(briefing) {
+    const P = this.progress, setup = this.setup;
+    await prepareDetachments(setup);
     if (setup.attract) document.body.classList.add('attract', 'hud-hidden');
     P('Loading map', 0);
-    const map = (this.map = await loadMap(setup.mapFile));
+    const readingMap = loadMap(setup.mapFile);
+    const landTables = loadLandTables().catch(() => null);
+    const map = (this.map = await readingMap);
+    briefing?.setMap(map);
     stagePlanetSkirmish(map, setup);
     ensureMissionPlayers(setup, map);
     applySetupLiveries(setup);
@@ -730,10 +743,6 @@ export class LandGame {
       const [{reviewedEndor},{edition}]=await Promise.all([import('../forestfloor.js'),import('../edition.js')]);
       const i=map.environments?.findIndex(e=>e.name==='Noon_Rain' && e.weather?.toUpperCase()==='RAIN_RANDOM');
       if(i>=0 && reviewedEndor(edition(),await mapSourceDigest(map))){map.environment=map.environments[i];map.activeEnvironment=i;}
-    }
-    if (finishSplash) {
-      showLoadScreen({ setup, map, land: true });
-      finishSplash();
     }
     this.teams = this.players.map(p => p.team);
     this.factions = this.players.map(p => p.skirmishFaction || setup.teamFactions[p.team]);
@@ -785,7 +794,7 @@ export class LandGame {
       )
     ];
     const [ground, tables, brains] = await Promise.all([
-      buildTerrain(t, map, this.gpuOn ? this.gpu : renderer, this.life.signal), loadLandTables().catch(() => null),
+      buildTerrain(t, map, this.gpuOn ? this.gpu : renderer, this.life.signal), landTables,
       Promise.all(this.factions.map(f => db.faction(f)?.detachment ? null : loadBrain(f).catch(() => null))),
       this.applyEnvironment(env), loadBlobMaterials().catch(() => null),
       loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e)), loadClashes().catch(() => null)
@@ -1487,10 +1496,10 @@ export class LandGame {
     if (this.scripts && !setup.net && this.netRole !== 'client' && !q.has('nowarm') && !this.savedScripts)
       await this.scripts.host.settle().catch(e => console.warn('scripts settle', e));
     if (!q.has('nowarm')) await this.warmFrames().catch(e => console.warn('warm frames', e));
-    if (finishSplash) finishSplash();
     $('loading').classList.add('hidden');
     this.bench?.restart();
     this.last = performance.now();
+    mountPauseView(this);
     this.frame(this.last);
     if (this.renderer.isMirror) await this.renderer.idle();
     await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
@@ -3354,6 +3363,7 @@ export class LandGame {
   }
 
   frame(now) {
+    this.pauseView?.sync();
     if (this.modeSuspended) return;
     if (!this.warming) requestAnimationFrame(this.frame);
     const raw = this.last === undefined ? 0 : now - this.last,
@@ -3463,7 +3473,7 @@ export class LandGame {
     this.vehicleWrecks?.step(this.over && !this.paused && !this.menus.open ? real : dt, w.units);
     this.crushedRemains?.step(dt);
     this.infantryBlast?.step(dt);
-    this.ui.drawRadar();
+    this.ui.drawRadar(now);
     this.fogFade(real);
     if (w.interp) {
       w.lerpIn((this.acc || 0) / LAND_TICK);
@@ -5409,7 +5419,7 @@ export class LandGame {
           hp += m.health;
           max += m.maxHealth;
         }
-      add(q.members.length > 1 ? q : u, { u, rect: own, f: max ? hp / max : 0 });
+      add(q.members.length > 1 ? q : u, { u, type: iconOf(q.type) ? q.type : u.type, rect: own, f: max ? hp / max : 0 });
     }
     for (const [host, list] of groups) {
       let x = 0,
@@ -5438,7 +5448,7 @@ export class LandGame {
       }
       const s = at(x, y, z + top * 2.2 + 4);
       if (!s) continue;
-      list.forEach(({ u, rect, f: hp }, i) => {
+      list.forEach(({ u, type = u.type, rect, f: hp }, i) => {
         const cx = s[0] - ((list.length - 1) * step) / 2 + i * step,
           cy = s[1] - size / 2 - 8;
         const selected = !!u.squad?.selected && u.side === me,
@@ -5449,6 +5459,7 @@ export class LandGame {
         g.fillStyle = 'rgba(4,10,20,0.55)';
         g.fillRect(ix, iy, size, size);
         g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, ix, iy, size, size);
+        paintPortraitBadge(g, type, ix, iy, size);
         g.strokeStyle = col;
         g.lineWidth = selected ? 2.5 : 1.75;
         g.beginPath();

@@ -1,3 +1,4 @@
+import { markAtlasImage } from './portraitbadge.js';
 import { armoryPreview, saveArmoryPreview } from './armorypreference.js';
 import {menuMotion} from './menumotion.js';
 import { fetchPart } from '../vfs.js';
@@ -162,6 +163,7 @@ class ArmoryStage extends HTMLElement {
     delete this.surface.dataset.drag;
     this.present(false);
     this.icon.hidden = !unit?.portrait;
+    markAtlasImage(this.icon, unit?.type, unit?.iconName);
     if (unit?.portrait) {
       this.icon.alt = `Command portrait of ${unit.label}`;
       this.icon.src = unit.portrait;

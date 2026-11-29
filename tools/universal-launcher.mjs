@@ -62,6 +62,7 @@ export async function serveUniversal(
           eras,
           atlas,
           workshop,
+          portraitHome: home,
           profileId: id
         })
       );

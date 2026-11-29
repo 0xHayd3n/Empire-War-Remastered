@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { instantForces, packArmy, unpackArmy } from '../public/js/game/instantforces.js';
 import { COMBAT_KIT, guestRefs } from '../public/js/game/tacticalroster.js';
 import { db, ObjType, guestObjects } from '../public/js/gamedata.js';
+import { portraitClass } from '../public/js/game/portraitclass.js';
 import { prepareDetachments } from '../public/js/game/skirmishdetachments.js';
 
 const faction = 'Rebel',
@@ -35,11 +36,11 @@ globalThis.fetch = async url => {
     domain,
     combatSchema: schema,
     roster: [
-      { name: 'Wing', members: ['Fighter'], cost: 60 },
-      { name: 'Cruiser', body: 'Cruiser', members: [], cost: 90 }
+      { name: 'Wing', portraitClass: 'interceptor:3', members: ['Fighter'], cost: 60 },
+      { name: 'Cruiser', portraitClass: 'carrier', body: 'Cruiser', members: [], cost: 90 }
     ],
     defs: {
-      Fighter: { tag: 'SpaceUnit', props: { ship_class: 'Fighter' } },
+      Fighter: { tag: 'SpaceUnit', portraitClass: 'interceptor:3', props: { ship_class: 'Fighter' } },
       Cruiser: { tag: 'SpaceUnit', props: { ship_class: 'Corvette' } },
       Retired: { tag: 'SpaceUnit', props: {} }
     },
@@ -59,6 +60,7 @@ assert.deepEqual(
     [value + '__Cruiser', 90, 3]
   ]
 );
+assert.deepEqual(kits.roster(value).map(r => r.portraitClass), ['interceptor:3','carrier']);
 await kits.load('land', value);
 assert.deepEqual(kits.ground(value), [value + '__GROUP__Wing', value + '__GROUP__Cruiser']);
 assert.deepEqual(
@@ -88,6 +90,8 @@ const saved = {
 await assert.rejects(prepareDetachments(saved), /not provided/);
 await prepareDetachments({ ...saved, restore: {} });
 assert(db.type(old));
+for (const [id,expected] of [['GROUP__Wing','interceptor:3'],['Fighter','interceptor:3'],['Cruiser','carrier']])
+  assert.equal(portraitClass(db.type(value + '__' + id)),expected);
 assert(!db.faction(value).detachment.roster.includes(old));
 await assert.rejects(prepareDetachments(saved), /not provided/); // even after installation was cached
 const army = ['ship', 'ship', 'wing', 'ship'];

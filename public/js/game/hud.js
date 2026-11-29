@@ -1,3 +1,5 @@
+import { markPortrait, portraitClassLabel } from './portraitbadge.js';
+import { CommandDeck } from './commanddeck.js';
 import { reserveCards, reserveSignature, wireReserveCard } from './reservecards.js';
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
@@ -440,8 +442,18 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+import { faceplateParts } from './faceplateparts.js';
+import {mountElementGeometry} from './elementgeometry.js';
 export class CommandBar {
-  constructor(game, ui, data) {
+  // Artwork-only view: same shell, layers and painter, without installing a HUD,
+  // registering hotkeys or constructing a game.
+  static artwork(root, data, factionName) {
+    return Object.assign(Object.create(CommandBar.prototype), {
+      root, comps: data.comps, shell: data.shell, skin: data.skins?.get(factionName.toUpperCase()),
+      player: { factionName }, scale: 1, readouts: {}, slots: [], queueSlots: [], heroBars: {}
+    });
+  }
+  constructor(game, ui, data, mode = 'space') {
     this.game = game;
     this.ui = ui;
     this.world = game.world;
@@ -476,14 +488,19 @@ export class CommandBar {
     }
     this.reinforceOpen = false;
     this.scale = Math.min(innerHeight / 768, innerWidth / 1024);
+    this.unmountGeometry=mountElementGeometry(mode);
     this.build();
     this.makePadMenu();
     this.resize();
+    this.commandDeck = new CommandDeck(this, mode);
     this.onResize = () => this.resize();
     addEventListener('resize', this.onResize);
   }
 
   destroy() {
+    this.unmountGeometry?.();
+    this.disposeFaceplateLayout?.();
+    this.commandDeck?.restore();
     if (tipBar === this) tipBar = null;
     const mm = document.getElementById('minimap');
     if (mm && this.minimapHome) {
@@ -539,6 +556,7 @@ export class CommandBar {
     const s = Math.min(innerHeight / 768, innerWidth / 1024);
     this.scale = s;
     this.root.style.transform = `scale(${s})`;
+    this.commandDeck?.resize();
     const win = document.getElementById('reinforceWin'),
       side = document.getElementById('sidebar');
     win.style.transform = side.style.transform = `scale(${s})`;
@@ -677,6 +695,7 @@ export class CommandBar {
           .split(/\s+/)[0]
       : '';
     b.title = title || (tipId && db.t(tipId)) || '';
+    if (!this.game) return b;
     b.onmouseenter = () => {
       if (!b.classList.contains('dis')) this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
     };
@@ -763,7 +782,7 @@ export class CommandBar {
     return t;
   }
 
-  async drawFaceplate({ exclude = [], splitTop = false } = {}) {
+  async drawFaceplate({ exclude = [], splitTop = false, still = false } = {}) {
     const f = this.player.factionName.toUpperCase();
     const altOf = n => {
       const m = /_ALT(\d+)$/.exec(n);
@@ -790,8 +809,9 @@ export class CommandBar {
     g.imageSmoothingQuality = 'high';
     const images = new Map();
     for (const mesh of pick) images.set(mesh, await loadTextureCanvas(this.skinTexture(mesh.texture)).catch(() => null));
+    if(!cv.isConnected)return;
     const toPlate = (x, y) => [x * k, (H - y) * k];
-    const paintMesh = (ctx, mesh, shift = null) => {
+    const paintMesh = (ctx, mesh, shift = null, map = toPlate) => {
       const img = images.get(mesh);
       if (!img) return;
       const shade = meshShade(mesh),
@@ -799,7 +819,7 @@ export class CommandBar {
         moved = shift ? { ...mesh, verts: mesh.verts.map(v => ({ ...v, u: v.u + shift[0], v: v.v + shift[1] })) } : mesh;
       ctx.save();
       if (shade.additive) ctx.globalCompositeOperation = 'lighter';
-      drawMesh(ctx, art, moved, toPlate);
+      drawMesh(ctx, art, moved, map);
       ctx.restore();
     };
     for (const mesh of pick) paintMesh(g, mesh);
@@ -817,6 +837,11 @@ export class CommandBar {
         }
     } catch {}
     this.solid = { W, H, C, mw, mh, mask, cut: mh, topH: 0, contentW: Math.max(0, ...pick.map(m => m.rect.x + m.rect.w)) };
+    if (still) {
+      if (splitTop) this.splitTopPlate(cv, g, k);
+      return [...images.values()].some(Boolean);
+    }
+    const detached=new Map();
     const scrolling = pick.filter(m => meshShade(m).scroll && images.get(m));
     this.scrollLayer?.remove();
     this.scrollLayer = null;
@@ -846,7 +871,8 @@ export class CommandBar {
         lg.clearRect(0, 0, layer.width, layer.height);
         for (const mesh of scrolling) {
           const r = meshShade(mesh).scroll;
-          paintMesh(lg, mesh, [(t * r[0]) % 1, (t * r[1]) % 1]);
+          const shift=[(t * r[0]) % 1, (t * r[1]) % 1], part=detached.get(mesh);
+          if(part)part.draw(shift);else paintMesh(lg, mesh, shift);
         }
       };
       this.scrollFrame = requestAnimationFrame(tick);
@@ -854,6 +880,8 @@ export class CommandBar {
     this.plateTop?.remove();
     this.plateTop = null;
     if (splitTop) this.splitTopPlate(cv, g, k);
+    this.disposeFaceplateLayout?.();
+    this.disposeFaceplateLayout=faceplateParts(this,{pick,images,paintMesh,scrolling,detached,k,cv,g});
   }
 
   splitTopPlate(cv, g, k) {
@@ -1314,8 +1342,7 @@ export class CommandBar {
         .list(k)
         .map(n => db.type(n))
         .filter(Boolean)
-        .map(t => iconUrl(iconNameFor(t)))
-        .filter(Boolean)
+        .filter(t => iconUrl(iconNameFor(t)))
         .slice(0, 3);
     const good = icons('Encyclopedia_Good_Against'),
       bad = icons('Encyclopedia_Vulnerable_To');
@@ -1337,12 +1364,20 @@ export class CommandBar {
     const q = sel => box.querySelector(sel);
     q('.etop').style.backgroundImage = css(iconUrl('e_topbar.tga'));
     q('.eicon').style.backgroundImage = css(iconUrl(iconNameFor(type)));
+    markPortrait(q('.eicon'), type);
     q('.etop b').textContent = flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name;
     q('.epop').textContent = pop ? String(Math.abs(pop)) : '';
     q('.epop').classList.toggle('adds', pop > 0);
     q('.ecost').textContent = builder ? String(cost) : '';
     q('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
     q('.eclass span').textContent = cls;
+    const classLabel = portraitClassLabel(type);
+    if (classLabel && classLabel.toLowerCase() !== cls?.trim().toLowerCase()) {
+      const detail = document.createElement('div');
+      detail.className = 'portrait-word-detail';
+      detail.textContent = `Class: ${classLabel}`;
+      q('.eline').after(detail);
+    }
     for (const a of abil) {
       const i = document.createElement('i');
       i.style.backgroundImage = `${css(abilityIcon(a.kind, a.icon))}, ${css(this.tex('special_button_00', 'Blank_Texture_Name'))}`;
@@ -1357,9 +1392,10 @@ export class CommandBar {
       d.querySelector('em').textContent = label;
       const f = d.querySelector('.eframe');
       f.style.setProperty('--frame', css(iconUrl('e_against_frame.tga')));
-      for (const url of list) {
+      for (const t of list) {
         const i = document.createElement('i');
-        i.style.backgroundImage = css(url);
+        i.style.backgroundImage = css(iconUrl(iconNameFor(t)));
+        markPortrait(i, t);
         f.appendChild(i);
       }
     };
@@ -1581,7 +1617,9 @@ export class CommandBar {
         const t = opts[i] || null;
         b.type = t;
         b.el.classList.toggle('on', !!t);
-        b.el.querySelector('.ic').style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
+        const icon = b.el.querySelector('.ic');
+        icon.style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
+        markPortrait(icon, t);
         b.el.querySelector('.cost').textContent = t ? buildCost(t) : '';
       });
     }
@@ -1663,6 +1701,7 @@ export class CommandBar {
         s.el.classList.toggle('build', !!(it && it.build));
         const ic = s.el.querySelector('.ic');
         ic.style.backgroundImage = type ? css(iconUrl(iconNameFor(type))) : 'none';
+        markPortrait(ic, type);
         let tint = s.el.querySelector('.tint');
         if (it && it.held) {
           if (!tint) {
@@ -1847,6 +1886,7 @@ export class CommandBar {
       q.style.display = x ? '' : 'none';
       if (!x) return;
       const url = iconUrl(iconNameFor(x.it.type));
+      markPortrait(q.firstElementChild, x.it.type);
       if (q._url !== url) {
         q._url = url;
         q.querySelector('.ic').style.backgroundImage = css(url);
@@ -1952,6 +1992,18 @@ export class CommandBar {
     this.ui.select([h.e], ev.shiftKey);
   }
 
+  heroHover(slot) {
+    this.heroTipSlot = slot;
+    if (slot) {
+      const { e, type } = slot._h;
+      this.tipOn('hero' + e.id, type);
+      this.heroTarget = this.tipTarget;
+    } else {
+      if (this.heroTarget && this.tipTarget === this.heroTarget) this.hideInfo();
+      this.heroTarget = null;
+    }
+  }
+
   heroFocus(h) {
     this.ui.r.rig.x = h.e.x;
     this.ui.r.rig.y = h.e.y;
@@ -1964,6 +2016,8 @@ export class CommandBar {
     const sig = list.map(h => h.e.id).join();
     if (sig !== bar.sig) {
       bar.sig = sig;
+      // Removing a hovered portrait does not dispatch mouseleave (Marschitect, 95969cd).
+      if (this.heroTipSlot && bar.el.contains(this.heroTipSlot)) this.heroHover(null);
       bar.el.replaceChildren();
       bar.el.style.display = list.length ? '' : 'none';
       if (!list.length) return;
@@ -2010,20 +2064,26 @@ export class CommandBar {
         const [ring, face, over, hp] = d.children;
         const inset = ((1 - scale) / 2) * 100;
         face.style.cssText = `inset:${inset}%;background-image:${css(iconUrl(iconNameFor(h.type)))}`;
+        markPortrait(face, h.type);
         ring.style.backgroundImage = css(this.tex(id, 'Blank_Texture_Name'));
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
-        d.title = db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' ');
-        if (good && h.e.player === this.player) {
+        d.setAttribute('aria-label', db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' '));
+        const own = good && h.e.player === this.player;
+        d.onmouseenter = () => {
+          if (own) this.game.audio.play(this.comp(id).val('Mouse_Over_SFX'));
+          this.heroHover(d);
+        };
+        d.onmouseleave = () => { if (this.heroTipSlot === d) this.heroHover(null); };
+        d.onmousedown = ev => ev.stopPropagation();
+        if (own) {
           const c = this.comp(id);
-          d.onmouseenter = () => this.game.audio.play(c.val('Mouse_Over_SFX'));
           d.onclick = ev => {
             ev.stopPropagation();
             this.game.audio.play(c.val('Click_SFX'));
             this.heroClick(d._h, ev);
           };
           d.ondblclick = () => this.heroFocus(d._h);
-          d.onmousedown = ev => ev.stopPropagation();
         }
         d._h = h;
         bar.el.appendChild(d);
@@ -2058,6 +2118,7 @@ export class CommandBar {
       return;
     }
     this.reinSig = sig;
+    const opening = this.reinforceOpen && win.classList.contains('hidden');
     win.classList.toggle('hidden', !this.reinforceOpen);
     if (!this.reinforceOpen) return;
     win.replaceChildren();
@@ -2106,6 +2167,7 @@ export class CommandBar {
       s.style.backgroundImage = css(iconUrl(iconNameFor(t)));
       s.style.setProperty('--over', css(iconAdditiveUrl('i_button_unit_frame_select.tga')));
       s.innerHTML = `<span>${n > 1 ? n : ''}</span>`;
+      markPortrait(s, t);
       const tip = 'rein' + i;
       s.onmouseenter = () => this.tipOn(tip, t, null, card.detail);
       wireReserveCard(s, card, this.ui, this, db.t(t.str('Text_ID')) || t.name, () => this.hideInfo());
@@ -2115,10 +2177,19 @@ export class CommandBar {
     close.style.setProperty('--icon', css(iconUrl('i_reinforcement_button.tga')));
     close.style.setProperty('--over', css(iconUrl('i_reinforcement_button_mouse_over.tga')));
     close.textContent = db.t('TEXT_BUTTON_CLOSE') || 'CLOSE';
+    close.setAttribute('role', 'button');
+    close.tabIndex = 0;
+    close.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) close.click();
+    };
     close.onclick = () => {
       this.reinforceOpen = false;
       this.reinSig = '';
       this.refresh();
     };
+    if (opening) this.commandDeck?.revealReserves();
   }
 }

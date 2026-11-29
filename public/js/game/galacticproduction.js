@@ -391,17 +391,16 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null) {
   if (!hasStructures(p, owner, type)) return 'Requires a special structure';
   if (!hasOrbiting(g, p, owner, type)) return 'Requires an orbiting unit';
   if (strategic) {
-    const jobs = ['ground structure', 'orbital structure'].includes(force) ? (snap ? snap.jobs : queued(g, owner)) : [];
+    // Player queue entries have no planet field; their containing queue identifies the planet.
+    const reserved = kind => (p.production?.[kind] || []).filter(q => q.owner === owner && forceKind(q.type) === force).length;
     if (
       force === 'ground structure' &&
-      p.groundStructures.length + jobs.filter(q => q.planet === p.index && forceKind(q.type) === 'ground structure').length >=
-        p.type.num('Special_Structures_Land', 3)
+      p.groundStructures.length + reserved('ground') >= (p.structureSlots ?? p.type.num('Special_Structures_Land', 3))
     )
       return 'No ground structure slots';
     if (
       force === 'orbital structure' &&
-      p.orbitalStructures.length + jobs.filter(q => q.planet === p.index && forceKind(q.type) === 'orbital structure').length >=
-        p.type.num('Special_Structures_Space', 5)
+      p.orbitalStructures.length + reserved('space') >= p.type.num('Special_Structures_Space', 5)
     )
       return 'No orbital structure slots';
     if (force === 'station' && type.num('Base_Level', 0) !== nextStarbaseLevel(g, p)) return 'Invalid starbase level';

@@ -1,0 +1,467 @@
+/* The live battlefield is the scene. Only the shared controls receive new chrome. */
+#cmdbar .shared-command-deck {
+  z-index: 4;
+  transform-origin: top left;
+  box-sizing: border-box;
+  color: var(--brief-copy);
+  font: 400 15px/1.2 var(--ui-font);
+  background: rgb(10 18 25 / 0.94);
+  border-block-start: 2px solid var(--brief-rule);
+  pointer-events: auto;
+}
+.shared-command-deck summary {
+  cursor: pointer;
+  padding: 7px 10px;
+  color: var(--brief-title);
+  font-size: 18px;
+}
+.shared-command-deck .deck-groups {
+  padding: 0 8px 8px;
+  overflow: auto;
+  max-height: 32vh;
+  overscroll-behavior: contain;
+}
+.deck-groups > [role='group'] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr));
+  gap: 3px;
+  border-top: 1px solid var(--brief-rule);
+  padding: 4px 0;
+}
+.deck-groups > [role='group']:not(:has(> :not([hidden]))) {
+  display: none;
+}
+#cmdbar [data-deck-action] {
+  order: var(--deck-order);
+  position: relative;
+  inset: auto !important;
+  translate: none;
+  transform: none !important;
+  box-sizing: border-box;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0;
+  padding: 6px;
+  border: none;
+  border-inline-start: 2px solid transparent;
+  color: var(--brief-copy);
+  background: #202c36 !important;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  pointer-events: auto !important;
+}
+#cmdbar [data-spacing='compact'] [data-deck-action] {
+  padding: 3px 5px;
+  font-size: 13px;
+}
+#cmdbar [data-deck-action] > :not(.hb-key, .hb-art-build, .story-flash) {
+  display: none;
+}
+#cmdbar [data-deck-action] .hb-key {
+  inset: auto 1px 0 auto !important;
+  font-size: 9px;
+}
+#cmdbar [data-deck-action]::before {
+  display: none;
+}
+#cmdbar [data-deck-action]::after {
+  position: static;
+  display: inline;
+  content: attr(title);
+  background: none;
+}
+#cmdbar [data-deck-action][aria-label]::after {
+  content: attr(aria-label);
+}
+#cmdbar [data-deck-action][data-deck-label]::after {
+  content: attr(data-deck-label);
+}
+#cmdbar [data-deck-action]:is(:hover, :focus-visible) {
+  background: #354551 !important;
+}
+#cmdbar [data-deck-action]:is(.sel, [aria-pressed='true']) {
+  border-inline-start-color: var(--brief-amber);
+  color: var(--brief-title);
+}
+#cmdbar [data-deck-action]:is(.dis, :disabled) {
+  color: #a2afb7;
+  background: #131c23 !important;
+  cursor: default;
+}
+#cmdbar [data-deck-action]:focus-visible,
+.shared-command-deck summary:focus-visible {
+  outline: 2px solid var(--brief-title);
+  outline-offset: -2px;
+}
+#cmdbar[data-deck-radar] > :is(#minimap, .scan, .galactic-radar, .galactic-radar-scan) {
+  left: var(--deck-radar-x) !important;
+  bottom: var(--deck-radar-y) !important;
+  top: auto !important;
+}
+#cmdbar[data-deck-radar] > :is(#minimap, .galactic-radar) {
+  background-color: #081018;
+  outline: 1px solid var(--brief-rule);
+}
+
+#cmdbar[data-shared-context] > :is(.plate, .hborder, .hicon:not([data-control]), .hicon[data-control='Text_Pop_Cap']),
+#cmdbar[data-shared-context] > img:is([data-control='b_planet_tab'], [data-control='b_space_tab']) {
+  display: none;
+}
+#cmdbar .shared-command-context {
+  box-sizing: border-box;
+  padding: 6px 8px;
+  max-height: 28vh;
+  overflow: auto;
+  z-index: 3;
+  transform-origin: bottom left;
+  border-top: 1px solid var(--brief-rule);
+  background: rgb(10 18 25 / 0.94);
+  color: var(--brief-copy);
+  font: 400 15px/1.2 var(--ui-font);
+  overscroll-behavior: contain;
+}
+.shared-command-context > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.shared-command-context .deck-stats {
+  align-items: center;
+  column-gap: 12px;
+}
+#cmdbar .shared-command-context .ht {
+  position: relative;
+  inset: auto !important;
+  width: auto !important;
+  height: auto !important;
+  padding: 0 !important;
+  transform: none !important;
+  translate: none;
+  font: inherit !important;
+  color: var(--brief-title) !important;
+}
+.deck-stats [data-deck-prefix]::before {
+  content: attr(data-deck-prefix);
+  margin-right: 2px;
+  color: var(--brief-copy);
+}
+.deck-stats .ht:empty {
+  display: none;
+}
+.deck-cycle {
+  display: inline-flex;
+}
+#cmdbar .deck-cycle .hicon {
+  position: relative;
+  inset: auto !important;
+  translate: none;
+}
+.deck-tabs .hb {
+  position: relative;
+  inset: auto !important;
+  width: auto !important;
+  height: auto !important;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.deck-tabs .hb > .hb-art {
+  display: none !important;
+}
+#cmdbar .deck-tabs .hb::after {
+  display: inline;
+  position: static;
+  content: attr(data-deck-label);
+  background: none;
+}
+.deck-tabs .sel {
+  border-bottom: 2px solid var(--brief-amber);
+}
+#cmdbar .shared-command-context :is(.hslot, .galactic-build, .hqueue, .hab) {
+  position: relative;
+  inset: auto !important;
+  width: var(--deck-card, 42px) !important;
+  height: var(--deck-card, 42px) !important;
+  box-sizing: border-box;
+  border: 1px solid var(--brief-rule);
+  cursor: pointer;
+}
+#cmdbar .deck-cells .galactic-build {
+  background: var(--icon) center / contain no-repeat !important;
+}
+.deck-cells .galactic-build > .hb-art {
+  display: none !important;
+}
+.deck-cells .galactic-build.dis {
+  filter: grayscale(0.8) brightness(0.65);
+}
+#cmdbar .deck-cells .galactic-build > span,
+#cmdbar .deck-queue .hqueue > span {
+  position: absolute;
+  inset: auto 0 0 !important;
+  transform: none !important;
+}
+.deck-cells .hslot > .hbar {
+  position: absolute;
+  left: 0 !important;
+  width: 100% !important;
+  height: 3px !important;
+}
+.deck-cells .hslot > .hp {
+  bottom: 0 !important;
+}
+.deck-cells .hslot > .sh {
+  bottom: 3px !important;
+}
+.deck-cells .hscroll {
+  position: relative;
+  flex: 1 0 100%;
+  inset: auto !important;
+  width: 100% !important;
+}
+#cmdbar .deck-abilities > .hlayer {
+  position: static;
+  width: 100%;
+  height: auto;
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+#cmdbar .shared-command-context .hab {
+  width: var(--deck-ability, 34px) !important;
+  height: var(--deck-ability, 34px) !important;
+}
+#cmdbar[data-deck-radar] > .script-button[data-control='RADAR_GALACTIC'] {
+  left: var(--deck-radar-x) !important;
+  bottom: var(--deck-radar-y) !important;
+}
+.us-layout-preview[data-presentation='shared'] .us-layout-native {
+  left: auto;
+}
+.us-layout-preview[data-presentation='shared'][data-strip='left'] .us-layout-native {
+  left: 4.2rem;
+  right: auto;
+}
+.us-layout-preview[data-presentation='shared'][data-strip='left'][data-radar='opposite'] .us-layout-native {
+  left: 0.4rem;
+}
+
+@media (max-width: 480px) {
+  .universal-settings #us-gameplay-panel-ui-layout .us-row {
+    grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  }
+}
+/* The icon is the mounted control's existing layer. Missing art leaves a text button. */
+#cmdbar [data-artwork='icons'] [data-deck-action] > .hb-art-icon:not([hidden]),
+#cmdbar [data-artwork='icons'] [data-deck-action] > .script-button-art:has(> [data-deck-glyph]) {
+  display: inline-block;
+  position: relative;
+  vertical-align: middle;
+  inset: auto !important;
+  width: 1.25em !important;
+  height: 1.25em !important;
+  margin-inline-end: 0.3em;
+  background-size: contain;
+}
+[data-artwork='icons'] .script-button-art > :not([data-deck-glyph]) {
+  display: none;
+}
+[data-artwork='icons'] .script-button-art > [data-deck-glyph] {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+#cmdbar [data-card-size='small'] {
+  --deck-card: 34px;
+  --deck-ability: 28px;
+}
+#cmdbar [data-card-size='large'] {
+  --deck-card: 56px;
+  --deck-ability: 46px;
+}
+
+/* Portable panel owners keep receiving their normal game updates. Override only
+   their authored positioning, and only while their owner is actually docked. */
+.deck-widget {
+  border-top: 1px solid var(--brief-rule);
+  padding-block: 4px;
+}
+.deck-widget h3 {
+  margin: 0 0 4px;
+  font: inherit;
+  color: var(--brief-title);
+}
+.deck-widget[data-widget='heroes']:not(:has(.heroslot)),
+.deck-widget[data-widget='activity']:not(:has(.sideitem)),
+.deck-widget[data-widget='reserves']:not(:has(#reinforceWin:not(.hidden))) {
+  display: none;
+}
+#cmdbar .deck-widget :is(.heroframe, #sidebar, #reinforceWin) {
+  position: static;
+  inset: auto !important;
+  width: auto !important;
+  height: auto !important;
+  transform: none !important;
+  display: flex;
+  flex-flow: row wrap !important;
+  gap: 3px;
+  align-items: center;
+}
+.deck-widget :is(.heroframe, #reinforceWin) > canvas,
+.deck-widget #reinforceWin > .hicon {
+  display: none;
+}
+.deck-widget .heroframe:not(:has(.heroslot)) {
+  display: none !important;
+}
+.deck-widget .heroframe::before {
+  color: var(--brief-copy);
+  font: inherit;
+}
+.deck-widget #hero_good::before {
+  content: 'Allied';
+}
+.deck-widget #hero_evil::before {
+  content: 'Enemy';
+}
+.deck-widget #sidebar > .sidecolumn {
+  display: contents;
+}
+#cmdbar .deck-widget :is(.heroslot, .rslot) {
+  position: relative !important;
+  inset: auto !important;
+  width: var(--deck-card, 42px) !important;
+  height: var(--deck-card, 42px) !important;
+}
+#cmdbar .deck-widget #reinforceWin > :is(.ht, .rclose) {
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  font: inherit !important;
+  color: var(--brief-copy) !important;
+  padding: 3px;
+}
+.deck-widget .rclose {
+  background: #202c36;
+}
+.deck-widget .rclose:focus-visible {
+  outline: 2px solid var(--brief-title);
+}
+.deck-shortcuts > [data-deck-action] {
+  max-width: 100%;
+}
+.deck-pinned:has(> :not([hidden]))::before {
+  content: 'Pinned';
+  grid-column: 1 / -1;
+  color: var(--brief-copy);
+}
+.universal-settings .us-item-library {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.universal-settings .us-item-library select[size] {
+  height: auto;
+  width: 100%;
+}
+.universal-settings .us-item-library input[type='search'] {
+  width: 100%;
+  min-width: 0;
+}
+.universal-settings .us-item-library .us-help {
+  overflow-wrap: anywhere;
+}
+[data-layout-inline] {
+  display: inline-block;
+}
+.universal-settings .us-geometry {
+  min-width: 0;
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--brief-rule);
+  padding: 0.5rem 0;
+}
+.us-geometry legend {
+  color: var(--brief-title);
+}
+.universal-settings.us-placing,
+.universal-settings.us-placing::backdrop {
+  background: transparent !important;
+}
+.universal-settings.us-placing > :not(.us-place-layer),
+.universal-settings.us-placing::before,
+.universal-settings.us-placing::after {
+  display: none !important;
+}
+.us-place-layer {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  cursor: move;
+}
+.us-place-outline {
+  position: fixed;
+  pointer-events: none;
+  border: 2px dashed var(--brief-amber);
+  box-sizing: border-box;
+}
+.us-place-tools {
+  position: fixed;
+  inset: auto 8px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.5rem;
+  color: var(--brief-title);
+  background: #101a22;
+  cursor: auto;
+}
+/* Schematic only: no invented map, private artwork or disabled sample commands. */
+.us-layout-preview {
+  position: relative;
+  height: 6.5rem;
+  margin-block: 0.75rem;
+  border: 1px solid var(--brief-rule);
+  background: var(--brief-night);
+}
+.us-layout-preview span {
+  position: absolute;
+  padding: 0.2rem 0.5rem;
+  color: var(--brief-copy);
+  background: #25323c;
+  font: 400 0.85rem/1.2 var(--ui-font);
+}
+.us-layout-commands {
+  top: 0.4rem;
+  left: 0.4rem;
+  border-left: 2px solid var(--brief-amber);
+}
+.us-layout-native {
+  inset: auto 0.4rem 0.4rem 4.2rem;
+}
+.us-layout-radar {
+  bottom: 0.4rem;
+  left: 0.4rem;
+}
+.us-layout-preview[data-dock='right'] .us-layout-commands {
+  right: 0.4rem;
+  left: auto;
+}
+.us-layout-preview[data-radar='opposite'][data-presentation='shared'] .us-layout-radar {
+  top: 0.4rem;
+  bottom: auto;
+}
+.us-layout-preview[data-radar='opposite'][data-presentation='shared'][data-dock='left'] .us-layout-radar {
+  right: 0.4rem;
+  left: auto;
+}
+.us-layout-preview[data-presentation='original'] .us-layout-commands {
+  display: none;
+}
+.us-layout-preview[data-spacing='compact'] .us-layout-commands {
+  padding: 0.08rem 0.3rem;
+}

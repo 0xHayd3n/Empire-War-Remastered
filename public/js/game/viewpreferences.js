@@ -3,6 +3,9 @@ const key = 'swr-player-view-v1';
 const rates = [0.5, 0.75, 1, 1.5, 2],
   levels = [0.25, 0.5, 0.75, 1];
 const definition = {
+  pausePresentation: ['frozen', ['frozen', 'traditional']],
+  portraitBadges: [true],
+  portraitBadgeStyle: ['roleDots', ['roleDots', 'roleDotsSolid', 'precisionLine', 'legacyPolish', 'flatDots', 'words', 'databank', 'tactical', 'remastered', 'classic']],
   barMode: ['native', ['native', 'damaged', 'focus', 'off']],
   barWidth: [1, [0.75, 1, 1.25, 1.5, 2]],
   barShields: [true],
@@ -69,7 +72,17 @@ const definition = {
   hudGain: [1, levels],
   messageTime: [1, rates],
   messageCount: [5, [2, 3, 5, 8]],
-  spaceShake: [1, [0, 0.25, 0.5, 0.75, 1]]
+  spaceShake: [1, [0, 0.25, 0.5, 0.75, 1]],
+  galaxyLook: ['cinematic', ['cinematic', 'authored']],
+  galaxyAnnotations: ['clean', ['clean', 'full']],
+  planetNightFill: [0.006, [0.001, 0.006, 0.025, 0.075]],
+  planetLimb: [1, [0, 0.5, 1, 1.5]],
+  galaxyUnitPortraits: [true],
+  rosterPortraits: ['prepared', ['prepared', 'live']],
+  rosterGlass: ['auto', ['auto', 'liquid', 'static']],
+  groundDisplay: ['tablet', ['tablet', 'rectangular', 'terrain']],
+  surveyPrint: ['relief', ['relief', 'photo']],
+  planetView: ['surface', ['surface', 'organizer']]
 };
 export const viewOptions = Object.fromEntries(Object.entries(definition).map(([k, [initial]]) => [k, initial]));
 export function viewChoices(k) {
@@ -81,9 +94,25 @@ try {
   const v = JSON.parse(localStorage.getItem(key));
   for (const k of Object.keys(definition)) if (valid(k, v?.[k])) viewOptions[k] = v[k];
 } catch {}
+export function syncPortraitPreference(doc = globalThis.document) {
+  doc?.documentElement?.classList.toggle('no-portrait-badges', !viewOptions.portraitBadges);
+  doc?.documentElement?.classList.toggle('classic-portrait-badges', viewOptions.portraitBadgeStyle === 'classic');
+  doc?.documentElement?.classList.toggle('dot-portrait-badges', viewOptions.portraitBadgeStyle === 'roleDots');
+  doc?.documentElement?.classList.toggle('solid-dot-portrait-badges', viewOptions.portraitBadgeStyle === 'roleDotsSolid');
+  doc?.documentElement?.classList.toggle('precision-line-badges', viewOptions.portraitBadgeStyle === 'precisionLine');
+  doc?.documentElement?.classList.toggle('legacy-polish-badges', viewOptions.portraitBadgeStyle === 'legacyPolish');
+  doc?.documentElement?.classList.toggle('flat-dot-portrait-badges', viewOptions.portraitBadgeStyle === 'flatDots');
+  doc?.documentElement?.classList.toggle('word-portrait-badges', viewOptions.portraitBadgeStyle === 'words');
+  doc?.documentElement?.classList.toggle('map-portrait-badges', viewOptions.portraitBadgeStyle === 'tactical');
+  doc?.documentElement?.classList.toggle('pictorial-portrait-badges', viewOptions.portraitBadgeStyle === 'remastered');
+  doc?.dispatchEvent?.(new Event('portrait-art-change'));
+}
+syncPortraitPreference();
 export function setViewOption(k, v) {
   if (!valid(k, v)) return;
   viewOptions[k] = v;
+  if (k === 'portraitBadges' || k === 'portraitBadgeStyle') syncPortraitPreference();
+  if (k === 'rosterGlass') globalThis.document?.dispatchEvent(new Event('roster-glass-change'));
   try {
     localStorage.setItem(key, JSON.stringify(viewOptions));
   } catch {}

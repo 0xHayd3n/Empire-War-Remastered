@@ -288,7 +288,10 @@ export class Lockstep {
   }
   lift(n) {
     this.resumed = Math.max(this.resumed, n);
-    if (this.pausedAt <= this.resumed) this.game.paused = false;
+    if (this.pausedAt <= this.resumed) {
+      this.game.paused = false;
+      this.onPause?.(false);
+    }
   }
 
   say(text, team) {
@@ -574,6 +577,7 @@ export class Lockstep {
           if (pid === this.hostPlayer && n > this.resumed) {
             this.pausedAt = n;
             this.game.paused = true;
+            this.onPause?.(true);
           }
           continue;
         }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { reserveCards, reserveSignature, wireReserveCard } from './reservecards.js';
 import { db, selectionBoxColors } from '../gamedata.js';
+import {mountElementGeometry} from './elementgeometry.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
 import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque } from '../icons.js';
@@ -30,6 +31,8 @@ import { playerSpecial, specialTargets } from './superweapon.js';
 
 const $ = id => document.getElementById(id);
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+import { markPortrait, paintPortraitBadge } from './portraitbadge.js';
+
 const NO_ARCS = [];
 const TURN_DRAG = 0.005;
 
@@ -169,6 +172,18 @@ const ICON_LIFT = 0.048;
 
 const autoRetarget = st => !!st && st.auto && st.active && !st.def.toggle && st.def.duration > 0 && st.def.target !== 'none';
 
+export function paintSpaceVitals(g, s, focus, x, y, w) {
+  const f=s.healthFrac, shield=!s.isSquad && s.maxShield>0;
+  if (!showUnitVitals(true,focus,f<1 || (shield && (s.shieldBarDown || s.shield<s.maxShield)))) return;
+  const width=w*prefs.barWidth,left=x-width/2;
+  g.fillStyle='rgba(0,0,0,0.6)'; g.fillRect(left-1,y-1,width+2,5);
+  g.fillStyle=f>0.5?'#5fe067':f>0.25?'#f2c744':'#ff5a4d'; g.fillRect(left,y,width*f,3);
+  if(shield && prefs.barShields){
+    g.fillStyle='rgba(0,0,0,0.6)';g.fillRect(left-1,y-6,width+2,4);
+    g.fillStyle='#4fb3ff';g.fillRect(left,y-5,width*(s.shieldBarDown?0:Math.max(0,s.shield/s.maxShield)),2);
+  }
+}
+
 export class UI {
   constructor(game) {
     this.game = game;
@@ -192,6 +207,7 @@ export class UI {
     this.placing = null;
     this.reinSig = null;
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
+    if(!this.bar)this.releaseElementLayout=mountElementGeometry('space');
     document.body.classList.toggle('original-hud', !!this.bar);
     this.bind();
   }
@@ -244,6 +260,7 @@ export class UI {
     this.track?.destroy();
     this.r.chase?.destroy();
     this.r.chase = null;
+    this.releaseElementLayout?.();
     if (this.bar) this.bar.destroy();
     this.game.superweaponHUD?.destroy();
   }
@@ -1114,6 +1131,7 @@ export class UI {
       c.className = 'n';
       c.textContent = n > 1 ? n : '';
       d.appendChild(c);
+      markPortrait(d, t);
       wireReserveCard(d, card, this, this, typeName(t));
       grid.appendChild(d);
     }
@@ -1861,20 +1879,7 @@ export class UI {
         const w = hasIcon ? grabHealth || size : Math.max(26, Math.min(120, r * 1.5)),
           x = p.x - w / 2,
           y = hasIcon ? p.y + size / 2 + 9 : p.y - r - 9;
-        const f = s.healthFrac, shield = !s.isSquad && s.maxShield > 0;
-        if (showUnitVitals(true, s.selected || s === this.hover, f < 1 || (shield && (s.shieldBarDown || s.shield < s.maxShield)))) {
-          const width = w * prefs.barWidth, left = p.x - width / 2;
-          g.fillStyle = 'rgba(0,0,0,0.6)';
-          g.fillRect(left - 1, y - 1, width + 2, 5);
-          g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-          g.fillRect(left, y, width * f, 3);
-          if (shield && prefs.barShields) {
-            g.fillStyle = 'rgba(0,0,0,0.6)';
-            g.fillRect(left - 1, y - 6, width + 2, 4);
-            g.fillStyle = '#4fb3ff';
-            g.fillRect(left, y - 5, width * (s.shieldBarDown ? 0 : Math.max(0, s.shield / s.maxShield)), 2);
-          }
-        }
+        paintSpaceVitals(g, s, s.selected || s === this.hover, p.x, y, w);
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),
             name = a && abilityIconName(a.def.kind, a.def.icon),
@@ -2094,6 +2099,7 @@ export class UI {
     if (own) {
       if (!stamp) stamp = this.iconStamp(s._iconName, rect, color, size, mode, alpha, selected, pad, s);
       g.drawImage(stamp, ix - pad, iy - pad, size + pad * 2, size + pad * 2);
+      paintPortraitBadge(g, s.type, ix, iy, size);
     }
     const riders = this.world.flagshipRiders?.get(s),
       first = own ? 1 : 0;
@@ -2103,7 +2109,9 @@ export class UI {
           r = name && iconCanvasRect(name);
         if (!r) return;
         const stampR = this.iconStamp(name, r, color, size, mode, alpha, selected, pad, s);
-        g.drawImage(stampR, ix + (size + 4) * (i + first) - pad, iy - pad, size + pad * 2, size + pad * 2);
+        const x = ix + (size + 4) * (i + first);
+        g.drawImage(stampR, x - pad, iy - pad, size + pad * 2, size + pad * 2);
+        paintPortraitBadge(g, t, x, iy, size);
       });
     return true;
   }
@@ -2250,6 +2258,7 @@ export class UI {
         if (url) d.style.backgroundImage = `url(${url})`;
         d.title = s.name;
         d.innerHTML = '<b></b><i></i>';
+        markPortrait(d, s.type);
         d.onclick = ev => {
           if (ev.ctrlKey || ev.shiftKey)
             this.select(
@@ -2328,7 +2337,7 @@ export class UI {
     }
     for (const d of el.querySelectorAll('.u')) {
       const s = d._s;
-      d.lastChild.style.width = 100 * s.healthFrac + '%';
+      d.querySelector('i').style.width = 100 * s.healthFrac + '%';
       d.firstChild.style.width = (!s.isSquad && s.maxShield > 0 && !s.shieldBarDown ? (100 * s.shield) / s.maxShield : 0) + '%';
       d.classList.toggle(
         'active',
@@ -2434,6 +2443,7 @@ export class UI {
         const url = iconFor(t);
         if (url) d.style.backgroundImage = `url(${url})`;
         else d.innerHTML = `<span class="label">${typeName(t)}</span>`;
+        markPortrait(d, t);
         const cost = document.createElement('span');
         cost.className = 'cost';
         cost.textContent = buildCost(t);
@@ -2494,6 +2504,7 @@ export class UI {
         const url = iconFor(x.it.type);
         if (url) d.style.backgroundImage = `url(${url})`;
         else d.innerHTML = `<span class="label">${typeName(x.it.type)}</span>`;
+        markPortrait(d, x.it.type);
         const prog = document.createElement('span');
         prog.className = 'prog';
         const t = document.createElement('span');

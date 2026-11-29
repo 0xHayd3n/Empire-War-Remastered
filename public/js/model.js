@@ -749,6 +749,8 @@ ${LIVERY_FRAG_APPLY}
 }`;
 
 export const planetClock = { value: 0 };
+// Linear-light night fill and limb scattering. Only the strategic film uses these.
+export const planetFinish = { value: new THREE.Vector2(0.006, 1) };
 let planetEffect = null;
 function planetEffectInfo() {
   return (planetEffect ||= Promise.all(['Data/Art/Shaders/Planet.fxo', 'Data/Art/Shaders/Engine/Global.fxo'].map(fetchBinary)).then(
@@ -837,6 +839,10 @@ function makePlanetMaterial(p) {
       atmosphere: { value: new THREE.Vector4(...(p.Atmosphere || [0, 0, 0, 1])) },
       cityColor: { value: c3(p.CityColor, 1) },
       atmospherePower: { value: p.AtmospherePower ?? 4.5 },
+      galaxyExposure: { value: 0 }, planetFinish,
+      hasRelief: { value: p.NormalTexture ? 1 : 0 },
+      hasCloudRelief: { value: p.CloudNormalTexture ? 1 : 0 },
+      hasNightLights: { value: p.BaseTexture && p.CityColor ? 1 : 0 },
       orbitalAir: tacticalPlanetAir,
       planetColumn: tacticalPlanetColumn,
       cloudLayer: { value: p.CloudTexture ? 1 : 0 },
@@ -1204,6 +1210,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false, livery = null,
   }
   m.userData.stockDestroyerPaint = shader === 'meshbumpcolorize.fx' && /^ev_stardestroyer(?:\.(?:dds|tga))?$/i.test((p.BaseTexture || '').split(/[\\/]/).pop());
   m.userData.additive = additive;
+  m.userData.planetGlowSprite = additive && /(?:^|[\\/])w_glow01\.(?:tga|dds)$/i.test(p.BaseTexture || '');
   m.userData.alpha = alpha;
   if (shader === 'grass.fx') m.userData.grassCard = true;
   m.userData.palette = !!(paint || teamColor);

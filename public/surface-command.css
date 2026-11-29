@@ -1,0 +1,1549 @@
+/* Galactic Conquest / tactical loading plate: the mounted battlefield is the art. */
+.surface-command[hidden],
+.sc-resume[hidden],
+.surface-command [hidden] {
+  display: none !important;
+}
+.surface-command {
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  z-index: 5;
+  color: var(--brief-title, #f3eee5);
+  font: 16px var(--ui-font, system-ui);
+  background: transparent;
+  user-select: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  touch-action: manipulation;
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  gap: 12px 22px;
+  box-sizing: border-box;
+  padding: clamp(12px, 2.6vh, 32px) 3vw;
+}
+/* The optic is registered to the final body. Never show the previous world's
+   lens over the strategic map during the approach; the command frame still fades. */
+.surface-command[data-flight='true'] .sc-depth-cue{visibility:hidden;}
+.surface-command[data-camera='ground'] {
+  cursor: grab;
+  background: linear-gradient(180deg, #081018b3, transparent 28%, transparent 72%, #081018d9);
+}
+.surface-command.sc-panning{cursor:grabbing;}
+.surface-command-on #hud :is(#cmdbar, #hero_good, #hero_bad),
+.surface-command-on .galactic-radar {
+  visibility: hidden;
+}
+.sc-head {
+  grid-area: 1/1;
+  min-width: 0;
+  text-shadow: 0 1px 9px #070e17;
+}
+.sc-kicker {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.21em;
+  font-weight: 600;
+  color: #e2c792;
+}
+.sc-head h1 {
+  color: var(--brief-title, #fff5df);
+  letter-spacing: 0.015em;
+  font-size: clamp(24px, 2.6vw, 44px);
+  line-height: 1.06;
+  font-weight: 500;
+  margin: 0.15em 0;
+  overflow-wrap: anywhere;
+}
+.sc-stats {
+  color: #e0e6e9;
+  font-size: 15px;
+}
+.sc-resume {
+  position: absolute;
+  right: 3.8vw;
+  top: 4vh;
+}
+.sc-brief {
+  position: absolute;
+  right: clamp(10px, 2vw, 30px);
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 3;
+  box-sizing: border-box;
+  min-width: 0;
+  width: clamp(248px, 23vw, 360px);
+  max-height: 65svh;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 12px;
+  background: linear-gradient(115deg, #111c26ed, #101820ce);
+  border-top: 1px solid #b6c9d175;
+}
+.sc-brief h1 {
+  font-size: clamp(24px, 2.2vw, 36px);
+  margin: 0 0 0.15em;
+}
+.surface-dossier {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font: 13px/1.3 var(--ui-font, system-ui);
+}
+.sd-well {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: clamp(80px, 13vh, 140px);
+  background: rgb(10, 16, 24);
+  overflow: hidden;
+  border: 1px solid #b3c4cd38;
+  box-sizing: border-box;
+}
+.sd-well[data-shot='photo'] {
+  height: auto;
+  aspect-ratio: 16/9;
+}
+.sd-archive {
+  position: absolute;
+  inset: 0;
+}
+.sd-archive img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sd-globe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+}
+.sd-well-empty,
+.sd-note {
+  font-size: 12px;
+  color: #b7c3c9;
+}
+.sd-fields,
+.sd-note {
+  margin: 0;
+  padding: 0;
+}
+.sd-row {
+  display: grid;
+  grid-template-columns: minmax(52px, auto) 1fr;
+  gap: 6px;
+}
+.sd-label {
+  color: #b9c5cd;
+}
+.sd-value {
+  margin: 0;
+}
+.sd-fields {
+  display: grid;
+  gap: 3px;
+  margin: 5px 0;
+}
+.sd-fields .sd-row {
+  grid-template-columns: minmax(65px, 28%) 1fr;
+  overflow-wrap: anywhere;
+}
+.sd-section {
+  border-top: 1px solid #9eb5c23f;
+  padding: 9px 0 6px;
+}
+.sd-heading {
+  font: 500 13px/1.3 var(--ui-font);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #cedfe8;
+  margin: 0 0 4px;
+}
+.sd-para {
+  color: #e1e7ea;
+  margin: 0 0 0.45em;
+  font:
+    400 clamp(12px, 1.5vh, 15px) / 1.48 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.sc-brief {
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.sc-brief .sc-stats {
+  font-size: 12px;
+  color: #bdc7cc;
+  margin: 3px 0;
+}
+.sc-orbital-slots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.sc-buy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sc-brief:not([data-page='planet']) {
+  width: clamp(300px, 26vw, 400px);
+}
+.sc-brief[data-dense='true']:not([data-page='planet']) {
+  width: min(39vw, 560px);
+}
+.sc-item-detail {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.sc-item-detail h3 {
+  font-size: 18px;
+  font-weight: 500;
+  margin: 0;
+}
+.sc-item-picture {
+  height: clamp(80px, 14vh, 148px);
+  position: relative;
+  background: radial-gradient(ellipse at 50% 95%, #263b4b, #0a1520 80%);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.sc-item-picture img {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  position: absolute;
+  inset: 0;
+}
+/* Leave the mounted cutout in place until the reviewed illustration decodes. */
+.surface-command :has(>img[data-source-portrait]) > img.surface-portrait:not([data-source-portrait]) { visibility:hidden; }
+.sc-item-picture:has(.surface-portrait) > :not(.surface-portrait) {
+  visibility: hidden;
+}
+.sc-description {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #dde4e8;
+  max-height: 5.2em;
+  overflow: auto;
+  white-space: pre-line;
+  user-select: text;
+}
+.sc-price {
+  font-size: 13px;
+  color: #e8d5ae;
+}
+.sc-dock .sc-confirm {
+  padding: 4px 14px;
+}
+.sc-catalog h2.sc-catalog-title {
+  font-size: 24px;
+  line-height: 1.15;
+  margin: 0;
+}
+.sc-build-cards [aria-pressed='true'] {
+  border-color: #f5d598;
+  box-shadow: inset 0 -2px #e0c38f;
+}
+.sc-build-cards [data-blocked='true'] {
+  color: #abb7bd;
+}
+.sc-brief .sc-build-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(45px, 1fr));
+  gap: 4px;
+  overflow: visible;
+  padding: 2px 0;
+}
+.sc-brief .sc-build-cards button {
+  position: relative;
+  min-width: 0;
+  min-height: 42px;
+  max-width: none;
+  gap: 1px;
+  padding: 2px;
+}
+.sc-brief .sc-build-cards button img,
+.sc-brief .sc-build-cards .sc-glyph {
+  height: 23px;
+  width: 100%;
+  object-fit: contain;
+}
+.sc-brief .sc-build-cards .sc-option-art { position:relative; display:grid; width:100%; }
+.sc-option-art > :is(img,.sc-glyph) { grid-area:1/1; }
+.sc-option-art:has(> .surface-portrait) > :is(img:not(.surface-portrait),.sc-glyph) { visibility:hidden; }
+.sc-brief .sc-build-cards button small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sc-build-cards > small:only-child {
+  grid-column: 1/-1;
+}
+.sc-key-back:not(:focus-visible) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sc-key-back:focus-visible {
+  position: absolute;
+  right: 2vw;
+  bottom: 3vh;
+  z-index: 5;
+  background: #17242f;
+}
+.surface-command button,
+.sc-resume,
+.sc-tray select {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 0;
+}
+.sc-resume,
+.sc-tray button,
+.sc-tray select {
+  background: #101a24e0;
+  border: 1px solid #9ba9b05e;
+  padding: 6px 12px;
+}
+.sc-resume {
+  position: fixed;
+  z-index: 5;
+  font: 16px var(--ui-font, system-ui);
+  color: #f3eee5;
+}
+.surface-command button:hover,
+.sc-resume:hover {
+  background-color: #25333e;
+}
+.surface-command :is(button, select):focus-visible,
+.sc-resume:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.sc-pins,
+.sc-leaders,
+.sc-callouts {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.sc-pins,
+.sc-callouts {
+  overflow: clip;
+}
+.sc-leaders line {
+  stroke: #fffc;
+  stroke-width: 1;
+  filter: drop-shadow(0 1px 1px #161b23aa);
+}
+.sc-callouts span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: min(160px, 29vw);
+  padding: 1px 3px;
+  color: #f7f6f1;
+  font-size: clamp(12px, 1vw, 15px);
+  line-height: 1.14;
+  text-shadow:
+    -1px 0 2px #111,
+    1px 0 2px #111,
+    0 1px 3px #080c10,
+    0 -1px 2px #111;
+}
+.sc-callouts .sc-lit {
+  color: #ffdf9e;
+}
+.sc-glyph {
+  display: block;
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+  stroke: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.surface-command .sc-pin,
+.surface-command .sc-pin:hover {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  min-width: 0;
+  padding: 0;
+  color: #fff;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.sc-pin .sc-glyph {
+  opacity: 1;
+  filter: drop-shadow(0 1px 1px #07090c) drop-shadow(0 -1px 1px #101216);
+}
+.sc-pin[data-kind='capture'] .sc-glyph {
+  width: 15px;
+  height: 15px;
+}
+/* The socket is the destination, the separate piece follows the miniature.
+   Neither the call sign nor the carried ring may intercept a drop. */
+.sc-pin { --socket: 25px; --carry-ring: 40px; --metal: #cdd9d6; }
+.sc-pin[data-kind='building'] { --socket: 31px; --carry-ring: 58px; }
+.sc-pin:not([data-kind='capture'])::after,
+.sc-piece::before {
+  content: ''; position: absolute; box-sizing: border-box;
+  left: 50%; top: 50%; width: var(--socket); height: var(--socket);
+  translate: -50% -50%; border: 1.5px solid var(--metal); border-radius: 50%;
+  box-shadow: 0 0 0 1px #101a21bc, inset 0 0 0 1px #101a2177;
+  pointer-events: none; opacity: 0;
+}
+.sc-pin[data-empty='true']::after {
+  opacity: .88; background: #101a213b; z-index: -1;
+}
+.sc-pin[data-kind='unit']::after { border-style: dashed; }
+.sc-pin[data-kind='building']::after { border-width: 3px; border-style: double; }
+.sc-pin[data-glyph='foundation'] .sc-glyph { width: 14px; height: 14px; }
+/* Reserved infrastructure has a purpose, not a general-purpose foundation.
+   Occupied sites put the small reservation mark beside the actual structure. */
+.sc-res-mark { display: grid; place-items: center; position: relative; pointer-events: none;
+  width: 20px; height: 20px; color: #f9e5bb; font: 600 11px/1 var(--ui-font); text-shadow: 0 1px 2px #000; }
+.sc-res-mark img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 1px #101419); }
+.sc-res-mark .surface-portrait { position: absolute; inset: 0; background: #1d2830; border-radius: 50%; }
+.sc-pin[data-empty='false'] .sc-res-mark { position: absolute; top: 6px; right: calc(100% + 4px); }
+.sc-reservation { position: absolute; z-index: 9; box-sizing: border-box; width: min(316px, calc(100% - 14px));
+  max-height: min(360px, 43vh); overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
+  padding: 11px 13px; color: #f3f1e9; background: #14202af8; border: 1px solid #60727b; border-top: 2px solid #d9b879;
+  box-shadow: 0 5px 16px #050b1080; text-align: left; font: 15px/1.25 var(--ui-font); }
+.sc-reservation[hidden] { display: none; }
+.sc-res-kicker { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #edd1a2; }
+.sc-res-entry { min-height: 63px; display: flex; gap: 9px; align-items: center; padding-block: 4px; }
+.sc-res-entry + .sc-res-entry { border-top: 1px solid #44545e; }
+.sc-res-model { display: none; }
+.sc-res-model:has(.surface-portrait) { flex: none; display: grid; width: 69px; height: 64px; }
+.sc-res-model > img { width: 100%; height: 100%; object-fit: contain; }
+/* The card is showing possible construction, not an installed generator. */
+.sc-reservation[data-vacant='true'] .sc-res-model > img { filter: grayscale(1) sepia(1) saturate(4) hue-rotate(157deg); opacity: .72; mask-image: repeating-linear-gradient(to bottom,#000 0 2px,#0006 2px 3px); }
+.sc-orbit-cover { pointer-events: none; }
+.sc-res-icon { flex: none; position: relative; display: grid; width: 36px; height: 36px; }
+.sc-res-icon:empty { display: none; }
+.sc-res-icon > img { width: 100%; height: 100%; object-fit: contain; }
+.sc-res-copy { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.sc-res-copy b { font-size: 18px; font-weight: 600; line-height: 1.12; }
+.sc-res-class { color: #d2dcd9; }
+.sc-res-copy small { color: #afbec5; font-size: 12px; }
+.sc-pin[data-fixed='true'][data-empty='true']:not([data-target='true'])::after { opacity: .55; }
+.sc-pin[data-target='true']::after { opacity: 1; --metal: #ffe0a0; background: #efbe4b20; }
+.sc-pin.sc-drop-over::after { border: 3px solid #fff0bc; background: #f7ca6550; }
+.sc-pin[data-model='true'][data-kind='capture'] .sc-glyph {
+  position: absolute; left: calc(100% - 1px); bottom: 0; width: 12px; height: 12px;
+}
+.sc-piece {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+}
+.sc-piece::before {
+  width: var(--carry-ring); height: var(--carry-ring); border-color: #ffdea1;
+}
+.sc-pin[data-selected='true'] .sc-piece::before { opacity: .86; }
+.sc-pin[data-held='true'] .sc-piece::before {
+  opacity: 1; border: 3px double #ffebba;
+  outline: 2px dashed #ffda85; outline-offset: 2px;
+  box-shadow: 0 0 0 5px #182025aa, inset 0 0 0 1px #182025;
+}
+.sc-pin[data-held='true'] { z-index: 4 !important; cursor: grabbing; }
+.sc-pin[data-fixed='false'][data-empty='false']:not([data-kind='capture']):not([data-held]) { cursor: grab; }
+.sc-piece .sc-pad-portrait { width: 26px; height: 26px; object-fit: contain; }
+.sc-piece:has(> [data-official-portrait], > [data-source-portrait]) > :is(.sc-pad-portrait:not(.surface-portrait),.sc-no-model) { display:none; }
+.sc-piece .sc-no-model { font: 600 11px/1.1 var(--ui-font); text-shadow: 0 1px 2px black; }
+.sc-pin[data-model='true'] .sc-piece > :is(.sc-pad-portrait,.sc-no-model) { display: none; }
+/* Fixed projections use blue side marks and an open bracket, not the round
+   carry/drop socket. Keep the authored glyph (flag / wrench / shield / tower).
+   The phase is the renderer's paused/reduced-motion clock, never a CSS timer. */
+.surface-command[data-round='true'] .sc-pin[data-signal]:not([data-signal='']) :is(.sc-glyph,.sc-res-mark) {
+  color: #abeaff; filter:drop-shadow(0 1px 1px #072341) drop-shadow(0 0 2px #16aaff);
+  opacity:calc(.79 + .18 * var(--sc-pulse,.5));
+}
+.surface-command[data-round='true'] .sc-pin[data-signal='build'] :is(.sc-glyph,.sc-res-mark) {
+  color:#bffaff; opacity:calc(.62 + .38 * var(--sc-pulse,.5));
+}
+.surface-command[data-round='true'] .sc-pin[data-fixed='true']:not(:focus-visible):not(.sc-linked)::after {
+  width:20px;height:16px;border:0;border-radius:0;background:linear-gradient(#87d8ff,#87d8ff) left bottom/5px 1px no-repeat,
+    linear-gradient(#87d8ff,#87d8ff) right bottom/5px 1px no-repeat,linear-gradient(#87d8ff,#87d8ff) left top/1px 5px no-repeat,
+    linear-gradient(#87d8ff,#87d8ff) right top/1px 5px no-repeat;box-shadow:none;opacity:calc(.62 + .30 * var(--sc-pulse,.5));
+}
+.surface-command[data-round='true'] .sc-pin[data-fixed='true'][data-model='true'] .sc-res-mark {
+  position:absolute;top:4px;right:calc(100% + 1px);width:16px;height:16px;
+}
+.surface-command[data-round='true'] .sc-pin[data-fixed='true'][data-empty='true'][data-model='true']::before { content:none; }
+.surface-command[data-round='true'] .sc-pin[data-fixed='false'][data-empty='false']:not([data-kind='capture']) { z-index:2; }
+.surface-command[data-round='true'] .sc-res-mark img {filter:grayscale(1) sepia(1) saturate(3) hue-rotate(159deg) drop-shadow(0 1px 1px #062044);}
+.surface-command[data-round='true'] .sc-pin[data-signal]:not([data-signal='']):focus-visible {outline:2px solid #c8f5ff;outline-offset:2px;}
+
+.surface-command .sc-piece > .portrait-insignia {
+  inset: auto auto 3px calc(50% + 13px); width: 15px; height: 15px; max-width: none;
+}
+html.word-portrait-badges .surface-command .sc-piece > .portrait-insignia { width: 48px; height: 13px; }
+.sc-pin[data-kind='building'] .sc-piece > .portrait-insignia { left: calc(50% + 21px); }
+.surface-command .sc-pin:not([data-kind='capture']) {
+  z-index: 1;
+}
+.surface-command .sc-pin:is([data-target='true'], [data-selected='true'], .sc-linked, .sc-drop-over, :focus-visible) {
+  color: #ffdf9e;
+  z-index: 2;
+}
+.surface-command .sc-pin:is(.sc-linked,:focus-visible)[data-empty='true']::after { --metal: #fff1ce; opacity: 1; }
+.sc-pin[data-model='true']::before {
+  content: '';
+  position: absolute;
+  bottom: 50%;
+  left: -3px;
+  right: -3px;
+  height: 28px;
+}
+.sc-dock .sc-linked {
+  outline: 1px solid #ffe3a5;
+  outline-offset: 1px;
+}
+.sc-tray {
+  position: absolute;
+  left: 3.8vw;
+  bottom: calc(var(--sc-dock-height, 110px) + 34px);
+  width: max-content;
+  min-width: 190px;
+  max-width: min(350px, 88vw);
+  max-height: 30vh;
+  overflow: auto;
+  background: #101821eb;
+  padding: 10px 14px;
+  border-left: 2px solid #dbc08f;
+}
+.sc-tray button:not(:first-child),
+.sc-tray select {
+  display: block;
+  width: 100%;
+  margin: 2px 0;
+  text-align: left;
+}
+.sc-tray-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.sc-tray .sc-tray-head button {
+  width: auto;
+  padding: 2px 8px;
+  border: 0;
+}
+.sc-hint {
+  position: absolute;
+  bottom: calc(var(--sc-dock-height, 110px) + 6px);
+  left: 3vw;
+  margin: 0;
+  text-shadow: 0 1px 5px #101821;
+}
+.sc-fleets {
+  grid-area: 1/1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+  z-index: 2;
+}
+.sc-fleet {
+  position: relative;
+  min-width: 0;
+  background: linear-gradient(180deg, #12191fcb, #151b2291);
+  border-top: 1px solid #c2d4df90;
+  color: var(--brief-title);
+}
+.sc-fleet[data-target='true'] {
+  border-top: 2px solid #edce8b;
+}
+.sc-fleet[data-current='true'] {
+  background: #14232de6;
+  border-top: 2px solid #f0d08e;
+}
+.surface-command .sc-fleet-heading {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 3px 6px;
+  color: #e0e7ea;
+  font-size: 12px;
+  letter-spacing: 0.07em;
+}
+.sc-cards {
+  display: flex;
+  gap: 3px;
+  align-items: start;
+  align-content: start;
+  flex-wrap: wrap;
+  max-height: 18svh;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 4px 4px;
+  min-height: 48px;
+}
+.sc-empty {
+  font-size: 12px;
+  color: #b4bec5;
+  margin: 6px 2px;
+}
+.surface-command .sc-card {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  place-items: center;
+  flex: 0 0 59px;
+  width: 59px;
+  height: 51px;
+  box-sizing: border-box;
+  padding: 2px;
+  background: #0b141dba;
+  border: 1px solid #a4b6c16e;
+  color: #fff;
+  touch-action: pan-y;
+  cursor: grab;
+}
+.sc-card img {
+  width: 100%;
+  height: 30px;
+  object-fit: contain;
+  pointer-events: none;
+}
+.sc-card span {
+  align-self: end;
+  font-size: 10px;
+  line-height: 1.15;
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-card:not(:has(img)) span {
+  grid-row: span 2;
+  align-self: center;
+  white-space: normal;
+}
+.sc-card[data-company='true']::after {
+  content: '↓';
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  font: 600 12px/1 system-ui;
+  color: #f1dfb9;
+  background: #101a24c7;
+}
+.sc-card b {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: #0c1721cc;
+  padding: 0 2px;
+  font-size: 11px;
+}
+.surface-command .sc-card[aria-pressed='true'] {
+  border: 2px solid #f0d08e;
+}
+.surface-command .sc-drag-card {
+  position: fixed;
+  transform: translate(-50%, -80%);
+  z-index: 8;
+  pointer-events: none;
+}
+.surface-command .sc-drag-berth {width:58px;height:56px;padding:0;border:0;background:transparent;}
+.sc-drag-berth img {width:100%;height:100%;object-fit:contain;}
+.surface-command .sc-drag-card > img.surface-portrait {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.surface-command .sc-pin[data-empty='true'].sc-drop-over .sc-glyph { color: #fff4d3; }
+.sc-dock {
+  min-width: 0;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+  padding: 0;
+}
+.surface-command[data-camera='overview'] :is(.sc-pins, .sc-callouts, .sc-leaders) {
+  display: none;
+}
+.surface-command .sc-depth-cue,
+.surface-command .sc-depth-cue:hover {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: var(--sc-mid, max(50%, calc(var(--sc-head-height, 100px) + 26px)));
+  transform: translate(-50%, -50%);
+  width: 52px;
+  height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  color: #fff;
+  background: transparent;
+  filter: drop-shadow(0 1px 2px #071120);
+}
+.sc-depth-cue i {
+  display: block;
+  background: currentColor;
+  clip-path: polygon(0 0, 50% 56%, 100% 0, 100% 30%, 50% 100%, 0 30%);
+  width: var(--w);
+  height: var(--h);
+  animation: sc-descend 1.9s ease-in-out infinite;
+  animation-delay: var(--delay);
+}
+.sc-depth-cue i:nth-child(1) {
+  --w: 12px;
+  --h: 6px;
+  --delay: 0s;
+}
+.sc-depth-cue i:nth-child(2) {
+  --w: 18px;
+  --h: 8px;
+  --delay: 0.12s;
+}
+.sc-depth-cue i:nth-child(3) {
+  --w: 26px;
+  --h: 11px;
+  --delay: 0.24s;
+}
+@keyframes sc-descend {
+  0%,
+  68%,
+  100% {
+    opacity: 0.55;
+    transform: translateY(-2px) scale(0.84);
+  }
+  34% {
+    opacity: 1;
+    transform: translateY(1px) scale(1.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-depth-cue i {
+    animation: none;
+  }
+}
+.sc-roster {
+  position: absolute;
+  left: 50%;
+  top: max(calc(50% + 27px), calc(var(--sc-head-height, 100px) + 52px));
+  transform: translateX(-50%);
+  max-height: calc(100% - max(50%, var(--sc-head-height, 100px)) - 32px);
+  overflow: auto;
+  scrollbar-width: thin;
+  width: max-content;
+  max-width: min(90vw, 650px);
+  overflow-x: hidden;
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 1px 4px #080a0d;
+}
+.sc-roster .sc-site-area + .sc-site-area {
+  margin-top: 8px;
+}
+.sc-roster h2 {
+  margin: 6px 0 2px;
+  text-shadow:
+    -1px 0 2px #101820,
+    1px 1px 2px #101820,
+    0 0 7px #000;
+  font: 500 16px/1.2 var(--ui-font, system-ui);
+  letter-spacing: 0.07em;
+}
+.sc-roster .sc-sites {
+  --tile: clamp(44px, min(12vw, 8.2vh), 84px);
+  display: grid;
+  grid-template-columns: repeat(var(--site-cols, 5), minmax(0, var(--tile)));
+  justify-content: center;
+  min-width: 0;
+  overflow: visible;
+}
+.sc-roster .sc-garrison {
+  grid-template-columns: repeat(var(--unit-cols, 5), minmax(0, var(--tile)));
+}
+@media (max-width: 619px) {
+  .sc-roster .sc-sites:not(.sc-garrison) {
+    grid-template-columns: repeat(var(--site-cols-small, 4), minmax(0, var(--tile)));
+  }
+}
+.sc-roster .sc-sites button {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 1 / 0.94;
+  height: auto;
+  transform: translateY(var(--pad-arc, 0px)) scale(var(--rank-scale, 1));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  isolation: isolate;
+}
+.sc-roster .sc-sites button::before {
+  content: '';
+  position: absolute;
+  inset: 15% 7% -5%;
+  transform: perspective(260px) rotateY(var(--pad-turn, 0deg)) rotateX(55deg);
+  border: 1px solid transparent;
+  border-radius: 50%;
+  /* The same baked bevel remains visible when transparency effects are off,
+     during flight, and where sampling the live backdrop isn't supported. */
+  background: url('art/surface-glass-pad.png') center / 100% 100% no-repeat;
+  z-index: -1;
+}
+.sc-glass-probe {display:none;}
+.sc-roster .sc-glass-probe {display:block;position:absolute;inset:15% 7% -5%;visibility:hidden;pointer-events:none;transform:perspective(260px) rotateY(var(--pad-turn,0deg)) rotateX(55deg);}
+.sc-liquid-floor {pointer-events:none;}
+.sc-liquid-floor i {position:fixed;z-index:5;pointer-events:none;border-radius:50%;backdrop-filter:url(#sc-liquid-rim) blur(.8px) saturate(1.28) brightness(1.12);}
+.sc-roster .sc-sites button[data-berth] {touch-action:none;}
+.sc-roster .sc-sites button:is([aria-pressed='true'],[data-target='true'])::before {outline:1px solid #efd7a4;}
+.sc-roster .sc-sites button:is(.sc-drop-over,:focus-visible)::before {outline:2px solid white;}
+@media (prefers-reduced-transparency:reduce) { .sc-liquid-floor[data-finish='auto'] {display:none;} }
+@media (forced-colors:active) { .sc-liquid-floor {display:none;} }
+.sc-roster .sc-sites button[data-unit-slot][data-empty='true']::before { border: 1px dashed #d9e6edb3; }
+.sc-roster .sc-sites button[data-site-key][data-empty='true']::before { border: 3px double #c5d4dfb3; }
+.sc-roster .sc-sites button[data-empty='false']::after {
+  content: '';
+  position: absolute;
+  bottom: 12%;
+  left: 22%;
+  width: 56%;
+  height: 16%;
+  border-radius: 50%;
+  background: rgb(8 20 28 / .25);
+  z-index: -1;
+}
+.sc-roster .sc-sites {
+  padding: 4px 7px 16px;
+  column-gap: 5px;
+  row-gap: 1px;
+}
+.sc-roster .sc-sites button:is(:hover, :focus-visible)::before {
+  border-color: #fff2d9;
+  background-color: rgb(242 227 201 / .18);
+}
+.sc-roster .sc-sites button > .sc-glyph {
+  align-self: end;
+  transform: translateY(5px) scaleY(0.68);
+}
+.surface-command .sc-roster .sc-sites button img.surface-portrait {
+  inset: auto 3% 13%;
+  width: 94%;
+  height: 99%;
+  object-position: center bottom;
+  filter: drop-shadow(0 1px 1px #101822);
+}
+.sc-sites button {
+  position: relative;
+  overflow: visible;
+}
+.sc-sites button:has(.surface-portrait) > :not(.surface-portrait, .portrait-insignia) {
+  visibility: hidden;
+}
+.surface-command .sc-sites button img.surface-portrait {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px #03070bcc);
+}
+.sc-roster .sc-sites button img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.sc-roster .sc-sites button[data-empty='true'] .sc-glyph {
+  width: 13px;
+  height: 13px;
+  color: #e1e5e6;
+}
+.sc-roster .sc-sites button:hover {
+  background: transparent;
+}
+.sc-dock > div {
+  min-width: 0;
+}
+.sc-dock h2 {
+  color: var(--brief-title);
+  font: 500 13px/1.5 var(--ui-font, system-ui);
+  letter-spacing: 0.04em;
+  margin: 0 0 4px;
+}
+.sc-dock button,
+.sc-dock select {
+  background: #16232e;
+  color: inherit;
+  border: 1px solid #879da56b;
+  padding: 2px 6px;
+  font: inherit;
+}
+.sc-catalog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.sc-work {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sc-queue:has(> small:only-child) {
+  display: none;
+}
+.sc-dock .sc-work h2 {
+  margin: 0;
+}
+.sc-build-cards,
+.sc-sites,
+.sc-queue {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  overflow: visible;
+  align-items: stretch;
+  padding: 3px 3px 5px;
+}
+.sc-build-cards button,
+.sc-sites button,
+.sc-queue button {
+  flex: 0 0 auto;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  max-width: 96px;
+  font-size: 11px;
+  line-height: 1.1;
+}
+.sc-build-cards button {
+  min-width: 54px;
+  min-height: 46px;
+}
+.sc-build-cards button img,
+.sc-sites button img {
+  width: 32px;
+  height: 24px;
+  object-fit: contain;
+}
+.sc-build-cards button span,
+.sc-queue button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-build-cards button small,
+.sc-build-status {
+  color: #ddc9a3;
+}
+.sc-dock .sc-sites button {
+  width: 42px;
+  height: 42px;
+}
+.sc-dock .sc-sites button[data-empty='true'] {
+  border-color: transparent;
+  border-bottom: 1px solid #b7bdc044;
+  background: transparent;
+  color: #bcbfbe;
+  opacity: 0.75;
+}
+.sc-dock button:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+.sc-queue button {
+  min-height: 33px;
+}
+.sc-queue button:hover {
+  border-color: #efc591;
+}
+.sc-build-status,
+.sc-queue small,
+.sc-build-cards > small {
+  font-size: 11px;
+}
+@media (max-width: 679px) {
+  .sc-dock {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px 8px;
+    padding: 0;
+  }
+  .sc-catalog {
+    min-width: 0;
+  }
+  .sc-dock h2 {
+    margin: 0;
+    font-size: 12px;
+  }
+  .sc-sites,
+  .sc-queue {
+    padding-bottom: 3px;
+  }
+  .sc-dock .sc-sites button {
+    height: 30px;
+    width: 34px;
+  }
+  .sc-sites button img {
+    height: 14px;
+  }
+  .sc-build-cards button {
+    min-height: 36px;
+  }
+  .sc-build-cards button img {
+    height: 17px;
+  }
+  .sc-build-status {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+.sc-hint {
+  max-width: calc(94vw - 150px);
+  pointer-events: none;
+}
+@media (max-width: 849px) {
+  .surface-command {
+    padding: 10px 12px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 5px;
+  }
+  .sc-brief {
+    right: 10px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: min(290px, 78vw);
+    padding: 7px 10px;
+    max-height: 34svh;
+    gap: 4px;
+  }
+  .sc-brief:not([data-page='planet']),
+  .sc-brief[data-dense='true']:not([data-page='planet']) {
+    width: min(480px, calc(100% - 20px));
+    max-height: min(54svh, calc(100svh - var(--sc-head-height, 90px) - 45px));
+  }
+  .sc-brief .sc-build-cards {
+    grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+    gap: 3px;
+  }
+  .sc-brief .sc-build-cards button {
+    min-height: 36px;
+  }
+  .sc-brief .sc-build-cards button img,
+  .sc-brief .sc-build-cards .sc-glyph {
+    height: 19px;
+  }
+  .sc-fleets {
+    grid-area: 1/1;
+  }
+  .surface-command {
+    --sc-mid: max(
+      calc(var(--sc-head-height, 85px) + 30px),
+      calc((100% - var(--sc-card-height, 200px) + var(--sc-head-height, 85px)) * 0.5 - 65px)
+    );
+  }
+  .surface-command .sc-roster {
+    top: calc(var(--sc-mid) + 26px);
+    max-height: calc(100% - var(--sc-card-height, 200px) - var(--sc-mid) - 30px);
+  }
+  .sd-well {
+    height: clamp(54px, 8vh, 75px);
+  }
+  .sd-well[data-shot='photo'] {
+    max-height: 16svh;
+  }
+  .surface-dossier {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .sc-brief {
+    overscroll-behavior: contain;
+  }
+  .sc-item-detail {
+    grid-template-columns: 78px minmax(0, 1fr);
+    column-gap: 7px;
+  }
+  .sc-item-picture {
+    grid-row: 1 / span 2;
+    height: 78px;
+  }
+  .sc-description {
+    max-height: 3.9em;
+  }
+  .sc-buy {
+    grid-column: 1/-1;
+  }
+  .sc-catalog h2.sc-catalog-title {
+    font-size: 19px;
+  }
+  .sc-catalog {
+    gap: 3px;
+  }
+  .sc-brief h1 {
+    font-size: 25px;
+  }
+  .sc-brief .sc-stats {
+    font-size: 12px;
+  }
+  .sc-cards {
+    min-height: 41px;
+  }
+  .surface-command .sc-card {
+    width: 47px;
+    flex-basis: 47px;
+    height: 43px;
+  }
+  .sc-card img {
+    height: 24px;
+  }
+}
+@media (orientation: landscape) and (max-height: 570px) {
+  .sc-brief:not([data-page='planet']),
+  .sc-brief[data-dense='true']:not([data-page='planet']) {
+    width: min(52vw, 525px);
+    max-height: calc(100svh - var(--sc-head-height, 68px) - 18px);
+  }
+  .sc-item-detail {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 3px 8px;
+  }
+  .sc-item-picture {
+    height: 80px;
+    grid-row: 1 / span 2;
+  }
+  .sc-description {
+    max-height: 3.9em;
+  }
+  .sc-buy {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 679px) {
+  .sc-head {
+    max-width: 100%;
+  }
+  .sc-stats {
+    font-size: 12px;
+  }
+  .sc-resume {
+    font-size: 14px;
+    padding: 5px 9px;
+  }
+  .sc-tray {
+    bottom: calc(var(--sc-dock-height, 140px) + 39px);
+    max-height: 18vh;
+  }
+  .sc-hint {
+    font-size: 13px;
+    max-width: calc(94vw - 108px);
+  }
+}
+/* Orbital command frame. The four SVG panels share the rendered globe's radius;
+   their cutouts are decorative and never sit on top of a deployment target. */
+.sc-wings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.sc-wings path {
+  fill: #111e2b9c;
+  stroke: #a1b7c44a;
+  stroke-width: 1;
+}
+.sc-owner {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: max(14px, calc((50% - var(--sc-limb, 36vh)) * 0.29));
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  max-width: 33%;
+  text-align: center;
+  pointer-events: none;
+  line-height: 1.15;
+  text-shadow: 0 1px 4px #070d15;
+}
+.sc-owner small {
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: #c6d0d6;
+}
+.sc-owner strong {
+  font-weight: 500;
+  font-size: clamp(16px, 2.1vw, 31px);
+  padding: 2px 1px 4px;
+  border-bottom: 2px solid var(--sc-owner-color, #d6c69f);
+}
+.surface-command-on .game-pause-play {
+  left: 18px;
+  transform: none;
+}
+.surface-command .sc-depth-cue,
+.surface-command .sc-depth-cue:hover {
+  top: var(--patch-y, 32%);
+  left: var(--patch-x, 50%);
+  width: var(--patch-size, 64px);
+  height: var(--patch-size, 64px);
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  justify-content: flex-end;
+  overflow: visible;
+  outline-offset: 4px;
+}
+.sc-decision .sc-depth-cue,
+.sc-decision .sc-hint {
+  visibility: hidden;
+}
+.sc-depth-cue:focus-visible {
+  outline: 2px solid #fff;
+}
+.sc-depth-cue i {
+  position: absolute;
+  top: calc(100% + var(--offset));
+  clip-path: polygon(0 70%, 50% 0, 100% 70%, 100% 100%, 50% 45%, 0 100%);
+  animation-name: sc-approach;
+}
+.sc-depth-cue i:nth-child(1) {
+  --offset: 14px;
+}
+.sc-depth-cue i:nth-child(2) {
+  --offset: 7px;
+}
+.sc-depth-cue i:nth-child(3) {
+  --offset: -3px;
+}
+.sc-depth-cue::after {
+  content: '';
+  position: absolute;
+  height: 24px;
+  top: 100%;
+  width: 44px;
+}
+@keyframes sc-approach {
+  0%,
+  75%,
+  100% {
+    opacity: 0.65;
+    transform: translateY(2px);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.sc-encounter {
+  position: absolute;
+  z-index: 4;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  max-width: 34vw;
+  text-align: center;
+}
+.sc-encounter button {
+  border: 1px solid #c2b697;
+  background: #1d2b36;
+  color: #fff4dc;
+  padding: 6px 16px;
+}
+@media (min-width: 850px), (min-width: 620px) and (min-aspect-ratio: 13/10) {
+  .sc-fleets {
+    position: absolute;
+    top: 8px;
+    bottom: 8px;
+    left: clamp(16px, 2.6vw, 42px);
+    width: calc(50% - var(--sc-limb, 36vh) - clamp(29px, 4vw, 60px));
+    grid-template-columns: minmax(0, 1fr);
+    pointer-events: none;
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    align-items: center;
+  }
+  .sc-fleet {
+    pointer-events: auto;
+    border-top: 0;
+    background: none;
+    padding: 5px 0;
+  }
+  .sc-fleet[data-target='true'],
+  .sc-fleet[data-current='true'] {
+    border-top: 0;
+    box-shadow: inset 3px 0 #dec391;
+    background: #182733aa;
+  }
+  .surface-command .sc-fleet-heading {
+    font-size: clamp(14px, 1.2vw, 19px);
+    letter-spacing: 0.08em;
+    margin-bottom: 5px;
+  }
+  .sc-brief,
+  .sc-brief:not([data-page='planet']),
+  .sc-brief[data-dense='true']:not([data-page='planet']) {
+    right: clamp(14px, 2vw, 36px);
+    bottom: auto;
+    top: 50%;
+    transform: translateY(-50%);
+    width: calc(50% - var(--sc-limb, 36vh) - clamp(24px, 3vw, 52px));
+    max-width: 460px;
+    max-height: calc(100svh - 56px);
+    background: none;
+    border: 0;
+    padding: 4px 6px;
+  }
+  .surface-command .sc-roster {
+    top: 51%;
+    max-height: calc(46% - 16px);
+  }
+  .surface-command[data-camera='ground'] .sc-wings {
+    opacity: 0.32;
+  }
+  .surface-command[data-camera='ground'] :is(.sc-fleet, .sc-brief) {
+    background: #101c26df;
+  }
+  .sc-hint {
+    bottom: 10px;
+    max-width: 45vw;
+  }
+  .sc-tray {
+    left: 2vw;
+    bottom: 26px;
+    z-index: 4;
+    max-width: calc(50vw - var(--sc-limb, 36vh) - 32px);
+  }
+}
+@media (max-width: 619px), (max-width: 849px) and (aspect-ratio < 13/10) {
+  .sc-wings {
+    display: none;
+  }
+  .sc-fleets {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    width: clamp(98px, 31vw, 205px);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .surface-command .sc-fleet-heading {
+    padding: 1px 5px;
+    font-size: 12px;
+  }
+  .sc-fleet .sc-cards {
+    min-height: 0;
+    padding: 1px 3px 2px;
+  }
+  .sc-fleet .sc-card {
+    width: 37px;
+    flex-basis: 37px;
+    height: 31px;
+  }
+  .sc-fleet .sc-card img {
+    height: 17px;
+  }
+  .sc-fleet .sc-empty {
+    margin: 0 3px;
+  }
+  .sc-owner {
+    top: 10px;
+    left: 50%;
+    max-width: 31%;
+  }
+  .surface-command-on .game-pause-play {
+    left: auto;
+    right: 4px;
+    top: 4px;
+  }
+  .surface-command .sc-roster {
+    /* Grow up from the actual report edge when sites flow to a second row.
+       Only scroll vertically once the fleet rail and lens leave no more room. */
+    top: auto;
+    bottom: calc(var(--sc-card-height, 174px) + 6px);
+    max-height: max(80px, calc(100% - var(--sc-card-height, 174px) - var(--sc-head-height, 100px) - 66px));
+  }
+  .sc-decision .sc-brief {
+    bottom: 82px;
+  }
+  .sc-encounter {
+    max-width: 80vw;
+    bottom: 6px;
+  }
+}
+@media (forced-colors: active) {
+  .sc-wings path {
+    stroke: CanvasText;
+    fill: Canvas;
+  }
+  .sc-depth-cue i {
+    background: ButtonText;
+  }
+}
+/* A placement tablet has no dossier or empty backing wing. The fleet manifests,
+   title, selection controls and any markerless garrison remain live. */
+.surface-command .sc-brief[hidden], .surface-command[data-tablet='true'] .sc-wings > path:nth-child(4) { display: none; }
+.surface-command[data-tablet='true'] .sc-wings { opacity: .24; }
+/* The magnifier is a HUD optic, never painted onto the globe. A short leader
+   and a hard optical stop separate the projected image from its source. */
+.sc-lens,
+.sc-lens-reticle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.sc-lens {
+  border-radius: 50%;
+  overflow: hidden;
+  border: 3px solid #172c3b;
+  background: #172a3cd9;
+  box-shadow:
+    inset 0 0 0 1px #b4e3ed,
+    0 5px 12px #040b15aa;
+}
+.sc-lens canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scaleY(-1);
+  filter: saturate(0.86) contrast(1.09);
+}
+/* An unread TED leaves a clear optical aperture over the mounted globe, not an empty blue disk. */
+.sc-lens:not([data-ready='true']) { background: transparent; }
+.sc-lens:not([data-ready='true']) :is(canvas, small) {
+  visibility: hidden;
+}
+.sc-lens::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, #94edff12 3px 4px);
+  box-shadow:
+    inset 0 0 0 1px #91d2e0ad,
+    inset 0 0 14px #17486180;
+}
+.sc-lens small {
+  position: absolute;
+  z-index: 1;
+  bottom: 6%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  color: #e4faff;
+  background: #0a2434dc;
+  font: 500 clamp(10px, 1.3vh, 13px) / 1.2 var(--ui-font);
+  letter-spacing: 0.08em;
+}
+.sc-lens-reticle {
+  overflow: visible;
+  fill: none;
+  stroke: #bde7ee;
+  stroke-width: 1;
+}
+.sc-lens-reticle > * {
+  vector-effect: non-scaling-stroke;
+}
+/* Dock the live survey under the fleet, with a line back to its real optical
+   anchor. Chevrons and the entire circle activate the same keyboard control. */
+.sc-survey-line { position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;fill:none;stroke:#bbd9de;stroke-width:1; }
+.sc-survey-line path {opacity:.63;} .sc-survey-line circle {fill:#d4e7e9;stroke:#52636a;}
+.surface-command:is([data-camera='ground'],[data-flight='true'],.sc-decision,:has(.sc-depth-cue[hidden])) .sc-survey-line {display:none;}
+.sc-depth-cue .sc-lens:not([data-ready='true']) {background:rgba(39,58,67,.32);}
+.sc-depth-cue:not(:hover,:focus-visible) .sc-lens small {display:none;}
+.sc-depth-cue:is(:hover, :focus-visible) .sc-lens {
+  border-color: #97d2e2;
+}
+.sc-fleet {
+  transform-origin: 15% 50%;
+}
+.sc-fleet[data-slot='0'] {
+  --bank: -6deg;
+  --offset: 3%;
+}
+.sc-fleet[data-slot='1'] {
+  --bank: 0deg;
+  --offset: 0%;
+}
+.sc-fleet[data-slot='2'] {
+  --bank: 6deg;
+  --offset: 3%;
+}
+.surface-command[data-camera='overview'] .sc-fleet {
+  transform: perspective(650px) translateX(var(--offset)) rotateZ(var(--bank)) rotateY(16deg);
+}
+@media (min-width: 850px), (min-width: 620px) and (min-aspect-ratio: 13/10) {
+  .sc-fleets {
+    top: 13%;
+    bottom: 13%;
+  }
+  .surface-command[data-camera='overview'] .sc-brief[data-page='planet'] {
+    height: calc(100svh - 64px);
+    align-content: start;
+  }
+  .surface-command[data-camera='ground'] .sc-planet-face {
+    order: 1;
+  }
+}
+@media (max-width: 619px), (max-width: 849px) and (aspect-ratio < 13/10) {
+  .sc-fleet[data-slot='0'] {
+    --bank: -3deg;
+  }
+  .sc-fleet[data-slot='2'] {
+    --bank: 3deg;
+  }
+  .surface-command[data-camera='overview'] .sc-brief[data-page='planet'] {
+    max-height: min(25svh, 235px);
+  }
+}
+@media (forced-colors: active) {
+  .sc-lens-reticle {
+    stroke: ButtonText;
+  }
+}

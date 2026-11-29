@@ -1,0 +1,80 @@
+// Store only semantic layout choices, never a mount's component names or command bindings.
+export const layoutModes = { space: 'Space', land: 'Land', galaxy: 'Galaxy Map' };
+const panelPositions = [
+  ['original', 'Mod position'],
+  ['dock', 'Command dock'],
+  ['strip', 'Selection strip']
+];
+export const layoutFields = {
+  presentation: [
+    ['original', 'Mod interface'],
+    ['shared', 'Universal command deck']
+  ],
+  dock: [
+    ['left', 'Upper left'],
+    ['right', 'Upper right']
+  ],
+  radar: [
+    ['original', 'Mod position'],
+    ['opposite', 'Opposite the command deck']
+  ],
+  strip: [
+    ['right', 'Lower right'],
+    ['left', 'Lower left']
+  ],
+  spacing: [
+    ['comfortable', 'Comfortable'],
+    ['compact', 'Compact']
+  ],
+  artwork: [
+    ['text', 'Labels'],
+    ['icons', 'Mod icons and labels']
+  ],
+  cardSize: [
+    ['standard', 'Standard'],
+    ['small', 'Small'],
+    ['large', 'Large']
+  ],
+  heroes: panelPositions,
+  activity: panelPositions,
+  reserves: panelPositions,
+  priority: [
+    ['map', 'Map controls first'],
+    ['mod', 'Mod commands first']
+  ]
+};
+export const widgetLabels = mode => ({
+  heroes: 'Hero portraits',
+  activity: mode === 'land' ? 'Research and weather' : 'Research sidebar',
+  reserves: 'Reinforcement tray'
+});
+export function layoutFieldKeys(mode) {
+  return Object.keys(layoutFields).filter(key => (mode === 'galaxy' ? !['activity', 'reserves'].includes(key) : key !== 'priority'));
+}
+export const layoutKey = mode => `swr-ui-layout-v1-${mode}`;
+const defaultValue = key => layoutFields[key][0][0];
+export function readLayout(mode, storage) {
+  const keys = layoutFieldKeys(mode),
+    result = Object.fromEntries(keys.map(key => [key, defaultValue(key)]));
+  try {
+    const saved = JSON.parse((storage ?? localStorage).getItem(layoutKey(mode)));
+    for (const key of keys) if (layoutFields[key].some(([value]) => value === saved?.[key])) result[key] = saved[key];
+  } catch {
+    /* A blocked or old store uses the authored interface. */
+  }
+  return result;
+}
+export function saveLayoutField(mode, key, value, storage) {
+  if (!Object.hasOwn(layoutModes, mode) || !layoutFieldKeys(mode).includes(key) || !layoutFields[key].some(([v]) => v === value)) return;
+  try {
+    storage ??= localStorage;
+    const saved = readLayout(mode, storage);
+    saved[key] = value;
+    // Keep patches sparse: editing Space's dock must not export unedited defaults.
+    const entries = Object.entries(saved).filter(([k, v]) => defaultValue(k) !== v);
+    if (entries.length) storage.setItem(layoutKey(mode), JSON.stringify(Object.fromEntries(entries)));
+    else storage.removeItem(layoutKey(mode));
+  } catch {
+    /* The active game can still apply the choice. */
+  }
+}

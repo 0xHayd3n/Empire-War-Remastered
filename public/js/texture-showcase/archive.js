@@ -24,10 +24,9 @@ function join(parts) {
   }
   return out;
 }
-export function storeZip(entries) {
-  const body = [],
-    directory = [];
-  let pos = 0;
+export function* storedZipChunks(entries) {
+  const directory = [];
+  let pos = 0, count = 0;
   for (const [path, data] of entries) {
     const name = enc.encode(path),
       sum = crc(data);
@@ -50,19 +49,23 @@ export function storeZip(entries) {
     c.u16(28, name.length);
     c.u32(42, pos);
     directory.push(c.bytes, name);
-    body.push(h.bytes, name, data);
     pos += 30 + name.length + data.length;
+    if (++count > 65535 || pos > 0xffffffff) throw Error('Archive exceeds ZIP32 limits');
+    yield h.bytes; yield name; yield data;
   }
   const end = record(22);
   end.u32(0, 0x06054b50);
-  end.u16(8, entries.length);
-  end.u16(10, entries.length);
+  end.u16(8, count);
+  end.u16(10, count);
   end.u32(
     12,
     directory.reduce((n, a) => n + a.length, 0)
   );
   end.u32(16, pos);
-  return join([...body, ...directory, end.bytes]);
+  yield* directory; yield end.bytes;
+}
+export function storeZip(entries) {
+  return join([...storedZipChunks(entries)]);
 }
 export function readTextureZip(a, allowed) {
   if (a.byteLength > 64 * 1024 * 1024 || a.length < 22) throw Error('Not a showcase ZIP');

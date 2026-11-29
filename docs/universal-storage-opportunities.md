@@ -1,5 +1,24 @@
 # What could be shared next?
 
+## Does Rapier let us strip installed assets?
+
+**No installed asset was proved safe to delete because of Rapier; no files were removed.** Physics changes how a supported death is presented. Space still loads the authored `DIE` animation before releasing the pieces (`public/js/game/render.js`, `deathClone`); land still selects ordinary and specific death clips (`public/js/game/land.js`, `die`) and preserves the gameplay lifetime of obstacle wrecks (`blockWreck`). Meshes and skeletons provide the pieces themselves. Unsupported or over-budget deaths still use the authored path. These requirements are independent of whether one observed kill visibly played its death clip. Do not remove animations, models, collision helpers or scripts from a subscribed item based on their name or one playthrough.
+
+Read-only Windows snapshot at `757bab3` (local working tree). Steam's installed-items manifest listed **26 items** for app 32470; audited each directory once, plus the full base game and Forces of Corruption install. Saved load orders are not extra copies of those directories.
+
+| Measurement | Result | Interpretation |
+|---|---:|---|
+| Steam files | 166,827 paths, 137.23 GiB | Logical contents, not allocated clusters. No symlinks/reparse points skipped or unreadable paths reported. |
+| Identical whole files | **43.46 GiB** (46,666,351,349 bytes) | 60,772 extra copies across 37,636 identical-content groups. Size buckets followed by full SHA-256, including differently named files. Counted distinct file identities; no existing hard links counted as savings. MEGs count as whole files here, not individually reclaimable members. |
+| Where those duplicates are | 22.77 GiB DDS, 14.15 GiB ALO, 2.70 GiB TED, 1.72 GiB WAV, 2.12 GiB other | For example, both Awakening mods' `Kuat_Ring.ALO` files also compared equal byte-for-byte (141,712,896 bytes). The paths must still resolve independently. |
+| Death-named `.ALA` candidates | 4,307 entries, **160.45 MiB** | Loose files plus the directories of all 54 MEGs. Basename tokens `DIE`, `DEATH`, `DYING`, `DEAD`, including numbered variants; duplicates counted. This is a filename inventory, **not** measured unused bytes or a complete semantic animation list. |
+| Universal's six primary manifests | **41.54 GiB already avoided** vs six separate expanded payloads | `node tools/audit-universal-packs.mjs`: 117.56 GiB logical, 76.02 GiB distinct. This comparison is **not additive** to the Steam figure. |
+| Universal's current object cache | **33.84 GiB** (36,340,514,999 bytes) | All 25,927 cached objects hashed correctly. For each referring primary, verified an installed winning loose file or MEG slice against that digest: 42,147 profile/digest checks, zero mismatches, zero orphan objects. Count bytes once per digest. |
+
+**Implemented and measured separately from the audit above.** Installed-mode reads now verify the winning parent bytes without writing objects. The guarded trim checked both sides again, found six thin packs and removed 25,927 private objects. They contained **36,340,514,999 bytes** of content and used **36,397,346,328 allocated bytes on NTFS (33.90 GiB)**; none was hard-linked. After trimming, full and range reads passed on all six mounted profiles; stock → Fall of the Republic → restored stock passed on WebGPU. The object store remained empty. Offline loading without a parent passed separately with a materialized fixture. No Steam files were deleted or linked. Receipts on the audit machine: `C:/WINDOWS/TEMP/eawr-rapier-storage/` (`report.json`, `parents.json`, `applied.log`, `immediate-before.json`, `post-trim-battles.log`, `after-battles.json`).
+
+## Earlier measurements
+
 Read-only measurements against the six built mini-mod manifests at `9b6b330`, the local stock game and the six corresponding installed parents. These are alternatives to **whole-object sharing already in place**. No cache was purged, no pack format changed, and none of the numbers below is freed disk, a Steam download saving or an in-game timing.
 
 ## Installed mode: avoid the second copy

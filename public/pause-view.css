@@ -1,0 +1,78 @@
+/* Keep the playing field sharp. A still rim catches the light; only Play takes input. */
+.game-pause-ui {
+  position: fixed;
+  inset: 0;
+  z-index: 55; /* Above the HUD, below native modal dialogs. */
+  pointer-events: none;
+}
+.game-pause-edge {
+  --frost: clamp(14px, 3.6vmin, 38px);
+  box-shadow:
+    inset 0 0 0 1px #d3eff7aa,
+    inset 0 0 var(--frost) #9bd0e8a3;
+  background: radial-gradient(ellipse 24% 32% at 0 0, #b4dce555, transparent 92%),
+    radial-gradient(ellipse 24% 32% at 100% 100%, #b4dce544, transparent 92%);
+}
+.game-pause-ui[hidden],
+.game-pause-play[hidden],
+body:has(#menu:not(.hidden)) > .game-pause-ui,
+body:is(.hud-hidden, .cinematic, .shooter-on, .chase-view) > .game-pause-ui:not(.game-pause-edge) {
+  display: none;
+}
+.game-pause-play {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: max(10px, env(safe-area-inset-top));
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #c4dce5aa;
+  border-radius: 50%;
+  background: #0b1b28eb;
+  color: #f1f6f5;
+  box-shadow: 0 2px 6px #0007;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.game-pause-play svg {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.game-pause-play:hover {
+  background: #243b49;
+  border-color: currentColor;
+}
+.game-pause-play:focus-visible {
+  outline: 2px solid #ffe1a2;
+  outline-offset: 3px;
+}
+.game-pause-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.game-pause-sample {
+  position: absolute;
+  z-index: 0;
+}
+.game-pause-sample button {
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .game-pause-edge {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .game-pause-play:focus-visible {
+    outline-color: Highlight;
+  }
+}

@@ -96,6 +96,23 @@ export function iconUrl(name) {
   return url;
 }
 
+// The orbital header used to composite a CSS mask over the moving canvas.
+// Tint the mounted icon's alpha once, without a GPU readback or a mask layer.
+export function iconStencilUrl(name, rgb) {
+  const rect = iconCanvasRect(name);
+  if (!rect || !pixels) return '';
+  const key = name.trim().toUpperCase() + '|mask:' + rgb.join(',');
+  if (!urls.has(key)) urls.set(key, pixelsUrl(rect.w, rect.h, (dst, at) => {
+    for (let y = 0; y < Math.min(rect.h, pixels.height - rect.y); y++)
+      for (let x = 0; x < Math.min(rect.w, pixels.width - rect.x); x++) {
+        const i = at + (y * rect.w + x) * 4;
+        dst[i] = rgb[0]; dst[i + 1] = rgb[1]; dst[i + 2] = rgb[2];
+        dst[i + 3] = pixels.data[((rect.y + y) * pixels.width + rect.x + x) * 4 + 3];
+      }
+  }));
+  return urls.get(key);
+}
+
 export function iconAdditiveUrl(name, tint = null) {
   if (!name || !pixels) return '';
   const key = name.trim().toUpperCase(),
@@ -140,6 +157,32 @@ export function iconOpaque(name) {
   const all = solid >= r.w * r.h * 0.8;
   opaque.set(key, all);
   return all;
+}
+
+// A small, independent CPU copy for optional roster art. Work from the atlas
+// we already decoded, never read the full texture back from a canvas during flight.
+const derived = new WeakMap();
+export function derivedIconUrl(name, style, transform) {
+  const r = iconCanvasRect(name);
+  if (!r || !atlas || !pixels) return '';
+  let cache = derived.get(atlas);
+  if (!cache) derived.set(atlas, cache = new Map());
+  const key = style + ':' + name.trim().toUpperCase();
+  if (cache.has(key)) return cache.get(key);
+  let url = '';
+  if (r.w >= 24 && r.w === r.h && r.x+r.w <= pixels.width && r.y+r.h <= pixels.height) {
+    // The mounted command-button grid is nominally 50px: sample larger atlases
+    // at that working size too, bounding the cost of the optional cutout.
+    const side=Math.min(50,r.w), data=new Uint8ClampedArray(side*side*4);
+    for(let y=0;y<side;y++)for(let x=0;x<side;x++){
+      const sx=r.x+Math.floor((x+.5)*r.w/side), sy=r.y+Math.floor((y+.5)*r.h/side), i=4*(sy*pixels.width+sx);
+      data.set(pixels.data.subarray(i,i+4),4*(y*side+x));
+    }
+    const out=transform({data,width:side,height:side});
+    if(out) url=pixelsUrl(out.width,out.height,(dst,at)=>dst.set(out.data,at));
+  }
+  cache.set(key,url);
+  return url;
 }
 
 export function iconCanvasRect(name) {

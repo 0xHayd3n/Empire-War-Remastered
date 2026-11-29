@@ -97,7 +97,7 @@ export function tutorialReward(host, e) {
       return true;
     }
     case 'FLASH_SPECIAL_ABILITY': {
-      const el = [...document.querySelectorAll('[data-component^="SPECIAL_BUTTON_"]')].find(b => key(b._ability || b.title) === key(p[0]));
+      const el = [...document.querySelectorAll('[data-component^="SPECIAL_BUTTON_"]')].find(b => key(b._ability || b.title || b.dataset.swrTip) === key(p[0]));
       if (el) {
         fx().flashElement(el, '', {});
         fx().pointAt({ el, tag: p[1] || '' });
@@ -230,7 +230,7 @@ export function tutorialReward(host, e) {
       if (!present(p[0])) host.errors?.set(e.name, 'Set weather failed due to incomplete parameters');
       return true;
     case 'PAUSE_GAME':
-      if (!game.paused) game.togglePause?.();
+      if (!game.paused) game.togglePause?.(false);
       return true;
     case 'SET_HEALTH': {
       if (!present(p[0]) || !present(p[1])) return true;

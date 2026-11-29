@@ -1,3 +1,4 @@
+import { campaignCaps, validCap } from './campaigncaps.js';
 import { Lockstep, TURN } from './netgame.js';
 import { ticker } from '../net.js';
 import { simRandomState } from './simrandom.js';
@@ -34,6 +35,10 @@ export function galaxyHash(game) {
     for (let i = 0; i < s.length; i++) mixInt(s.charCodeAt(i));
   };
   mix(g.time);
+  if (g.landPopCap || g.spacePopCap) {
+    mixInt(g.landPopCap);
+    mixInt(g.spacePopCap);
+  }
   for (const x of simRandomState()) mixInt(x);
   for (const p of g.players) {
     mixStr(p.faction);
@@ -286,6 +291,15 @@ export function runCommand(game, faction, cmd) {
     case 'result':
       game.mpBattles?.result(faction, cmd.id, cmd.r);
       return {};
+    case 'popcaps': {
+      if (game.net && (game.actingPid == null || game.actingPid !== game.net.lock.hostPlayer)) return {};
+      if (campaignCaps.some(spec => cmd[spec.orderKey] !== undefined && !validCap(spec, cmd[spec.orderKey]))) return {};
+      for (const { key, orderKey } of campaignCaps) {
+        if (cmd[orderKey] === 0) delete g[key];
+        else if (cmd[orderKey] !== undefined) g[key] = cmd[orderKey];
+      }
+      return { ok: true };
+    }
     case 'left':
       return {};
   }

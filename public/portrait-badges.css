@@ -1,0 +1,134 @@
+:where([data-portrait-class]) {
+  position: relative;
+}
+/* Native portrait dimensions, hit targets and authored frame layers stay intact. */
+[data-portrait-class] > .portrait-insignia {
+  position: absolute;
+  inset: auto 0 0 auto;
+  z-index: 2;
+  display: block;
+  width: clamp(9px, 35%, 24px);
+  height: auto;
+  aspect-ratio: 1;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+  padding: 0;
+  /* Only the chosen artwork is generated. A missing databank URL must not
+     invalidate sizing and tile the upper-left corner of a 64px stamp. */
+  background: var(--insignia-databank, none) center / contain no-repeat;
+  pointer-events: none;
+}
+html.no-portrait-badges [data-portrait-class] > .portrait-insignia {
+  display: none;
+}
+html:not(.no-portrait-badges) img[data-portrait-image] {
+  content: var(--portrait-databank);
+}
+html.dot-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] { content: var(--portrait-roleDots); }
+html.dot-portrait-badges .portrait-insignia { background-image: var(--insignia-roleDots); }
+html.solid-dot-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] { content: var(--portrait-roleDotsSolid); }
+html.solid-dot-portrait-badges .portrait-insignia { background-image: var(--insignia-roleDotsSolid); }
+html.precision-line-badges:not(.no-portrait-badges) img[data-portrait-image] { content: var(--portrait-precisionLine); }
+html.precision-line-badges .portrait-insignia { background-image: var(--insignia-precisionLine); }
+html.legacy-polish-badges:not(.no-portrait-badges) img[data-portrait-image] { content: var(--portrait-legacyPolish); }
+html.legacy-polish-badges .portrait-insignia { background-image: var(--insignia-legacyPolish); }
+html.flat-dot-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] { content: var(--portrait-flatDots); }
+html.flat-dot-portrait-badges .portrait-insignia { background-image: var(--insignia-flatDots); }
+html.map-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] {
+  content: var(--portrait-tactical);
+}
+html.map-portrait-badges .portrait-insignia {
+  background-image: var(--insignia-tactical);
+}
+html.pictorial-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] {
+  content: var(--portrait-remastered);
+}
+html.pictorial-portrait-badges .portrait-insignia {
+  background-image: var(--insignia-remastered);
+}
+html.classic-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] {
+  content: var(--portrait-classic);
+}
+html.classic-portrait-badges .portrait-insignia {
+  background-image: var(--insignia-classic);
+}
+/* Only the inert, absolutely positioned stamp is a query container, never the
+   native button. Size/shorten by the available portrait, without layout reads. */
+html.word-portrait-badges:not(.no-portrait-badges) img[data-portrait-image] { content: var(--portrait-words); }
+html.word-portrait-badges [data-portrait-class] > .portrait-insignia {
+  width: 100%; height: clamp(9px, 26%, 16px); aspect-ratio: auto;
+  container: portrait-word / inline-size;
+  background: none;
+}
+html.word-portrait-badges .portrait-key .portrait-insignia {
+  display: block; width: 5.8em; height: 1.2em; background: none;
+}
+html.word-portrait-badges .portrait-insignia::after {
+  content: ''; display: block; width: 100%; height: 100%;
+  background: var(--insignia-words) bottom right / contain no-repeat;
+}
+html.word-portrait-badges .portrait-key .portrait-insignia::after { background-position: left center; }
+@container portrait-word (width < 38px) {
+  html.word-portrait-badges .portrait-insignia::after { background-image: var(--insignia-compactWords); }
+}
+/* Keep prices and queue percentages clear even when the mounted font has wide digits. */
+html:not(.no-portrait-badges) :is(.hslot, .b):has([data-portrait-class]) > .cost,
+html:not(.no-portrait-badges) .b[data-portrait-class] > .cost {
+  top: 1px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  text-align: center;
+}
+html:not(.no-portrait-badges) #cmdbar .galactic-build[data-portrait-class] > .portrait-price,
+html:not(.no-portrait-badges) #cmdbar .hqueue:has([data-portrait-class]) > span {
+  inset: 1px auto auto 50% !important;
+  transform: translateX(-50%) !important;
+}
+/* Counts printed at lower right by the native skin get their corner back when disabled. */
+html:not(.no-portrait-badges) :is(.rslot, .sp-chip)[data-portrait-class] > :is(span, em),
+html:not(.no-portrait-badges) [data-portrait-class] > .portrait-count {
+  right: auto !important;
+  left: 2px;
+  transform-origin: left bottom !important;
+}
+html.word-portrait-badges:not(.no-portrait-badges) :is(.rslot,.sp-chip)[data-portrait-class] > :is(span:not(.bar),em),
+html.word-portrait-badges:not(.no-portrait-badges) [data-portrait-class] > .portrait-count {
+  inset: 1px 2px auto auto !important;
+}
+html.word-portrait-badges .portrait-key ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr)); }
+.portrait-key ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9em, 1fr));
+  gap: 0.35em;
+  list-style: none;
+  padding: 0;
+}
+.portrait-key h4 { margin: 0.8em 0 0; }
+.portrait-key ul { margin-top: 0.35em; }
+.portrait-key li {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.portrait-key .portrait-insignia {
+  background-image: var(--insignia-databank);
+  width: 1.65em;
+  height: 1.65em;
+  background-size: contain;
+  flex: none;
+}
+.portrait-word-detail { display: none; }
+html:is(.word-portrait-badges,.dot-portrait-badges,.solid-dot-portrait-badges,.precision-line-badges,.legacy-polish-badges,.flat-dot-portrait-badges):not(.no-portrait-badges) .portrait-word-detail { display: block; }
+.us-portrait-samples {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.us-portrait-samples > div {
+  width: 54px;
+  height: 54px;
+  background: center / contain no-repeat;
+}

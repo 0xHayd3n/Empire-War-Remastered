@@ -820,6 +820,13 @@ button.ab.cmd {
   margin-top: 2px;
 }
 
+body.chase-view canvas { cursor: none !important; }
+.chase-reticle { position: fixed; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 50; pointer-events: none; color: #d8e6f4; }
+.chase-reticle[data-state="in"] { color: #ff7a3a; }
+.chase-reticle svg { width: 100%; height: 100%; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000); }
+.chase-note[hidden] { display: none !important; }
+.chase-note { position: fixed; left: 50%; top: 104px; transform: translateX(-50%); z-index: 50; pointer-events: none; font: 12px "Segoe UI", sans-serif; color: #ffd76a; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+
 body:not(.original-hud) #cmdbar,
 body:not(.original-hud) #reinforceWin,
 body:not(.original-hud) #sidebar,
@@ -1235,10 +1242,10 @@ body:not(.original-hud) .heroframe {
 }
 .heroslot {
   position: absolute;
+  pointer-events: auto;
 }
 .heroslot.mine {
   cursor: pointer;
-  pointer-events: auto;
 }
 .heroslot i {
   position: absolute;
@@ -2489,7 +2496,34 @@ body.attract #buildTag {
 .bug-report-toast[data-kind='bad'] {
   border-color: rgba(230, 110, 100, 0.7);
 }
+/* Keep the mounted pointer on HTML controls as well as on the 3D canvas.
+   Real text fields keep their editing caret. Camera modes can still hide it. */
+html.swr-game-pointer :where(body, body *):not(:where(
+  textarea, [contenteditable], [contenteditable] *,
+  input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=email], [type=url], [type=tel])
+)) {
+  cursor: var(--swr-action-cursor, var(--swr-normal-cursor)) !important;
+}
+html.swr-game-pointer :is(.track-cam, .track-cam *, .cinematic:not(.attract) #view canvas, .chase-view canvas) {
+  cursor: none !important;
+}
 .cursor-refresh,
 .cursor-refresh * {
   cursor: default !important;
+}
+.cursor-refresh.swr-game-pointer,
+.cursor-refresh.swr-game-pointer :where(*) {
+  cursor: none !important;
+}
+.swr-interface-tip {
+  position: fixed;
+  z-index: 2147483646;
+  pointer-events: none;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border: 1px solid #627d88;
+  background: #101d26f5;
+  color: #fff4dd;
+  box-shadow: 0 3px 14px #0009;
+  font: 13px/1.4 system-ui, sans-serif;
 }

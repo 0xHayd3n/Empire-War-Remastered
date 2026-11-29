@@ -12,6 +12,8 @@ import { airShader, footprintShader, bendShader } from '../battlefield.js';
 import { wetLayerShader } from '../groundrain.js';
 import { forestShader, scanSamplers } from '../forestfloor.js';
 import { slideShader } from '../game/liquid-sheet.js';
+import { tableGPU } from '../table-optics.js';
+import { siteGPU } from '../site-optics.js';
 import { reliefCutVertex, scorchedSoil } from '../game/terrain-cell.js';
 import { BANK_HEIGHT } from '../game/endor-habitat.js';
 import { landscapeBlend, applyLandscapeBlend } from '../game/endor-blend.js';
@@ -1613,6 +1615,7 @@ export const families = [
   pills,
   bolts,
   ghost,
+  simple(tableGPU),simple(siteGPU),
   waterUnder,
   waterOver,
   lava,

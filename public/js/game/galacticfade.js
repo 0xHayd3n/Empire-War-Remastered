@@ -8,7 +8,7 @@ export function galacticDistanceFade(distance, radius, near, excluded = false) {
 }
 
 export class GalacticModelFade {
-  constructor(inst, type, singleSided = false, orbitalAir = null) {
+  constructor(inst, type, singleSided = false, orbitalAir = null, galaxyExposure = null) {
     this.inst = inst;
     this.excluded = type.bool('Exclude_From_Distance_Fade');
     this.entries = inst.model.meshes
@@ -47,6 +47,7 @@ export class GalacticModelFade {
           });
         material.uniforms = {
           ...source.uniforms,
+          ...(galaxyExposure && source.userData.planet ? { galaxyExposure } : {}),
           ...(orbitalAir && source.uniforms.orbitalAir ? { orbitalAir } : {}),
           ...(source.uniforms.opacity ? { opacity: { value: source.uniforms.opacity.value } } : {}),
           ...(source.uniforms.lightScale ? { lightScale: { value: source.uniforms.lightScale.value.clone() } } : {})
@@ -74,9 +75,8 @@ export class GalacticModelFade {
           }
         }
         if (material.uniforms.opacity) {
-          const opacity = source.userData.ignoresLightScale
-            ? source.uniforms.opacity.value
-            : source.uniforms.opacity.value * Math.min(1, this.value * (source.userData.lightScaleGain || 1));
+          const distanceGain = source.userData.ignoresLightScale ? 1 : Math.min(1, this.value * (source.userData.lightScaleGain || 1));
+          const opacity = source.uniforms.opacity.value * distanceGain * (this.chartLight?.value ?? 1);
           if (material.uniforms.opacity.value !== opacity) {
             material.uniforms.opacity.value = opacity;
             material.uniformsNeedUpdate = true;

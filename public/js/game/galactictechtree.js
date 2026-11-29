@@ -22,7 +22,7 @@ export async function renderTechTree(owner, d) {
     if (!ctl) continue;
     const unlocked = player.unlockedTypes?.some(n => n.toUpperCase() === type.name.toUpperCase());
     const disabled = player.tech < type.num('Tech_Level', 0) || (type.bool('Build_Initially_Locked') && !unlocked);
-    work.push(owner.picture(d, id, type.str('Icon_Name'), disabled ? [90, 90, 90] : [255, 255, 255], true));
+    work.push(owner.picture(d, id, type.str('Icon_Name'), disabled ? [90, 90, 90] : [255, 255, 255], true, type));
     const label = () => ctl.setAttribute('aria-label', db.t(type.str('Text_ID')) || type.name);
     label();
     d.onLanguageRefresh(label);

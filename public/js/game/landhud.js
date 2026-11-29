@@ -269,7 +269,7 @@ export class LandUI {
     };
     $('hud').classList.remove('hidden');
     document.body.classList.add('original-hud');
-    this.bar = new CommandBar(host, this, assets);
+    this.bar = new CommandBar(host, this, assets, 'land');
     {
       const tips = (this.bar.comp('b_special_weapon')?.all('Tooltip_Text') || [])
         .map(n => n.text.trim())
@@ -316,13 +316,20 @@ export class LandUI {
       game.view.x = lo[0] + ((e.clientX - r.left) / r.width) * (hi[0] - lo[0]);
       game.view.y = lo[1] + (1 - (e.clientY - r.top) / r.height) * (hi[1] - lo[1]);
     };
+    this.mapInput = new AbortController();
+    const options = { signal: this.mapInput.signal };
     mm.addEventListener('mousedown', e => {
       if (e.button === 0) look(e);
-    });
+    }, options);
     mm.addEventListener('mousemove', e => {
       if (e.buttons & 1) look(e);
-    });
-    mm.addEventListener('contextmenu', e => e.preventDefault());
+    }, options);
+    mm.addEventListener('contextmenu', e => e.preventDefault(), options);
+  }
+
+  destroy() {
+    this.mapInput.abort();
+    this.bar.destroy();
   }
 
   get hudTimer() {
@@ -656,9 +663,16 @@ export class LandUI {
     return false;
   }
 
-  drawRadar() {
-    const cv = $('minimap'),
-      g = cv.getContext('2d'),
+  drawRadar(now) {
+    // The radar is a separate canvas. Keep up on 60 Hz (or slower) displays
+    // without repainting the terrain, contacts and fog on every high-refresh frame.
+    const cv = $('minimap'), due = this.radarDue, interval = 1000 / 60;
+    const resized = this.radarWidth !== cv.width || this.radarHeight !== cv.height;
+    if (!resized && due !== undefined && now + 1 < due) return;
+    this.radarDue = (resized || due === undefined || now - due >= interval ? now : due) + interval;
+    this.radarWidth = cv.width;
+    this.radarHeight = cv.height;
+    const g = cv.getContext('2d'),
       w = this.world,
       W = cv.width,
       H = cv.height,

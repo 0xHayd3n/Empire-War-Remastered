@@ -4,6 +4,8 @@ import { iconAtlas, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { openDialog } from './dialogs.js';
 import { loadCampaignData } from './galaxy.js';
+import { campaignCapOptions } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
 import { campaignLimits, campaignDefaults, creditSteps, creditsAt, techRange } from './campaignsettings.js';
 
 const key = s =>
@@ -117,6 +119,7 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
       difficulty,
       players: [],
       teamFactions: [],
+      ...(!tutorial && (settings?.landPopCap || settings?.spacePopCap) ? { options: campaignCapOptions(settings) } : {}),
       ...(settings?.custom ? { campaignSettings: { ...settings } } : {})
     });
   };
@@ -150,7 +153,7 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
     const c = variant();
     if (!c || !settings || !campaignLimits(c).custom) return;
     const scratch = { ...settings };
-    if (await campaignOptionsDialog(scratch, c, c.str('Starting_Active_Player'))) settings = scratch;
+    if (await campaignOptionsDialog(scratch, c, c.str('Starting_Active_Player'), { battleLimits: !tutorial })) settings = scratch;
   });
   for (const id of ['IDC_CANCEL_BUTTON', 'IDC_PLAY_BUTTON']) {
     const ctl = dlg.ctl(id);
@@ -172,8 +175,9 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
   return true;
 }
 
-export async function campaignOptionsDialog(st, campaign, faction, dialogOptions = {}) {
-  const dlg = await openDialog('IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG', { modal: true, nativeImages: true, nativeFonts: true, ...dialogOptions });
+export async function campaignOptionsDialog(st, campaign, faction, { battleLimits = true, ...dialogOptions } = {}) {
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { modal: true, nativeImages: true, nativeFonts: true, ...(battleLimits ? await campaignCapsLayout(id) : {}), ...dialogOptions });
   if (!dlg) return false;
   const reset = bindCampaignSettings(dlg, st, campaign, faction);
   return new Promise(done => {
@@ -258,12 +262,13 @@ export function bindCampaignSettings(dlg, st, campaign, faction) {
         mark();
       }
     );
+    bindCampaignCaps(dlg, st);
     dlg.check('IDC_ALLOW_RANDOM_EVENTS', false, () => {});
   };
   dlg.show('IDC_ALLOW_RANDOM_EVENTS', false);
   dlg.enable('IDC_ALLOW_RANDOM_EVENTS', false);
   show();
-  return () => { Object.assign(st, campaignDefaults(campaign, faction)); show(); };
+  return () => { Object.assign(st, campaignDefaults(campaign, faction), { landPopCap: 0, spacePopCap: 0 }); show(); };
 }
 
 let blipTexture = null;

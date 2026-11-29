@@ -1,4 +1,4 @@
-import { check, select, group } from './settingsfields.js';
+import { check, select, group, stepped } from './settingsfields.js';
 import { el, action } from './commandui.js';
 import { configureMessageReader } from './battlemessages.js';
 import { viewChoices, defaultViewOption, viewOptions as prefs, setViewOption } from './viewpreferences.js';
@@ -13,7 +13,9 @@ function option(g, key, label, format = rate, after) {
     };
   const input = !choices
     ? check(g, label, prefs[key], put)
-    : select(
+    : g.closest('[data-gameplay]') && choices.every(Number.isFinite)
+      ? stepped(g,label,choices,prefs[key],put,format)
+      : select(
         g,
         label,
         choices.map(v => [v, format(v)]),
@@ -31,8 +33,9 @@ function restore(g, label) {
       for (const input of g.querySelectorAll('[data-view-option]')) {
         const value = defaultViewOption(input.dataset.viewOption);
         if (input.type === 'checkbox') input.checked = value;
+        else if(input.dataset.stops)input.value=JSON.parse(input.dataset.stops).indexOf(value);
         else input.value = String(value);
-        input.dispatchEvent(new Event('change'));
+        input.dispatchEvent(new Event(input.type==='range'?'input':'change'));
       }
     },
     'us-secondary'

@@ -1,8 +1,12 @@
 import { unitBarOptions, directOverlayOptions, mapTextOptions, radarOptions, replayRateOption, checkpointOptions, observerLogOptions } from './settingsview.js';
+import { topicPages } from './settingstopics.js';
+import { gameplayGuide } from './gameplayguide.js';
+import { interfaceSettings } from './settingsinterface.js';
 import { battlefrontRuleDefaults } from './settingsbattlefrontrules.js';
 import { battlefrontFields } from './settingsbattlefront.js';
 import { battleDefaults, galaxyOverlays, matchmakingSettings } from './settingsstaging.js';
 import { campaignDefaultsPanel } from './settingscampaign.js';
+import { campaignCaps, capText } from './campaigncaps.js';
 import { particleCap, setParticleCap } from '../particles.js';
 import { PARTICLE_CAP } from '../particlesim.js';
 import {
@@ -32,7 +36,7 @@ const placement = {
 };
 function liveCheck(g, t, after) {
   const input = document.getElementById(t.input);
-  return check(
+  const control = check(
     g,
     t.label,
     input.checked,
@@ -42,6 +46,8 @@ function liveCheck(g, t, after) {
     },
     input.parentElement.title
   );
+  control.dataset.guideKey=t.input;
+  return control;
 }
 function sectionChecks(g, section) {
   for (const t of TWEAKS) if ((placement[t.input] || 'tweaks') === section) liveCheck(g, t);
@@ -59,11 +65,27 @@ export function replayControls(panel) {
   replayRateOption(recording);
   recording.append(el('p', 'us-help', 'Space skirmish replays run to the recorded moment and pause automatically.'));
 }
-export function gameplayTab(panel, game) {
-  const { pages } = categories(panel, 'Gameplay', ['General', 'HUD', 'Replays and Spectate'], { horizontal: true });
-  const general = pages.General,
-    watch = pages['Replays and Spectate'];
-  for (const page of Object.values(pages)) page.classList.add('us-columns');
+export function gameplayTab(panel, game, signal) {
+  const { pages, main } = categories(panel, 'Gameplay', ['General', 'HUD', 'UI Layout', 'Replays and Spectate'], { horizontal: true });
+  panel.dataset.gameplay='';
+  const topics=topicPages(pages.General,[
+    ['pace','Pace and battle rules','How time advances and battles are resolved.'],
+    ['orders','Tactical orders and effects','Applies when commanding units in tactical battles.'],
+    ['battlefront','Battlefront mode and camera','Used in land battles played in Battlefront mode.'],
+    ['rules','Battlefront match defaults','Starting rules for the next solo Battlefront skirmish, not the current match.'],
+    ['starts','New games and campaigns','Defaults for new starts. Existing saves keep their own rules.']
+  ]);
+  const hud=topicPages(pages.HUD,[
+    ['units','Units and orders','Tactical information drawn over units and command buttons.'],
+    ['radar','Strategy minimap','Changes the tactical or galactic minimap, not the world camera.'],
+    ['map','Galaxy map','Changes planet labels, routes and map overlays.'],
+    ['shooter','Battlefront display','Applies to the land Battlefront HUD.'],
+    ['navigation','Battlefront navigation','Applies to the local radar and compass in Battlefront.'],
+    ['feedback','Battlefront combat feedback','Applies while aiming and fighting in Battlefront.']
+  ]);
+  const general = topics.pace, watch = pages['Replays and Spectate'];
+  watch.dataset.scope='Playback and spectator display. These settings do not change the recorded battle.';
+  interfaceSettings(pages['UI Layout'], game);
   const speed = group(general, 'Game speed');
   const campaign = !!game.galactic,
     title = !!game.setup?.attract;
@@ -76,9 +98,9 @@ export function gameplayTab(panel, game) {
     saveStrategicIndex(i);
     if (campaign) game.setSpeed(strategicMultiplier(i));
   };
-  if (!campaign) slider(speed, 'Tactical game speed', tacticalSpeed(), 0.5, 2, 0.05, setTactical, n => `${n}×`);
-  if (campaign || title)
-    slider(
+  if (!campaign) slider(speed, 'Tactical game speed', tacticalSpeed(), 0.5, 2, 0.05, setTactical, n => `${n}×`).dataset.guideKey='tacticalSpeed';
+  if (campaign || title) {
+    const clock=slider(
       speed,
       'Galactic game speed',
       campaign ? strategicIndexOf(game.speed) : strategicIndex(),
@@ -87,8 +109,10 @@ export function gameplayTab(panel, game) {
       1,
       setStrategic,
       i => `${Number(strategicMultiplier(i).toFixed(2))}×`
-    ).disabled = !!game.speedLocked?.();
-  if (title || (campaign && !game.net && game.setup.menuFamily === 'conquest')) checkpointOptions(general);
+    );
+    clock.dataset.guideKey='strategicSpeed';clock.disabled=!!game.speedLocked?.();
+  }
+  if (title || (campaign && !game.net && game.setup.menuFamily === 'conquest')) checkpointOptions(topics.starts);
   const rules = group(general, 'Battle rules');
   liveCheck(rules, { input: 'optAutofire', label: 'Abilities default to autofire' });
   const autoResolve = on => {
@@ -96,6 +120,16 @@ export function gameplayTab(panel, game) {
     remember('swr-auto-resolve', Number(on));
   };
   if (campaign || title) check(rules, 'Auto-resolve galactic battles', game.autoResolveOption ?? flag('swr-auto-resolve'), autoResolve);
+  if (campaign && game.galaxy && !game.battle) {
+    const limits = group(general, 'Campaign battle limits');
+    limits.append(el('p', 'us-help', 'Applies to future battles for every side. Campaign default uses the game or mod’s own limits.'));
+    for (const { key, orderKey, label, max, step } of campaignCaps) {
+      const input = slider(limits, label, game.galaxy[key] || 0, 0, max, step, () => {}, capText);
+      // Show the value while dragging; send one order when the change is committed.
+      input.disabled = !!game.net && !game.net.host;
+      input.onchange = () => game.order({ c: 'popcaps', [orderKey]: input.valueAsNumber });
+    }
+  }
   if (campaign && !game.net)
     select(
       rules,
@@ -108,7 +142,7 @@ export function gameplayTab(panel, game) {
       game.setup.difficulty || 'medium',
       v => game.setDifficulty(v)
     );
-  const tacticalHUD = group(pages.HUD, 'Tactical interface');
+  const tacticalHUD = group(hud.units, 'Tactical interface');
   sectionChecks(tacticalHUD, 'interface');
   check(
     tacticalHUD,
@@ -120,14 +154,14 @@ export function gameplayTab(panel, game) {
     },
     'Periodic tips from the tactical droid. Mission messages and campaign hint rules are separate.'
   );
-  unitBarOptions(pages.HUD);
-  directOverlayOptions(pages.HUD);
-  radarOptions(pages.HUD);
-  mapTextOptions(pages.HUD);
-  galaxyOverlays(pages.HUD, game);
-  battlefrontFields(pages.HUD, game, 'hud', 'Battlefront interface');
-  battlefrontFields(pages.HUD, game, 'navigation', 'Battlefront radar and compass');
-  battlefrontFields(pages.HUD, game, 'feedback', 'Battlefront combat feedback');
+  unitBarOptions(hud.units);
+  directOverlayOptions(hud.units);
+  radarOptions(hud.radar);
+  mapTextOptions(hud.map);
+  galaxyOverlays(hud.map, game);
+  battlefrontFields(hud.shooter, game, 'hud', 'Battlefront interface');
+  battlefrontFields(hud.navigation, game, 'navigation', 'Battlefront radar and compass');
+  battlefrontFields(hud.feedback, game, 'feedback', 'Battlefront combat feedback');
   replayControls(watch);
   const spectate = group(watch, 'Spectating');
   const view = game.spectatorView,
@@ -168,9 +202,9 @@ export function gameplayTab(panel, game) {
     'Applies to new spectator sessions in battles with fog of war enabled.'
   );
   observerLogOptions(watch, view);
-  tacticalTweaks(general);
-  battlefrontRuleDefaults(general);
-  battlefrontFields(general, game, 'gameplay', 'Battlefront deployment and views');
+  tacticalTweaks(topics.orders, topics.battlefront);
+  battlefrontRuleDefaults(topics.rules);
+  battlefrontFields(topics.battlefront, game, 'gameplay', 'Battlefront deployment and views');
   action(
     general,
     'Restore game speed and rules',
@@ -183,21 +217,22 @@ export function gameplayTab(panel, game) {
       if (campaign && !game.net) game.setDifficulty('medium');
       setInput('optAutofire', true);
       panel.replaceChildren();
-      gameplayTab(panel, game);
+      gameplayTab(panel, game, signal);
       panel.querySelector('.us-secondary').focus({ preventScroll: true });
     },
     'us-secondary'
   );
-  battleDefaults(general);
-  campaignDefaultsPanel(general);
+  battleDefaults(topics.starts);
+  campaignDefaultsPanel(topics.starts);
+  gameplayGuide(main, game, signal);
 }
-function tacticalTweaks(panel) {
+function tacticalTweaks(panel,battlefront) {
   const tactics = group(panel, 'Tactical options');
   sectionChecks(tactics, 'tweaks');
   slider(tactics, 'Particle count', particleCap(), PARTICLE_CAP.min, PARTICLE_CAP.max, PARTICLE_CAP.step, setParticleCap, n =>
     n.toLocaleString()
   );
-  const battle = group(panel, 'Battlefront'),
+  const battle = group(battlefront, 'Battlefront'),
     extra = el('div');
   const toggle = liveCheck(battle, BATTLEFRONT, on => {
     extra.hidden = !on;

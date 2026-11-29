@@ -137,7 +137,16 @@ function parseMesh(r, c, outline) {
       mesh.bbox = r.vec(k.start + 4, 6);
       mesh.hidden = r.u32(k.start + 32) !== 0;
       mesh.collision = r.u32(k.start + 36) !== 0;
-    } else if (outline) continue;
+    } else if (outline === 'planet') {
+      // Rank local globes without decoding a single vertex or index buffer.
+      if (k.type === 0x10100) material = parseMaterial(r, k);
+      if (k.type === 0x10000) for (const g of r.chunks(k.start, k.end)) if (g.type === 0x10001)
+        mesh.subs.push({ material, geometry: { nPrims: r.u32(g.start + 4) } });
+    } else if (outline) {
+      // UI catalogue needs to distinguish a textured layer from a hit mesh;
+      // don't load vertex buffers or images to answer that question.
+      if (outline === 'ui' && k.type === 0x10100 && parseMaterial(r,k).params.BaseTexture) mesh.hasArt=true;
+    }
     else if (k.type === 0x10100) material = parseMaterial(r, k);
     else if (k.type === 0x10000) {
       mesh.subs.push({ material, geometry: parseGeometry(r, k) });

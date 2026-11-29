@@ -34,10 +34,10 @@ const { chromium } = require('playwright-core');
     await field('Direct-control camera transition time').selectOption('0');
     if (process.env.SWR_ORDERS_SHOT) await page.screenshot({ path: process.env.SWR_ORDERS_SHOT });
     await tab('Gameplay');
-    await s.getByLabel(/direct control of a unit/i).check();
+    await require('./gameplay-test-fields.cjs').topic(s,'orders');await s.getByLabel(/direct control of a unit/i).check();
     await tab('HUD');
     await field('Weapon firing arcs').selectOption('outline');
-    await field('Direct-control sight size').selectOption('2');
+    await require('./gameplay-test-fields.cjs').stepTo(s,'Direct-control sight size',2);
     await field('Show direct-control mouse reminder').uncheck();
     await s.getByRole('button', { name: 'Back', exact: true }).click();
     if (process.argv.includes('--land')) {

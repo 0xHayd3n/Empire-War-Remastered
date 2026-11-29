@@ -3,27 +3,34 @@ import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
 import { switchTarget } from './switchsides.js';
 import { applyCampaignSettings } from './campaignsettings.js';
+import { restoreCampaignCaps } from './campaigncaps.js';
 import { loadBlackMarket, completePurchase } from './blackmarket.js';
 import { launchLinkedMission, returnLinkedMission, linkedMissionVictory, abortLinkedMission } from './linkedmission.js';
+import { registeredSpiral, isGalaxyLayer } from './spiral-registration.js';
+import { spiralFrame } from './spiral-field.js';
+import { GalaxyExposure } from './galaxy-exposure.js';
+import { GalaxyPortraits } from './galaxy-portraits.js';
 import { galacticLight } from './galacticlighting.js';
+import { installedPlanetPlans, installedPlanetModel } from './installed-planet-model.js';
 import { pauseGalactic, userPauseGalactic } from './galacticpause.js';
+import { mountedPauseUI, mountPauseView, showPauseView } from './pauseview.js';
 import {
   prepareComponentFonts,
-  componentFont,
   loadComponentFont,
-  nativeTextMask,
-  nativeTextPixels,
   settleNativeFonts
 } from '../nativefont.js';
+import { drawNameGlyphs, mapLabelStyle, planetNameStyle } from './galaxylabel.js';
 import { onLanguageChange } from '../language.js';
 import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
 import { startingFilters } from './battledrafts.js';
 import { showSplash, campaignDestination } from '../splash.js';
 
 import * as THREE from 'three';
+import { paintInsignia } from './portraitbadge.js';
+import { portraitClass } from './portraitclass.js';
 import { BenchOverlay } from '../benchoverlay.js';
 import { db, switchLanguage, categoryMask } from '../gamedata.js';
-import { loadModel, planetLighting, lighting, updateBillboards, planetClock, programSources } from '../model.js';
+import { loadModel, planetLighting, planetFinish, lighting, updateBillboards, planetClock, programSources } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadTexture, prepareSceneTextures } from '../dds.js';
 import { RouteBatches } from './routebatch.js';
@@ -46,6 +53,7 @@ import { iconCanvasRect, iconAtlas } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
+import { SurfaceCommand } from './surface-command.js';
 import { BaseLayout, loadBaseLayoutAssets } from './baselayout.js';
 import { MarketPanel, loadMarketAssets } from './blackmarketpanel.js';
 import { stepCorruption, executeCorruption, choicesOf } from './galacticcorruption.js';
@@ -221,6 +229,10 @@ export class GalacticGame {
   }
 
   dispose() {
+    this.pauseView?.close();
+    this.surfaceCommand?.dispose();
+    this.mapPortraits?.dispose();
+    this.exposure?.dispose();
     this.modelDetail?.dispose();
     this.modeSuspended = true;
     this.over = true;
@@ -281,7 +293,10 @@ export class GalacticGame {
     finishSplash = showSplash(this.setup.restore ? 'save' : destination.kind, destination.title);
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
-    else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
+    else {
+      restoreCampaignCaps(g, this.setup.options);
+      if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
+    }
     if (exactPath && !this.setup.restore) {
       g.universalPath = 1;
       if (
@@ -369,6 +384,10 @@ export class GalacticGame {
     gammaOn(renderer.domElement);
     this.scene = new THREE.Scene();
     this.backgroundScene = new THREE.Scene();
+    const layer = g.planets.find(p => p.background && isGalaxyLayer(destroyedPlanetModel(p))),
+      profileId = document.querySelector('meta[name="swr-pack-revision"]')?.content.split(':')[0] || 'stock';
+    const skyFrame = layer && registeredSpiral(profileId, [layer.name, '', ...layer.pos, destroyedPlanetModel(layer), layer.type.num('Scale_Factor', 1)]);
+    this.exposure = new GalaxyExposure(this.backgroundScene, skyFrame || spiralFrame(g.planets.filter(p => !p.background).map(p => p.pos), this.cam.plane));
     this.midgroundScene = new THREE.Scene();
     this.midforegroundScene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 20000);
@@ -392,7 +411,20 @@ export class GalacticGame {
         return { hud, radar };
       }),
       loadOverviewAssets(),
-      this.loadPlanets(),
+      this.loadPlanets().then(() => {
+        // WebGL links the normally hidden close-orbit materials on their first
+        // draw. Submit those real programs while the HUD and story are loading,
+        // without rendering a frame, requesting more art, or blocking startup.
+        if (!renderer.isWebGLRenderer || !renderer.extensions.has('KHR_parallel_shader_compile')) return;
+        const samples = new THREE.Scene(), seen = new Set();
+        for (const pv of this.planetViews) for (const group of pv?.inst?.alts?.[1] || []) group.traverse(mesh => {
+          if (!mesh.isMesh || seen.has(mesh.material)) return;
+          seen.add(mesh.material);
+          samples.add(new THREE.Mesh(mesh.geometry, mesh.material));
+        });
+        renderer.compile(samples, this.camera, this.scene);
+        samples.clear();
+      }),
       loadGameFonts().catch(() => null).then(() => this.buildNames()),
       this.loadSelectionMarker(),
       Promise.all(g.fleets.map(f => this.fleetView(f))),
@@ -410,12 +442,15 @@ export class GalacticGame {
       this.ui = new GalacticBar(this, hud);
       this.scriptUI = new ScriptUI(this, hud);
       g.scriptUISnapshot = () => this.scriptUI.snapshot();
-      this.screenText = new GalacticScreenText(this, hud.comps);
+      this.screenText = new GalacticScreenText(this, hud.comps, () => prefs.galaxyAnnotations === 'clean');
       this.movies = new GalacticMovies(this, hud);
       this.radar = new GalacticRadar(this, radar);
       $('minimap').hidden = true;
     }
     if (overview) this.overview = new PlanetOverview(this, overview);
+    // The mounted rules and TED determine capability, not a launcher profile or a named mod.
+    // Loose Workshop stacks and browser overlays use the same solo campaign view.
+    if (!this.net) this.surfaceCommand = new SurfaceCommand(this);
 
     P('Campaign story', 0.99);
     this.menus = new Menus(this);
@@ -497,6 +532,7 @@ export class GalacticGame {
     finishSplash();
     // A native story also owns a host presentation token, but not a Universal rules path.
     if (window.universalLaunch?.pending) window.universalLaunch.end();
+    mountPauseView(this);
     requestAnimationFrame(this.frame);
     if (!this.setup.restore && !this.setup.result && !this.setup.net && this.setup.menuFamily === 'conquest' && !this.noSave) {
       // A new conquest can be continued before its first battle. Never overwrite a manual slot.
@@ -658,6 +694,7 @@ export class GalacticGame {
     this.hackPanel?.close();
     this.sabotagePanel?.close();
     this.overview?.hide?.();
+    this.surfaceCommand?.hide();
     this.scriptUI?.dispose();
     this.audio?.speech?.clear(false);
     this.movies?.stop();
@@ -712,7 +749,8 @@ export class GalacticGame {
     const inst = await pv.destroyedLoad;
     if (inst) {
       placeGalacticModel(inst.root, p);
-      new GalacticModelFade(inst, p.type, p.background, livePlanetAir);
+      new GalacticModelFade(inst, p.type, p.background, livePlanetAir, this.exposure.planet);
+      if (!p.background) this.exposure.trackGlows(inst);
       this.scene.add(inst.root);
       inst.root.userData.cull = true;
       pv.inst = inst;
@@ -1008,7 +1046,10 @@ export class GalacticGame {
         gr = L.out[1] + (L.in[1] - L.out[1]) * zoom,
         bl = L.out[2] + (L.in[2] - L.out[2]) * zoom,
         opacity = L.out[3] + (L.in[3] - L.out[3]) * zoom;
-      B.setQuad(rt, visible ? width * prefs.routeWidth : 0, r, gr, bl, opacity);
+      // Crossfade only the visited world's lanes. The same eased camera clock
+      // drives the dossier, so reversing mid-flight needs no separate timer.
+      const focus = this.view.planet, fade = focus === rt.r.a || focus === rt.r.b ? 1 - zoom : 1;
+      B.setQuad(rt, visible ? width * prefs.routeWidth : 0, r, gr, bl, opacity, fade);
       const sparks = prefs.routeSparks && visible && !L.neutral && zoom < 1;
       rt.lastZoom = zoom;
       if (changed) {
@@ -1021,9 +1062,9 @@ export class GalacticGame {
       }
       B.setSparkColor(
         rt,
-        Math.floor(r * 0.7 * 255) / 255,
-        Math.floor(gr * 0.7 * 255) / 255,
-        Math.floor(bl * 0.7 * 255) / 255,
+        fade * Math.floor(r * 0.7 * 255) / 255,
+        fade * Math.floor(gr * 0.7 * 255) / 255,
+        fade * Math.floor(bl * 0.7 * 255) / 255,
         Math.floor(opacity * 0.7 * 255) / 255
       );
       if (!this.paused) {
@@ -1039,14 +1080,18 @@ export class GalacticGame {
 
   async loadPlanets() {
     const { planets } = this.galaxy;
+    const plans = await installedPlanetPlans();
     let done = 0;
     await Promise.all(
       planets.map(async (p, i) => {
         const file = destroyedPlanetModel(p);
-        const inst = file && (await loadModel(file, { alts: p.background ? false : [0, 1, 2] }).catch(() => null));
+        const plan = !p.background && !p.destroyed && file && plans[p.name.toUpperCase() + '|' + file.toUpperCase()];
+        const upgraded = plan && await installedPlanetModel(file, plan).catch(() => null);
+        const inst = upgraded || (file && await loadModel(file, { alts: p.background ? false : [0, 1, 2] }).catch(() => null));
         if (inst) {
           placeGalacticModel(inst.root, p);
-          new GalacticModelFade(inst, p.type, p.type.bool('In_Background'), livePlanetAir);
+          new GalacticModelFade(inst, p.type, p.type.bool('In_Background'), livePlanetAir, this.exposure.planet);
+          if (!p.background) this.exposure.trackGlows(inst);
           const scene = p.type.bool('In_Background')
             ? this.backgroundScene
             : p.type.bool('In_Midground')
@@ -1055,6 +1100,10 @@ export class GalacticGame {
                 ? this.midforegroundScene
                 : this.scene;
           scene.add(inst.root);
+          if (scene === this.backgroundScene && !p.selectable && (isGalaxyLayer(file) || /^Galaxy_Core_Art_Model/i.test(p.name))) {
+            inst.fade.chartLight = this.exposure.chartLight;
+            this.exposure.registerBackdrop(inst.root);
+          }
           if (scene === this.scene) inst.root.userData.cull = true;
           if (p.type.bool('Loop_Idle_Anim_00')) {
             const a = await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null);
@@ -1116,20 +1165,7 @@ export class GalacticGame {
     const fleet = comps?.get('G_PLANET_FLEET'),
       name = comps?.get('G_PLANET_NAME'),
       ring = comps?.get('G_PLANET_RING');
-    this.nameStyle = {
-      font: name?.val('Font_Name') || 'EmpireAtWar-Bold',
-      fonts:
-        name
-          ?.val('Alternate_Font_Name')
-          .split(/[,\s]+/)
-          .filter(Boolean) || [],
-      pt: name?.num('Font_Point_Size', 7) ?? 7,
-      offset: pair(name, 'Offset', [30, 0]),
-      text: pair(name, 'Text_Offset', [0, 0]),
-      center: /^(false|no|0)$/i.test((name?.val('Left_Justified') || '').trim()),
-      scale: name?.num('Scale', 1) ?? 1,
-      outline: !/^(false|no|0)$/i.test(name?.val('Text_Outline') || '')
-    };
+    this.nameStyle = planetNameStyle(name);
     this.fleetComp = {
       ...component('G_PLANET_FLEET'),
       side: pair(fleet, 'Default_Offset', [36, 42]),
@@ -1211,7 +1247,7 @@ export class GalacticGame {
     });
     this.iconPrefix = db.faction(this.me)?.str('Alternate_Icon_Prefix') || '';
     this.representativeIcons = new Map();
-    this.typePortraits = new WeakMap();
+    this.mapPortraits = new GalaxyPortraits();
     this.stackPictures = new Map();
     this.labelRasterCache = new Map();
     // Labels depend on the campaign and language, not on the planet models.
@@ -1223,21 +1259,27 @@ export class GalacticGame {
   }
 
   overlayPoint(pos, dx = 0, dy = 0, scale = this.overlayScale()) {
-    const v = new THREE.Vector3(...pos).project(this.camera);
+    const v = (this.overlayVector ||= new THREE.Vector3()).fromArray(pos).project(this.camera);
     if (v.z < -1 || v.z > 1 || Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3) return null;
     return { x: Math.trunc((v.x * 0.5 + 0.5) * innerWidth) + dx * scale, y: Math.trunc((-v.y * 0.5 + 0.5) * innerHeight) - dy * scale };
   }
 
-  representative(units, owner = null) {
+  representativeIcon(t) {
     const iconCache = (this.representativeIcons ||= new Map());
-    const icon = t => {
-      if (iconCache.has(t)) return iconCache.get(t);
-      const name = t?.str('Icon_Name');
-      const prefixed = name ? this.iconPrefix + name : '';
-      const found = !name ? '' : iconCanvasRect(prefixed) ? prefixed : iconCanvasRect(name) ? name : '';
-      if (!name || found) iconCache.set(t, found);
-      return found;
-    };
+    if (!t) return '';
+    if (iconCache.has(t)) return iconCache.get(t);
+    const name = t.str('Icon_Name');
+    const prefixed = name ? this.iconPrefix + name : '';
+    const found = !name ? '' : iconCanvasRect(prefixed) ? prefixed : iconCanvasRect(name) ? name : '';
+    if (!name || found) iconCache.set(t, found);
+    return found;
+  }
+
+  representativeType(units, owner = null) {
+    return this.stackRepresentative(units, owner)?.type;
+  }
+
+  stackRepresentative(units, owner) {
     const health = (t, who) => t.num('Tactical_Health', 0) * (this.ai?.controllers?.get(String(who || '').toUpperCase())?.adjustment?.health ?? 1);
     const heroCache = (this.namedHeroOfType ||= new Map());
     const findNamedHero = (t, depth) => {
@@ -1256,7 +1298,7 @@ export class GalacticGame {
     };
     let best = null,
       bestScore = -Infinity,
-      hero = null;
+      hero = null, heroProduct = null, bestProduct = null;
     for (const u of units) {
       if (u.dead || !u.type) continue;
       const own = u.type,
@@ -1272,28 +1314,32 @@ export class GalacticGame {
         isHero = true;
       }
       if (isHero) {
-        if ((!hero || present.num('Ranking_In_Category') < hero.num('Ranking_In_Category'))) hero = present;
+        if (!hero || present.num('Ranking_In_Category') < hero.num('Ranking_In_Category')) {
+          hero = present;
+          heroProduct = u.carries || own;
+        }
         const s = health(present, who);
         if (s >= bestScore) {
           best = present;
+          bestProduct = u.carries || own;
           bestScore = s;
         }
       } else if (u.carries) {
         const s = health(u.carries, who);
         if (s > bestScore) {
-          best = u.carries;
+          best = bestProduct = u.carries;
           bestScore = s;
         }
       } else {
         const s = health(own, who);
         if (s > bestScore) {
-          best = own;
+          best = bestProduct = own;
           bestScore = s;
         }
       }
     }
-    const pick = this.filters & 8 ? hero || best : best || hero;
-    return pick ? icon(pick) : '';
+    if (hero && ((this.filters & 8) || !best)) return { type: hero, product: heroProduct };
+    return best && { type: best, product: bestProduct };
   }
 
   relativeColors() {
@@ -1315,17 +1361,24 @@ export class GalacticGame {
   stackPicture(units, owner, comp, empty = false, count = units.length, iconName = null, overlay = null) {
     const index = Math.min(comp.textures.length - 1, Math.ceil(count / Math.max(1, db.constants.num('Ships_Per_Stack', 5))));
     const name = comp.textures[Math.max(0, index)],
-      icon = iconName ?? this.representative(units, owner);
+      pick = iconName == null && !empty ? this.stackRepresentative(units, owner) : null,
+      type = pick?.type,
+      icon = iconName ?? this.representativeIcon(type),
+      symbol = prefs.portraitBadges && portraitClass(type);
     const col = empty && comp === this.fleetComp ? [25 / 255, 85 / 255, 151 / 255] : this.factionColor(owner);
-    const key = [name, index, icon, col, comp.size[0], comp.offset[0], comp.scale, overlay].join('|');
+    const still = pick && this.mapPortraits?.get(pick.product, type, comp === this.groundComp ? 'unit' : 'space', col, owner);
+    const key = [name, index, icon, still?.src, col, comp.size[0], comp.offset[0], comp.scale, overlay, symbol, symbol && prefs.portraitBadgeStyle].join('|');
     if (this.stackPictures.has(key)) return this.stackPictures.get(key);
     const bg = this.tinted(name, col),
-      portrait = icon && this.tinted(icon, [1, 1, 1]);
+      portrait = still || (icon && this.tinted(icon, [1, 1, 1]));
     if (!bg) return null;
     const own = comp.size[0] / (comp.scale || 1),
       shift = comp.offset[0] / (comp.scale || 1);
-    const w = portrait ? portrait.width * own : 0,
-      h = portrait ? portrait.height * own : 0;
+    // A 192px roster render (or 768px character) occupies the native icon's
+    // footprint, not its file resolution. Keep markers and hit targets aligned.
+    const rect = still && iconCanvasRect(icon),
+      w = portrait ? (still ? rect?.w || 50 : portrait.width) * own : 0,
+      h = portrait ? (still ? rect?.h || 50 : portrait.height) * own : 0;
     const dy = (bg.height - h) / 2 - index * shift;
     const halfW = Math.ceil(Math.max(bg.width / 2, w / 2)),
       halfH = Math.ceil(Math.max(bg.height / 2, h / 2 + Math.abs(dy)));
@@ -1334,13 +1387,17 @@ export class GalacticGame {
     cv.height = halfH * 2;
     const ctx = cv.getContext('2d');
     ctx.drawImage(bg, halfW - bg.width / 2, halfH - bg.height / 2);
-    if (portrait) ctx.drawImage(portrait, halfW - w / 2, halfH - h / 2 + dy, w, h);
+    if (portrait) {
+      const pw = still ? Math.min(w, h) : w, ph = still ? pw : h;
+      ctx.drawImage(portrait, halfW - pw / 2, halfH - ph / 2 + dy, pw, ph);
+    }
     const badge = overlay && this.tinted(overlay, [1, 1, 1]);
     if (badge) {
       const bw = badge.width * own,
         bh = badge.height * own;
       ctx.drawImage(badge, halfW - bw / 2, halfH - bh / 2 + (bg.height - bh) / 2 - index * shift, bw, bh);
     }
+    if (portrait && symbol) paintInsignia(ctx, symbol, halfW - w / 2, halfH - h / 2 + dy, w, h);
     this.stackPictures.set(key, cv);
     return cv;
   }
@@ -1439,6 +1496,10 @@ export class GalacticGame {
   }
 
   showPauseShell(on) {
+    if (mountedPauseUI()) return showPauseView(this, on);
+    this.showTraditionalPauseShell(on);
+  }
+  showTraditionalPauseShell(on) {
     const ui = this.scriptUI;
     if (!ui) return;
     this.pauseShellOpen = !!on;
@@ -1544,11 +1605,11 @@ export class GalacticGame {
     return cv;
   }
 
-  stackSpots(ui = this.overlayScale()) {
+  stackSpots(ui = this.overlayScale(), onlyPlanet = null) {
     const out = [],
       g = this.galaxy,
       side = (innerWidth / innerHeight >= 1.75 && this.fleetComp.wide) || this.fleetComp.side;
-    const { spots: placed } = orbitPanes(g, this.me);
+    const { spots: placed } = orbitPanes(g, this.me, onlyPlanet);
     for (const spot of placed) {
       const slot = spot.displaySlot;
       const point = this.overlayPoint(
@@ -1586,9 +1647,10 @@ export class GalacticGame {
     return out;
   }
 
-  surfaceSpots(ui = this.overlayScale()) {
+  surfaceSpots(ui = this.overlayScale(), onlyPlanet = null) {
     const out = [];
     for (const p of this.galaxy.planets) {
+      if (onlyPlanet !== null && p.index !== onlyPlanet) continue;
       const v = intelligence(this.galaxy, p);
       const abilityTarget =
         !p.destroyed && this.dragFleet?.planet === p.index && this.dragFleet.units.some(u => hasPlanetDestruction(u.carries || u.type));
@@ -1681,8 +1743,15 @@ export class GalacticGame {
         this.openChat();
         return;
       }
-      if (this.controlsLocked || this.scriptUI?.modal) {
+      const pauseKey = pressed(e, 'PAUSE') && mountedPauseUI() && !this.net && !this.battle;
+      if (this.controlsLocked || (this.scriptUI?.modal && !(pauseKey && this.pauseShellOpen && this.galacticPauseCount === 1))) {
         e.preventDefault();
+        return;
+      }
+      if (pauseKey) {
+        e.preventDefault();
+        const pause = this.ui?.pauseButton, state = this.scriptUI?.states.get('B_PLAY_PAUSE');
+        if (!e.repeat && pause?.getClientRects().length && state?.enabled !== false && state?.visible !== false) pause.click();
         return;
       }
       this.keys.add(e.code);
@@ -1905,17 +1974,18 @@ export class GalacticGame {
   pick(sx, sy) {
     const label = this.view.zoom === 0 && (this.nameHits || []).find(n => sx >= n.x && sx <= n.x + n.w && sy >= n.y && sy <= n.y + n.h);
     if (label && this.galaxy.planets[label.i]?.selectable && !this.galaxy.planets[label.i].background) return label.i;
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2((sx / innerWidth) * 2 - 1, -(sy / innerHeight) * 2 + 1), this.camera);
+    const ray = (this.pickRay ||= new THREE.Raycaster());
+    ray.setFromCamera((this.pickPoint ||= new THREE.Vector2()).set((sx / innerWidth) * 2 - 1, -(sy / innerHeight) * 2 + 1), this.camera);
     let best = -1,
       bestD = Infinity;
-    const c = new THREE.Vector3(),
-      hit = new THREE.Vector3();
+    const sphere = (this.pickSphere ||= new THREE.Sphere()),
+      hit = (this.pickHit ||= new THREE.Vector3());
     this.galaxy.planets.forEach((p, i) => {
       if (p.background || !p.selectable) return;
       const r = p.type.num('Mouse_Collide_Override_Sphere_Radius', 0) || p.type.num('Scale_Factor', 1) * PLANET_RADIUS;
-      c.set(...p.pos);
-      if (ray.ray.intersectSphere(new THREE.Sphere(c, r), hit)) {
+      sphere.center.fromArray(p.pos);
+      sphere.radius = r;
+      if (ray.ray.intersectSphere(sphere, hit)) {
         const d = hit.distanceTo(ray.ray.origin);
         if (d < bestD) {
           bestD = d;
@@ -1973,14 +2043,17 @@ export class GalacticGame {
   inputBlocked(kind) {
     return !!this.blockedEvents && (this.blockedEvents.has(kind) || this.blockedEvents.has('TUTORIAL_ALL'));
   }
-  select(i) {
+  select(i, openingPlanet = false) {
     if (i >= 0 && this.galaxy.planets[i] && !this.scriptUI?.modal) {
       if (this.net) this.order({ c: 'select', p: i });
       else this.story?.signal('STORY_SELECT_PLANET', this.galaxy.planets[i].type.name);
     }
     this.selected = i;
-    this.ui?.refresh();
-    this.overview?.refresh();
+    this.surfaceCommand?.warmSelected(i);
+    if (!openingPlanet || !this.surfaceCommand?.canOpen(i)) {
+      this.ui?.refresh();
+      this.overview?.refresh();
+    }
     const m = this.marker;
     if (!m) return;
     m.root.visible = i >= 0;
@@ -2047,7 +2120,18 @@ export class GalacticGame {
     const encyclopedia = this.galacticLog?.encyclopedia;
     if (!encyclopedia) return;
     const tips = (this.tips ||= new TooltipGate(this, encyclopedia));
+    if (this.surfaceCommand?.active) {
+      // The selected world now has its own inline dossier. Don't pick through
+      // its instrument panel into a hidden galaxy-map stack or encyclopedia.
+      if (tips.popup) tips.destroy();
+      return;
+    }
     tips.update();
+    const hero = this.heroTip;
+    if (hero) {
+      tips.hover({ id: 'hero:' + hero.e.id, key: 'hero:' + hero.type.name, show: () => encyclopedia.showType(hero.type, false) });
+      return;
+    }
     const build = this.buildTip,
       b = build?.b;
     if (b && b._type && b.style.display !== 'none') {
@@ -2266,11 +2350,16 @@ export class GalacticGame {
       n === strongest ||
       n.type.list('CategoryMask').some(m => /^super$/i.test(m)) ||
       unitVisible(g, n.unit, this.me, planet, { ground: army, owner: n.fleet.owner });
-    const cells = list.map(n => ({
-      icon: known(n) ? n.type.str('Icon_Name') || 'i_button_temporary.tga' : 'i_button_unknown.tga',
-      label: n.count >= 2 ? 'x' + n.count : '',
-      badge: known(n) && strategicStealth(n.unit, n.fleet.owner)
-    }));
+    const cells = list.map(n => {
+      const type = known(n) ? n.type : null;
+      return {
+        type,
+        icon: type ? type.str('Icon_Name') || 'i_button_temporary.tga' : 'i_button_unknown.tga',
+        still: type && this.mapPortraits?.get(type, type, army ? 'unit' : 'space', this.factionColor(n.fleet.owner), n.fleet.owner)?.src,
+        label: n.count >= 2 ? 'x' + n.count : '',
+        badge: !!type && strategicStealth(n.unit, n.fleet.owner)
+      };
+    });
     const shown = spot.units || spot.f.units,
       picture = this.stackPicture(shown, lead.owner, army ? this.groundComp : this.fleetComp, false, shown.length);
     if (!picture) return null;
@@ -2289,7 +2378,8 @@ export class GalacticGame {
       raid,
       reveal,
       countOnly,
-      cells.map(c => c.icon + c.label + c.badge).join(',')
+      prefs.portraitBadges && prefs.portraitBadgeStyle,
+      cells.map(c => [c.type?.name, c.still || c.icon, c.label, c.badge].join(':')).join(',')
     ].join('|');
     return { key, picture, title: db.t(titleKey), pop, stealth, raid, body, cells };
   }
@@ -2948,7 +3038,7 @@ export class GalacticGame {
       mode: 'space',
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
-      popCap: 0,
+      popCap: g.spacePopCap || 0,
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3220,7 +3310,7 @@ export class GalacticGame {
       mode: 'land',
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
-      popCap: 0,
+      popCap: g.landPopCap || 0,
       fog: true,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3372,23 +3462,28 @@ export class GalacticGame {
   zoomIn(i) {
     const v = this.view;
     if (v.zoom > 0 && v.planet === i) {
-      if (v.dir < 0) v.dir = 1;
+      if (v.dir < 0) {
+        v.dir = 1;
+        this.surfaceCommand?.beginApproach(i);
+      }
       return;
     }
     if (v.zoom > 0 && v.planet !== i) {
       v.planet = i;
       v.zoom = Math.min(v.zoom, 0.999);
       v.dir = 1;
-      this.select(i);
+      this.select(i, true);
+      this.surfaceCommand?.beginApproach(i);
       return;
     }
     v.planet = i;
     v.dir = 1;
-    this.select(i);
+    this.select(i, true);
     if (this.net) this.order({ c: 'zoom', p: i, out: false });
     else this.story?.signal('STORY_ZOOM_INTO_PLANET', this.galaxy.planets[i]?.type.name);
     this.radar?.animate('move');
     this.audio && this.audio.play && this.audio.play('GUI_Zoom');
+    this.surfaceCommand?.beginApproach(i);
   }
 
   openPlanetInfo() {
@@ -3575,6 +3670,15 @@ export class GalacticGame {
     lighting.sunColor.value.setRGB(light.intensity, light.intensity, light.intensity);
     lighting.sunSpecular.value.setRGB(2 * light.intensity, 2 * light.intensity, 2 * light.intensity);
     for (const key of ['sunDir', 'sunColor', 'sunSpecular']) planetLighting[key].value.copy(lighting[key].value);
+    const approach = Math.max(v.zoom, this.battle ? Math.min(1, this.battle.t / this.battle.zoom) : 0);
+    this.exposure.use(prefs.galaxyLook === 'cinematic', approach);
+    if (this.exposure.cinematic) {
+      // Fixed in world space: turning the camera cannot turn the planet's sun.
+      // Keep the map's solar direction as a small bias, not an overhead studio fill.
+      planetLighting.sunDir.value.set(-0.96 + 0.12*d[0], -0.26 + 0.12*d[1], 0.32 + 0.12*d[2]).normalize();
+      planetFinish.value.set(prefs.planetNightFill, prefs.planetLimb);
+      planetLighting.sunColor.value.setRGB(1, 0.96, 0.91).multiplyScalar(light.intensity);
+    }
     return k;
   }
 
@@ -3583,6 +3687,7 @@ export class GalacticGame {
   }
 
   frame(now) {
+    this.pauseView?.sync();
     if (this.modeSuspended) return;
     requestAnimationFrame(this.frame);
     const elapsed = Math.max(0, (now - this.last) / 1000),
@@ -3906,13 +4011,13 @@ export class GalacticGame {
     }
   }
 
-  zoomStation(pv, i, real) {
+  zoomStation(pv, i, real, closeOrbit) {
     const p = this.galaxy.planets[i],
       owner = p.stationOwner || p.owner,
       seen = owner === this.me || !!intelligence(this.galaxy, p)?.spaceLevel,
       level = Math.min(5, p.spaceLevel || 0),
       faction = db.faction(owner)?.name || '',
-      zoomed = pv.alt !== 2 && (this.view.zoom > 0 || this.view.dir > 0),
+      zoomed = pv.alt !== 2 && closeOrbit,
       want =
         zoomed && p.station && level > 0 && seen
           ? /^(Empire|Rebel|Underworld)$/i.test(faction)
@@ -3930,8 +4035,12 @@ export class GalacticGame {
       const view = (pv.stationView = { name: want, yaw: 0, inst: null });
       if (bone && file)
         loadModel(file)
-          .then(inst => {
+          .then(async inst => {
             if (pv.stationView !== view || !inst) return;
+            if (this.renderer.isWebGLRenderer && this.renderer.extensions.has('KHR_parallel_shader_compile')) {
+              await this.renderer.compileAsync(inst.root, this.camera, this.scene);
+              if (pv.stationView !== view) return;
+            }
             const holder = pv.inst.root.parent || this.scene;
             pv.inst.root.updateWorldMatrix(true, true);
             inst.root.position.copy(holder.worldToLocal(bone.getWorldPosition(new THREE.Vector3())));
@@ -3963,24 +4072,32 @@ export class GalacticGame {
       this.corruptionPanel?.refresh();
       this.slicePanel?.refresh();
       this.sabotagePanel?.refresh();
+      this.drawCountdowns();
     }
-    for (const f of this.galaxy.fleets) {
+    const surface = this.surfaceCommand?.update();
+    // Fly-in and departure still draw the live board. At the endpoint only
+    // the selected planet and distant scenery feed the isolated surface scene.
+    const isolated = surface && this.view.zoom === 1;
+    if (!isolated) for (const f of this.galaxy.fleets) {
       this.placeFleet(f);
       const inst = this.fleetViews.get(f)?.inst;
       if (f.leg && inst?.billboards.length) updateBillboards(inst, this.camera);
     }
-    (this.fleetLines ||= new FleetLines(this.scene)).update(this.galaxy, this.me, o => this.factionColor(o));
+    if (!isolated) (this.fleetLines ||= new FleetLines(this.scene)).update(this.galaxy, this.me, o => this.factionColor(o));
     for (let i = 0; i < this.planetViews.length; i++) {
       const pv = this.planetViews[i];
-      if (!pv?.inst) continue;
-      let state = !intelligence(this.galaxy, this.galaxy.planets[i])?.discovered ? 2 : this.view.zoom > 0 || this.view.dir > 0 ? 1 : 0;
+      if (!pv?.inst || (isolated && i !== this.view.planet && !this.galaxy.planets[i].background)) continue;
+      // This flight visits one planet. Keep the surrounding board at map detail;
+      // promoting every world to ALT1 also started every visible faction's station loader.
+      const closeOrbit = (this.view.zoom > 0 || this.view.dir > 0) && (!surface || i === this.view.planet);
+      let state = !intelligence(this.galaxy, this.galaxy.planets[i])?.discovered ? 2 : closeOrbit ? 1 : 0;
       if (state && !pv.inst.alts?.[state]?.length) state = 0;
       if (pv.alt !== state) {
         pv.alt = state;
         for (const [n, meshes] of (pv.inst.alts || []).entries())
           if (meshes) for (const m of meshes) m.visible = n === state && !m.userData.hiddenByDefault;
       }
-      this.zoomStation(pv, i, real);
+      this.zoomStation(pv, i, real, closeOrbit);
       if (pv.inst.billboards.length && !pv.inst.root.userData.culled) updateBillboards(pv.inst, this.camera);
     }
     if (this.marker) this.marker.root.visible = this.selected >= 0 && this.view.zoom === 0 && this.view.dir <= 0;
@@ -3989,24 +4106,28 @@ export class GalacticGame {
       this.tintMarker();
       this.orientMarker();
     }
-    this.updateRoutes(real, zoom);
-    this.hover = this.mouse.in ? this.pick(this.mouse.x, this.mouse.y) : -1;
-    this.updateSceneMatrices();
+    if (!isolated) {
+      this.updateRoutes(real, zoom);
+      this.updateSceneMatrices();
+    }
+    this.hover = !surface && this.mouse.in ? this.pick(this.mouse.x, this.mouse.y) : -1;
     this.scene.matrixWorldAutoUpdate = false;
     try {
-      const detail = gfx.modelLod !== false && (this.modelDetail ||= new ModelDetail());
-      renderGalacticScenes(this.renderer, this.camera, this.scene, this.backgroundScene, this.midgroundScene, this.midforegroundScene, detail);
+      if (surface) this.surfaceCommand.render(this.renderer);
+      else {
+        const detail = gfx.modelLod !== false && (this.modelDetail ||= new ModelDetail());
+        renderGalacticScenes(this.renderer, this.camera, this.scene, this.backgroundScene, this.midgroundScene, this.midforegroundScene, detail);
+      }
     } finally {
       this.scene.matrixWorldAutoUpdate = true;
     }
     if (this.renderer.endFrame) this.renderer.endFrame();
     this.drawNames(zoom);
-    this.drawCountdowns();
     this.overview?.update();
     this.corruptionTip();
     this.updatePointer();
     this.radar?.drawFrame(real);
-    this.radar?.refresh();
+    if (!surface) this.radar?.refresh(); // The surface HUD covers the native radar, not its flash clock.
   }
 
   drawCountdowns() {
@@ -4187,32 +4308,7 @@ export class GalacticGame {
   }
 
   drawNameGlyphs(ctx, text, face, style, col, px, py, ratio) {
-    const font = componentFont(face, dialogFontPixels(uiTextHeight(), style.pt));
-    if (!font) return false;
-    const key = JSON.stringify([text, face, innerHeight, col, style.outline]);
-    let canvas = this.labelRasterCache.get(key);
-    if (!canvas) {
-      const image = nativeTextPixels(nativeTextMask(font, text), {
-        top: col.map(c => Math.round(c * 255)).concat(255),
-        outline: style.outline
-      });
-      canvas = document.createElement('canvas');
-      canvas.width = image.width;
-      canvas.height = image.height;
-      canvas.getContext('2d').putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
-      if (this.labelRasterCache.size >= 512) this.labelRasterCache.delete(this.labelRasterCache.keys().next().value);
-      this.labelRasterCache.set(key, canvas);
-    }
-    const scale = style.scale;
-    if (style.center) px -= (canvas.width * ratio * scale) / 2;
-    ctx.drawImage(
-      canvas,
-      Math.floor(px / ratio + 0.5) * ratio,
-      Math.floor(py / ratio - (canvas.height * scale) / 2 + 0.5) * ratio,
-      canvas.width * ratio * scale,
-      canvas.height * ratio * scale
-    );
-    return true;
+    return drawNameGlyphs(this.labelRasterCache, ctx, text, face, style, col, px, py, ratio);
   }
 
   flashStack(key, cycles = 3) {
@@ -4232,22 +4328,29 @@ export class GalacticGame {
   }
 
   mapLabelStyle(style) {
-    if (prefs.labelScale === 1 && !prefs.labelOutline) return style;
-    return {...style, scale: style.scale * prefs.labelScale, outline: style.outline || prefs.labelOutline};
+    return mapLabelStyle(style);
   }
 
   drawNames(zoom) {
+    const alpha = Math.max(0, 1 - this.view.zoom * 10);
+    if (!alpha && this.namesCleared) return;
+    this.namesCleared = !alpha;
     const cv = this.names,
       x = cv.getContext('2d'),
       r = cv.width / innerWidth,
       s = this.mapLabelStyle(this.nameStyle), valueStyle = this.mapLabelStyle(this.valueStyle);
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.clearRect(0, 0, cv.width, cv.height);
-    const alpha = Math.max(0, 1 - this.view.zoom * 10);
     this.lastSpots = [];
     this.lastSurfaceSpots = [];
     this.nameHits = [];
+    this.corruptionIcons = [];
+    this.lastSpecialSpots = [];
     if (!alpha) return;
+    const clean = prefs.galaxyAnnotations === 'clean';
+    // Limit optional corruption annotations, never known fleets or armies.
+    const onlyPlanet = clean && !this.dragFleet && this.dragGround === undefined ? this.selected : null;
+    const actionable = i => onlyPlanet == null || i === onlyPlanet;
     const scale = this.overlayScale(),
       ui = scale * r;
     let orbit = null;
@@ -4261,7 +4364,7 @@ export class GalacticGame {
       }
     this.galaxy.planets.forEach((p, i) => {
       const pv = this.planetViews[i],
-        point = pv?.show && this.overlayPoint(p.pos);
+        point = pv?.show && this.overlayPoint(p.pos, 0, 0, scale);
       if (!point) return;
       const v = intelligence(this.galaxy, p),
         owner = displayOwner(this.galaxy, p),
@@ -4269,7 +4372,7 @@ export class GalacticGame {
         relative = this.relativeColors(),
         col = relative && faction ? this.factionColor(owner) : rgb(faction?.str('Color')),
         ink = prefs.whiteNames ? [1,1,1] : !relative && faction?.str('Display_Font_Color') ? rgb(faction.str('Display_Font_Color')) : col;
-      const ring = i !== this.selected && !!this.ringComp.texture && this.tinted(this.ringComp.texture, col);
+      const ring = !clean && i !== this.selected && !!this.ringComp.texture && this.tinted(this.ringComp.texture, col);
       if (ring) {
         const z = ui * this.ringComp.scale;
         x.globalAlpha = alpha * this.ringComp.alpha;
@@ -4319,7 +4422,7 @@ export class GalacticGame {
         }
       }
       if (v?.discovered && this.filters & 2) this.drawPips(x, p, v, col, point, scale, r);
-      if (v?.discovered) this.drawCorruption(x, p, point, scale, r, v);
+      if (v?.discovered && actionable(i)) this.drawCorruption(x, p, point, scale, r, v);
       if (v?.discovered && this.filters & 4) this.drawPlanetStatus(x, p, point, scale, r);
     });
     this.orbitIndex = null;

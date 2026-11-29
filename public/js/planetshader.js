@@ -1,3 +1,4 @@
+import { galaxyPlanetFilm } from './galaxy-planet-film.js';
 import { airColumn } from './planetshine.js';
 
 export const planetVertex = `
@@ -29,6 +30,8 @@ void main() {
   float determinant=dot(rotation[0],inverseRotation[0]);
   #ifdef PLANET_FIXED
   worldNormal=normalize(inverseRotation*normal/determinant);
+  vLight=vec3(0.0,0.0,dot(worldNormal,sunDir));
+  vFacing=dot(worldNormal,eye);
   vFill=clamp(emissive+diffuse*ambient+diffuse*lightScale.rgb*(
     sunColor*max(dot(worldNormal,sunDir),0.0)
     +fillColor*max(dot(worldNormal,fillDir),0.0)
@@ -57,6 +60,8 @@ uniform sampler2D map, normalMap, cloudMap, cloudNormalMap;
 uniform vec3 sunColor, sunSpecular, diffuse, specular, cityColor;
 uniform vec4 atmosphere;
 uniform float opacity, orbitalAir, cloudLayer, planetColumn;
+uniform float galaxyExposure, hasRelief, hasCloudRelief, hasNightLights;
+uniform vec2 planetFinish;
 varying vec2 vUv, vCloudUv;
 varying vec3 vLight, vHalf, vFill;
 varying vec3 vSpecular;
@@ -66,9 +71,15 @@ void main() {
   vec4 base=texture2D(map,vUv);
   vec4 cloud=texture2D(cloudMap,vCloudUv);
   #ifdef PLANET_FIXED
+  ${galaxyPlanetFilm(false, true, true)}
   gl_FragColor=vec4(2.0*vFill*mix(base.rgb,cloud.rgb,cloud.a),vAlpha);
   #else
   vec4 normal=texture2D(normalMap,vUv);
+  #ifdef PLANET_DX8
+  ${galaxyPlanetFilm(false, true)}
+  #else
+  ${galaxyPlanetFilm(false)}
+  #endif
   vec3 decodedNormal=normal.rgb*2.0-1.0;
   float rim=vRim, sunVis=1.0;
   vec3 air=vec3(0.0);

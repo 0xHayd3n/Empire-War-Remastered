@@ -161,6 +161,7 @@ export class GalacticRadar {
       return;
     }
     this.root.hidden = false;
+    this.root.dataset.component=name;
     this.host = host;
     this.mesh = mesh;
     this.size = c
@@ -278,7 +279,7 @@ export class GalacticRadar {
 
   local(clientX, clientY) {
     const r = this.root.getBoundingClientRect();
-    return { x: (clientX - r.left) / this.host.scale, y: (clientY - r.top) / this.host.scale };
+    return { x: (clientX - r.left) * this.mesh.rect.w / r.width, y: (clientY - r.top) * this.mesh.rect.h / r.height };
   }
 
   contains(clientX, clientY) {
@@ -291,8 +292,12 @@ export class GalacticRadar {
 
   pick(clientX, clientY) {
     const at = this.local(clientX, clientY);
-    for (const row of this.blips)
-      if (row.known && Math.abs(at.x - row.x) <= row.width / 2 && Math.abs(at.y - row.y) <= row.height / 2) return row.p.index;
+    for (const row of this.blips) {
+      if (!row.known) continue;
+      if (row.el.hasAttribute('data-geometry-edited')) {
+        const r=row.el.getBoundingClientRect(); if(clientX>=r.left && clientX<r.right && clientY>=r.top && clientY<r.bottom)return row.p.index;
+      } else if (Math.abs(at.x - row.x) <= row.width / 2 && Math.abs(at.y - row.y) <= row.height / 2) return row.p.index;
+    }
     return -1;
   }
 

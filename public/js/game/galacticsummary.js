@@ -137,7 +137,7 @@ export async function renderSummary(owner, d) {
       ctl.onpointermove = e => owner.moveLinked(e);
       ctl.onmouseleave = () => owner.hideLinked();
     }
-    return owner.picture(d, id, name);
+    return owner.picture(d, id, name, undefined, false, type);
   };
   const choose = p => {
     owner.close();

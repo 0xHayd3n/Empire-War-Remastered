@@ -12,6 +12,8 @@ import { fitPortrait, silhouetteBounds } from './deploy-framing.js';
 import { previewAnimBases, previewFile, previewPaint } from './deploy-paint.js';
 import { animOverride } from './land.js';
 
+import { markPortrait } from './portraitbadge.js';
+
 export class DeployPreview {
   constructor(host) {
     this.host = host;
@@ -37,6 +39,7 @@ export class DeployPreview {
   clear() {
     ++this.serial;
     this.unit = this.paint = this.file = null;
+    markPortrait(this.host, null);
     this.release();
   }
 
@@ -46,6 +49,7 @@ export class DeployPreview {
     // A paint change is a repaint of the same portrait, not a new selection.
     if (this.unit === unit && this.paint === paint.key && this.file === file) return this.loading;
     this.unit = unit;
+    markPortrait(this.host, unit);
     this.paint = paint.key;
     this.file = file;
     return (this.loading = this.loadPortrait(unit, teamColor, icon, paint, file, ++this.serial));
@@ -54,6 +58,7 @@ export class DeployPreview {
   // The commander catalog already resolved its winning ALO and optional exact idle ALA.
   // Never consult the battlefield's animation list for another profile's character.
   showStage(file, idle) {
+    markPortrait(this.host, null);
     return this.loadPortrait(null, null, '', previewPaint(null, null), file, ++this.serial, {idle});
   }
 

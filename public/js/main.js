@@ -26,12 +26,14 @@ import { recoveryHUD } from './game/derelicthud.js';
 import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt } from './model.js';
 import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
+import { loadRoleAtlas } from './game/polishedroleart.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds } from './game/sim.js';
 import { seedSim } from './game/simrandom.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
+import { toggleTacticalPause, showPauseView, mountPauseView } from './game/pauseview.js';
 import { ticker, NetSession } from './net.js';
 import { execute } from './game/commands.js';
 import { SkirmishAI } from './game/ai.js';
@@ -41,6 +43,7 @@ import { ScriptHost } from './game/scripts.js';
 import { aiFreeStore, aiPlayerType, difficultyAdjustment } from './game/landbrain.js';
 import { UI } from './game/ui.js';
 import { Pointers } from './game/pointers.js';
+import { installInterfaceTips } from './game/interface-tips.js';
 import { expansion } from './edition.js';
 import { loadHudAssets } from './game/hud.js';
 import { loadGameFonts } from './fonts.js';
@@ -64,7 +67,7 @@ import { LandGame } from './game/landgame.js';
 import { GalacticGame } from './game/galactic.js';
 import { startServiceWorker, assetsAvailable } from './pack.js';
 import { ensureCurrentBuild } from './update.js';
-import { showSplash, hideSplash, showMessage, splashProgress, whileLoading, battleDestination } from './splash.js';
+import { showSplash, hideSplash, showMessage, splashProgress, whileLoading } from './splash.js';
 import { Cinematic } from './game/cinematic.js';
 import { TacticalMovies } from './game/tacticalmovies.js';
 import { loadPrioritySets } from './game/priorities.js';
@@ -207,7 +210,6 @@ const STAGES = {
   'Loading ships': [0.44, 0.97],
   'Preparing the battle': [0.97, 0.98]
 };
-let stageNow = null;
 
 function mark(stage) {
   const log = (window.loadLog ||= []);
@@ -246,8 +248,8 @@ function progress(text, frac) {
   const screen = activeLoadScreen();
   if (screen) {
     const st = screen.staged && Object.entries(STAGES).find(([k]) => text.startsWith(k));
-    const begun = st && st[0] !== stageNow && frac === 1;
-    if (st) stageNow = st[0];
+    const begun = st && st[0] !== screen.stageNow && frac === 1;
+    if (st) screen.stageNow = st[0];
     if (st) loadProgress(st[1][0] + (st[1][1] - st[1][0]) * (begun ? 0 : (frac ?? 0)));
     else if (!screen.staged && frac !== undefined) loadProgress(frac);
   }
@@ -392,8 +394,13 @@ class Game {
   }
 
   async start() {
+    $('lobby').classList.add('hidden');
+    const briefing = this.setup.attract ? null : showLoadScreen({ setup: this.setup, land: false, staged: true });
     try {
-      await this.loadBattle();
+      await this.loadBattle(briefing);
+    } catch (error) {
+      briefing?.close();
+      throw error;
     } finally {
       // Until a ready mirror takes ownership, a failed map/renderer start must
       // not leave a speculative worker or its VFS helper alive.
@@ -402,13 +409,14 @@ class Game {
     }
   }
 
-  async loadBattle() {
+  async loadBattle(briefing) {
     await prepareDetachments(this.setup);
     const { mapFile, credits, popCap, teamFactions } = this.setup;
-    $('lobby').classList.add('hidden');
-    if (!this.setup.attract) this.finishSplash = showSplash(this.setup.restore ? 'save' : 'space', battleDestination(this.setup));
     progress('Loading map', 0);
-    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant });
+    // The shared command bar is independent of the TED and the final seat.
+    const readingMap = loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant });
+    void loadHudAssets().catch(() => {});
+    const map = await readingMap;
     stagePlanetSkirmish(map, this.setup);
     ensureMissionPlayers(this.setup, map);
     applySetupLiveries(this.setup);
@@ -416,16 +424,13 @@ class Game {
     audio.useAudioMode('Space');
     this.map = map;
     Game.loading = this;
-    await this.showLoading(map);
+    briefing?.setMap(map);
 
     const query = new URLSearchParams(location.search), warm = !query.has('nowarm');
     this.workerMode = this.wantsWorker();
     const Mirror = this.workerMode && (await import('./game/spacemirror.js')).SpaceMirror;
     if (Mirror) this.pendingSim = Mirror.prepare(!query.has('noscripts'));
     const scriptInputs = !this.workerMode && !query.has('noscripts') && ScriptHost.prepare().catch(() => null);
-    // The command bar shares a base across factions. Read it alongside the map's
-    // models; the actual human player's skin is still chosen after seating.
-    void loadHudAssets().catch(() => {});
     const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f) : null);
     const factions = (this.artFactions = [...new Set([...teamFactions, ...this.setup.players.map(p => p.skirmishFaction).filter(Boolean)])]);
     const names = (this.artNames = new Set()),
@@ -838,7 +843,6 @@ class Game {
       this.pendingSim = null;
     }
     if (this.setup.net) await this.prepareLockstep();
-    this.finishSplash?.();
     if (this.setup.replay) this.message('Replaying a recorded battle. It pauses at the moment the bug report was made.', 'good');
     $('loading').classList.add('hidden');
     $('hud').classList.remove('hidden');
@@ -866,6 +870,7 @@ class Game {
       time: +this.world.time.toFixed(0)
     }));
     Game.loading = null;
+    mountPauseView(this);
     this.frame(this.last);
     await this.endLoading();
   }
@@ -884,6 +889,7 @@ class Game {
   }
 
   dispose(keep = false) {
+    this.pauseView?.close();
     this.world?.weaponCasts?.dispose();
     this.modeSuspended = true;
     this.over = true;
@@ -2016,9 +2022,8 @@ class Game {
     }
   }
 
-  togglePause() {
-    if (this.lock) this.lock.togglePause();
-    else this.paused = !this.paused;
+  togglePause(manual = true) {
+    toggleTacticalPause(this,manual);
   }
   setEnvironmentIndex(n) {
     const envs = this.map?.environments || [];
@@ -2189,6 +2194,7 @@ class Game {
     ]);
     this.speed = 1;
     this.lock = new Lockstep(this, this.setup.net);
+    this.lock.onPause = on => showPauseView(this,on);
     progress('Waiting for the other players', 1);
     await this.lock.ready();
     if (window.autofireDefault) this.command({ c: 'autofire', on: true });
@@ -2225,12 +2231,6 @@ class Game {
   setLanguage(language) {
     return switchLanguage(language);
   }
-  async showLoading(map) {
-    if (this.setup.attract) return;
-    showLoadScreen({ setup: this.setup, map, land: false, staged: true });
-    this.finishSplash?.();
-  }
-
   async endLoading() {
     window.loadLog?.push([Math.round(performance.now()), 'Loaded', diag.preloaded]);
     const direct = this.setup.benchmark || this.setup.restore || this.setup.direct || this.setup.net;
@@ -2546,6 +2546,7 @@ class Game {
   }
 
   frame(now) {
+    this.pauseView?.sync();
     if (this.modeSuspended) return;
     requestAnimationFrame(this.frame);
     diag.begin(now);
@@ -2640,6 +2641,7 @@ class Game {
 }
 
 async function boot() {
+  installInterfaceTips();
   // The ordinary Universal title mount can read its atlas while the game DB and
   // interface load. Never compete with a ticketed campaign, save, or tactical boot.
   const universalHost = document.querySelector('meta[name="swr-universal"]')?.content;
@@ -2671,11 +2673,11 @@ async function boot() {
     $('needData').classList.remove('hidden');
     return;
   }
+  new Pointers(document.documentElement).set('POINTER_NORMAL');
   try {
     await loadGameData(progress, { universalProfile: universalHost ? profileId || 'stock' : undefined });
-    new Pointers(document.documentElement).set('POINTER_NORMAL');
     progress('Loading interface', 1);
-    await loadIcons();
+    await Promise.all([loadIcons(), loadRoleAtlas()]);
   } catch (e) {
     showMessage('Failed to load game data: ' + e.message);
     console.error(e);

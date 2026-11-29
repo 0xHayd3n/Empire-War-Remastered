@@ -6,6 +6,7 @@
 @import url('command-factions.css');
 @import url('skirmish-seat-cards.css');
 @import url('universal-settings.css');
+@import url('gameplay-guide.css');
 
 /* Saves keep their mounted staging dialogs and fallback picker. */
 .uc-window {

@@ -1,0 +1,143 @@
+/* Native battle commands in one plate, with a concave edge below the globe. */
+.surface-command .sc-encounter {
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(410px, 42vw);
+  max-width: none;
+  z-index: 6;
+}
+.sc-encounter__housing {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  display: grid;
+  justify-items: stretch;
+  overflow: hidden;
+  border-radius: 0 0 12px 12px;
+  background: #281318;
+  mask-image: radial-gradient(ellipse 64% 108px at 50% -85px, transparent calc(100% - 1px), black 100%);
+}
+.sc-encounter__housing::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(ellipse 64% 108px at 50% -85px, transparent 99%, #ff9982 100%, transparent 103%),
+    linear-gradient(0deg, #37171c, #a33232 68%, #ce5545);
+  animation: sc-battle-pulse 2.6s ease-in-out infinite;
+}
+.surface-command .sc-encounter .sc-encounter__begin,
+.surface-command .sc-encounter .sc-encounter__resolve {
+  box-sizing: border-box;
+  background: transparent;
+  color: #fff2e7;
+  border: 0;
+  box-shadow: none;
+  cursor: pointer;
+}
+.surface-command .sc-encounter .sc-encounter__begin {
+  width: 100%;
+  min-height: 62px;
+  padding: 25px 14px 3px;
+  font: 500 clamp(19px, 2.6vh, 27px) / 1.05 var(--ui-font);
+  letter-spacing: 0.055em;
+}
+.surface-command .sc-encounter .sc-encounter__resolve {
+  justify-self: center;
+  padding: 2px 18px 8px;
+  min-height: 28px;
+  color: #dfbcb8;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.surface-command .sc-encounter button:is(:hover, :focus-visible) {
+  color: white;
+  background: #fff1;
+  text-decoration: underline;
+  outline: 0;
+}
+.surface-command .sc-encounter button:focus-visible {
+  box-shadow: inset 0 -3px #fff7d4;
+}
+.surface-command .sc-encounter button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@keyframes sc-battle-pulse {
+  0%,
+  100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* The landing force uses Fleet 02's own pane and regular cards. Only its
+   silhouette and alert paint change; the manifest is never faded. */
+body.surface-command-on .surface-command.sc-invasion .sc-fleet[data-slot='1'] {
+  --head: clamp(22px, 3vw, 42px);
+  isolation: isolate;
+  width: calc(100% + var(--head));
+  padding-right: calc(8px + var(--head));
+  clip-path: polygon(0 0, calc(100% - var(--head)) 0, 100% 50%, calc(100% - var(--head)) 100%, 0 100%);
+  background: none;
+  border-image:none;
+  border-color: transparent;
+}
+.surface-command.sc-invasion .sc-fleet[data-slot='1']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #76242def, #ec5147ee);
+  animation: sc-battle-pulse 2.6s ease-in-out infinite;
+}
+.sc-invasion .sc-fleet[data-slot='1'] > :is(.sc-fleet-heading, .sc-cards) {
+  display: none;
+}
+.sc-invasion-manifest {
+  width: 100%;
+  min-width: 0;
+}
+.surface-command .sc-invasion-manifest .sc-fleet-heading {
+  color: #ffe6d9;
+  margin-top: 0;
+}
+.surface-command .sc-invasion-cards .sc-card {
+  opacity: 1;
+  cursor: default;
+}
+.sc-invasion-cards:focus-visible {
+  outline: 1px solid #fff1df;
+}
+@media (max-width: 619px), (max-width: 849px) and (aspect-ratio < 13/10) {
+  .surface-command .sc-encounter {
+    width: min(88vw, 400px);
+  }
+  .surface-command.sc-decision .sc-brief {
+    bottom: 108px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-encounter__housing::before,
+  .surface-command.sc-invasion .sc-fleet[data-slot='1']::after {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .sc-encounter__housing {
+    mask-image: none;
+    border: 1px solid ButtonText;
+  }
+  .surface-command .sc-encounter button {
+    color: ButtonText;
+    background: ButtonFace;
+  }
+  .surface-command.sc-invasion .sc-fleet[data-slot='1']::after {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .surface-command.sc-invasion .sc-invasion-manifest .sc-fleet-heading {
+    color: HighlightText;
+  }
+}

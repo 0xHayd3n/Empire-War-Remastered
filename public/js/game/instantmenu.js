@@ -1,3 +1,4 @@
+import { markPortrait, markClassKey } from './portraitbadge.js';
 import { db, factionColor } from '../gamedata.js';
 import { alternateShade } from './commandgroups.js';
 import { iconUrl } from '../icons.js';
@@ -891,6 +892,8 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       const ic = el('div', 'ib-unit-icon');
       const url = iconUrl(r.icon);
       if (url) ic.style.backgroundImage = `url(${url})`;
+      if (r.type) markPortrait(ic, r.type);
+      else markClassKey(ic, r.portraitClass);
       const info = el('div', 'ib-unit-info');
       info.append(
         el('div', 'ib-unit-name', r.label),

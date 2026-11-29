@@ -52,7 +52,7 @@ export function fillSummary(dlg, { title, time, planet, yours, enemy, bounty = 0
         if (!it) continue;
         const [ty] = it,
           c = dlg.ctl(prefix + i);
-        dlg.setImage(prefix + i, iconUrl(icon(ty)));
+        dlg.setImage(prefix + i, iconUrl(icon(ty)), ty);
         dlg.imageFrame(prefix + i, false);
         c.title = db.t(ty.str('Text_ID')) || ty.name;
         if (namePrefix) dlg.setText(namePrefix + i, c.title);

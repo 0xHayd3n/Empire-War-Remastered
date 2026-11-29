@@ -81,6 +81,16 @@ body:has(.bf-deploy[style*='display: flex']) :is(.sh-tickets, .sh-ann, .sh-banne
   text-shadow: 0 1px 2px #030403;
   letter-spacing: 0.13em;
 }
+/* Flow with the class name, never cover the price or steal the spawn click. */
+html:not(.no-portrait-badges) .bf-card strong > .portrait-insignia {
+  position: static;
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-inline-start: .35em;
+  vertical-align: -.2em;
+}
+html.word-portrait-badges:not(.no-portrait-badges) .bf-card strong > .portrait-insignia { width: 4.5em; }
 .bf-card .bf-loadout {
   position: relative;
   display: flex;

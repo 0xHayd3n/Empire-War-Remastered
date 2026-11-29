@@ -1,3 +1,4 @@
+import { campaignCaps, capText } from './campaigncaps.js';
 import { campaignFactionCards } from './campaignfactions.js';
 import { conditionNames, conditionPrefs, eligibleConditions } from './startingconditions.js';
 import { openingDefaults } from './openingpreferences.js';
@@ -24,6 +25,9 @@ export function campaignChoices(campaigns, factionOf) {
 }
 const cached = new Map(),
   opt = (value, label) => ({ value, label });
+const battleLimits = campaignCaps.map(({ key, label, step, max }) => ({
+  key, label, rows: Array.from({ length: max / step + 1 }, (_, i) => opt(i * step, capText(i * step)))
+}));
 async function request(path, body) {
   const r = await fetch('/api/universal/atlas' + path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
   if (!r.ok) throw Error(await r.text());
@@ -497,6 +501,14 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
       );
     else ui.hide('progression');
     drawRules();
+    for (const { key, label, rows } of battleLimits) {
+      const show = () => ui.slider(key, label, rows, options[key] || 0, value => {
+        if (+value) options[key] = +value;
+        else delete options[key];
+        show();
+      });
+      show();
+    }
     for (const [k, title] of Object.entries({
       credits: 'Starting credits',
       tech: 'Starting tech',

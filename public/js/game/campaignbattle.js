@@ -1,6 +1,7 @@
 import { createBoarding, recoveredPrize } from './derelicttactical.js';
 import { placeVessel, vesselResult } from './campaignvessels.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
+import { isMarkerRole } from './markerrole.js';
 
 import { db } from '../gamedata.js';
 import { tacticalTransportType } from './invasion.js';
@@ -315,9 +316,8 @@ export function arrange(units, at, facing) {
 }
 
 export function markers(map, name) {
-  const want = name.toUpperCase().replace(/[\s_]+/g, ' ');
   return map.objects
-    .filter(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === want)
+    .filter(o => isMarkerRole(o.type, name))
     .map(o => ({ x: o.pos[0], y: o.pos[1], z: o.pos[2] || 0, heading: (o.rot[2] * Math.PI) / 180 }));
 }
 
@@ -443,7 +443,7 @@ export function placeCampaignBattle(w, map, teams, cb) {
     y: -defend.y || 0
   };
   {
-    const m = map.objects.find(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === 'ATTACKER ENTRY POSITION');
+    const m = map.objects.find(o => isMarkerRole(o.type, 'Attacker Entry Position'));
     const p = ((m?.rot[1] || 0) * Math.PI) / 180,
       y = ((m?.rot[2] || 0) * Math.PI) / 180;
     w.retreatDir = { x: -Math.cos(p) * Math.cos(y), y: -Math.cos(p) * Math.sin(y), z: Math.sin(p) };

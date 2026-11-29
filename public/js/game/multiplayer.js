@@ -1,6 +1,8 @@
 import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog } from './dialogs.js';
+import { campaignCaps, campaignCapOptions, capText } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
 import { playlistPool, ballotSlate } from './mappool.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId } from '../net.js';
@@ -786,7 +788,8 @@ export async function openMultiplayer({
 }
 
 async function campaignOptions(st, campaign) {
-  const dlg = await openDialog('IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG', SCREEN);
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { ...SCREEN, ...(await campaignCapsLayout(id)) });
   if (!dlg) return false;
   const was = { ...st },
     C = db.constants,
@@ -843,6 +846,7 @@ async function campaignOptions(st, campaign) {
         st.autoResolve = +v;
       }
     );
+    bindCampaignCaps(dlg, st);
     dlg.check('IDC_ALLOW_RANDOM_EVENTS', !!st.randomEvents, v => {
       st.randomEvents = v;
     });
@@ -867,7 +871,8 @@ async function campaignOptions(st, campaign) {
         tech: C.num('MP_Default_Start_Tech_Level', 1),
         maxTech: C.num('MP_Default_Max_Tech_Level', 5),
         autoResolve: C.num('MP_Default_Allow_Auto_Resolve', 2) === 0 ? 0 : 2,
-        randomEvents: C.bool('MP_Default_Allow_Random_Events', false)
+        randomEvents: C.bool('MP_Default_Allow_Random_Events', false),
+        landPopCap: 0, spacePopCap: 0
       });
       show();
     });
@@ -1100,7 +1105,8 @@ async function openStaging(args) {
     tech: C.num('MP_Default_Start_Tech_Level', 1),
     maxTech: C.num('MP_Default_Max_Tech_Level', 5),
     autoResolve: C.num('MP_Default_Allow_Auto_Resolve', 2) === 0 ? 0 : 2,
-    randomEvents: C.bool('MP_Default_Allow_Random_Events', false)
+    randomEvents: C.bool('MP_Default_Allow_Random_Events', false),
+    landPopCap: 0, spacePopCap: 0
   };
   const rules = kind === 'playlist' && variantOf(args.variant);
   if (rules)
@@ -1454,7 +1460,9 @@ async function openStaging(args) {
         credits: o.credits ?? st.credits,
         tech: o.tech ?? st.tech,
         maxTech: o.maxTech ?? st.maxTech,
-        autoResolve: o.autoResolve ?? st.autoResolve
+        autoResolve: o.autoResolve ?? st.autoResolve,
+        landPopCap: snap.galaxy?.landPopCap ?? 0,
+        spacePopCap: snap.galaxy?.spacePopCap ?? 0
       });
     } else {
       if (![maps, landMaps, customMaps.space, customMaps.land].some(l => l.includes(base.mapFile))) {
@@ -1770,7 +1778,8 @@ async function openStaging(args) {
             [
               T('TEXT_ALLOW_AUTORESOLVE', 'Auto-resolve combat'),
               st.autoResolve === 0 ? T('TEXT_ALLOW_AUTORESOLVE_ALWAYS', 'Always') : T('TEXT_ALLOW_AUTORESOLVE_ASK', 'Ask')
-            ]
+            ],
+            ...campaignCaps.map(({ key, label }) => [label, capText(st[key])])
           ]
         : [
             [
@@ -1925,7 +1934,7 @@ async function openStaging(args) {
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
-        options: { credits: st.credits, tech: st.tech, maxTech: st.maxTech, autoResolve: st.autoResolve, randomEvents: !!st.randomEvents },
+        options: { credits: st.credits, tech: st.tech, maxTech: st.maxTech, autoResolve: st.autoResolve, randomEvents: !!st.randomEvents, ...campaignCapOptions(st) },
         players: players.map(s =>
           s.kind === 'human'
             ? { human: true, peer: s.peer, name: s.name, faction: entry.menu || s.faction, color: s.color, livery: paintFor(s) }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markPortrait } from './portraitbadge.js';
 import { db, spawnList } from '../gamedata.js';
 import { boardBattlefront, matchRules } from './battlefrontrules.js';
 import { padAxis, loadShooterConfig, saveShooterPreferences, shooterFields } from './shooterpreferences.js';
@@ -28,7 +29,8 @@ import { FirstPersonKit } from './first-person-kit.js';
 import { BattleReadout, compassBearing, pinRadarPoint, spaceRimPins, kitIcon, cannonIcon, grenadeIcon, arrowRadius, facingArrow } from './combat-hud.js';
 import { factionBadge } from './faction-badges.js';
 import { CaptureDial } from './capture-dial.js';
-import { BattleReticle } from './battle-reticle.js';
+import {mountElementGeometry} from './elementgeometry.js';
+import { BattleReticle, reticleDiameter } from './battle-reticle.js';
 import { terrainBoom, infantryChase, composeSight, FOOT_SIGHT, SHOULDER_X } from './infantry-camera.js';
 import { ROLL, startRoll, rollPhase, rollTuck } from './infantry-roll.js';
 import { isSpawner, sideTech } from './landgarrison.js';
@@ -348,6 +350,7 @@ export const shooterWanted = setup =>
   !setup.spectate &&
   (new URLSearchParams(location.search).has('shooter') || (boardBattlefront(setup) ?? (!!globalThis.shooterMode || !!setup.shooter)));
 
+export const radarBitmap=RADAR.size, compassBitmap={w:COMPASS.w,h:COMPASS.h};
 export class Shooter {
   constructor(game) {
     this.game = game;
@@ -7388,6 +7391,7 @@ export class Shooter {
     }
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
     this.hud.className = 'bf-combat';
+    this.unmountGeometry=mountElementGeometry('land');
     this.readout = new BattleReadout(this.hud, factionBadge);
     this.drawTickets();
     this.sight = new BattleReticle(this.hud);
@@ -7803,6 +7807,7 @@ export class Shooter {
         if (this.bf) this.bf.card(b, c, roleClasses, cost);
         else {
           b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
+          markPortrait(b.querySelector('.sh-icon'), c.unit);
           b.querySelector('.sh-cname').textContent = this.cardName(c);
           b.querySelector('.sh-cost').textContent = cost;
         }
@@ -7814,6 +7819,7 @@ export class Shooter {
       else if (c) {
         const icon = this.iconOf(c.unit);
         if (this.portrait) this.portrait.style.backgroundImage = icon ? `url('${icon}')` : 'none';
+        markPortrait(this.portrait, c.unit);
         this.dname.textContent = this.cardName(c);
         this.dkind.textContent = c.hero
           ? 'Hero - takes over the hero where it stands, health drains over time and kills restore it'
@@ -7937,7 +7943,7 @@ export class Shooter {
       focal = innerHeight / 2 / Math.tan((cam.fov * Math.PI) / 360),
       size = ride ? 22 : Math.max(10, Math.min(120, 2 * Math.tan(this.spread) * focal + 8));
     const heatGun = !this.seatOf() && !this.big && !this.melee && this.gun.kind === 'heat';
-    const diameter = Math.round((Math.max(48, Math.min(innerHeight, innerWidth) * 0.14) + (this.cfg.sightSpread ? size : 10) * 0.30) * this.cfg.sightScale);
+    const diameter = reticleDiameter(Math.min(innerHeight, innerWidth), size, this.cfg.sightSpread, this.cfg.sightScale);
     this.sight.draw(targetMode, (this.focusSight || (this.firstPerson && this.zoom)) ? 'focus' : this.cfg.crosshair, diameter, heatGun ? this.gun.heat : null, this.gun.hot, this.cfg.sightOpacity);
     const marks = this.hurtMarks;
     for (let i = 0; i < this.arcs.length; i++) {
@@ -8540,6 +8546,7 @@ export class Shooter {
   }
 
   dispose() {
+    this.unmountGeometry?.();
     this.dropViewKit();
     this.waves?.dispose();
     if (this.game.audio) this.game.audio.falloff = 1;

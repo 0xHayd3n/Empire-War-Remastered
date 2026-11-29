@@ -85,7 +85,7 @@ import { weaponFireSound } from './weaponswap.js';
 import { LandScripts } from './landscripts.js';
 import { ScriptHost } from './scripts.js';
 import { TacticalStoryHost } from './tacticalstory.js';
-import { stepTacticalSpeech } from './tacticalspeech.js';
+import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
 import { airDensity, windVector } from '../battlefield.js';
@@ -166,7 +166,8 @@ import { stageStart } from './transit.js';
 import { stepDualFlash, tutorialFx } from './tutorialrewards.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
 import { loadALA, animName, AnimState } from '../ala.js';
-import { simRandom, seedSim, simRandomState } from './simrandom.js';
+import { simRandom, seedSim, simRandomState, simSeed } from './simrandom.js';
+import { startUnitNames } from './unitnames.js';
 import { resetLandIds, preloadLand } from './land.js';
 import { resetBrainIds, adjustmentKey } from './landbrain.js';
 import { executeLand } from './landcommands.js';
@@ -184,6 +185,7 @@ import { edgeCursor, panAxis } from './edge-scroll.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { applySetupLiveries, liveriesForSides } from './liverytransport.js';
+import { releaseRenderer } from '../rendererrelease.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -367,6 +369,7 @@ export class LandGame {
       resetBrainIds();
       seedSim(setup.seed >>> 0);
     }
+    if (!setup.campaign) startUnitNames(setup.seed ?? simSeed());
     const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
     const human =
       (netMe !== undefined && setup.players.find(p => p.human && (p.peer === netMe || p.peers?.includes(netMe)))) ||
@@ -414,6 +417,8 @@ export class LandGame {
     for (const entry of this.environmentSkies?.values() || []) entry.procedural?.dispose();
     this.landFinish?.cancel?.();this.landFinish?.texture?.dispose();this.landFinish=null;this.terrain?.paint?.soilGrid?.tex.dispose();
     this.shooter?.dispose();
+    this.fx?.dispose();
+    releaseTacticalSpeech(this);
     this.modeSuspended = true;
     this.over = true;
     this.life.abort();
@@ -430,6 +435,7 @@ export class LandGame {
     const R = this.renderer;
     if (R?.isMirror) R.dispose?.();
     else if (R) {
+      releaseRenderer(R);
       R.dispose();
       R.forceContextLoss();
     }
@@ -2261,6 +2267,16 @@ export class LandGame {
     (this.track ||= new TrackCam(this.renderer.domElement, () => this.endTrack())).start(whole);
   }
 
+  // How far from the look point things are drawn: out to where the top of the view meets the ground, so a low tilt
+  // keeps the far hills and mountains it looks at, and everything when the view reaches the horizon.
+  // The frustum test still culls what is off screen.
+  lookReach(v) {
+    const base = v.dist * 2.5 + 300,
+      top = v.pitch - ((this.camera?.fov || 55) * DEG) / 2;
+    if (top < 0.05) return Infinity;
+    return Math.max(base, (Math.sin(v.pitch) * v.dist) / Math.tan(top) - Math.cos(v.pitch) * v.dist + 1000);
+  }
+
   endTrack() {
     if (!this.direct) this.following = null;
     if (!this.track?.on) return;
@@ -2672,6 +2688,8 @@ export class LandGame {
 
   bindInput() {
     const el = this.renderer.domElement,
+      // the canvas outlives the battle (three keeps the renderer that drew shared textures): its handlers go with the battle
+      elListen = (ev, fn, opts) => el.addEventListener(ev, fn, { ...(typeof opts === 'boolean' ? { capture: opts } : opts), signal: this.life.signal }),
       v = this.view,
       ui = this.ui,
       w = this.world,
@@ -2812,11 +2830,25 @@ export class LandGame {
         if (d <= k[i][0]) return (k[i - 1][1] + ((k[i][1] - k[i - 1][1]) * Math.max(0, d - k[i - 1][0])) / (k[i][0] - k[i - 1][0])) * DEG;
       return far[1] * DEG;
     };
+    // Allow free zoom past the authored spline while preserving the encounter's initial framing.
+    const distLo = near * 0.25,
+      distHi = far[0] * 3;
     v.dist = Math.min(far[0], Math.max(near, v.dist));
     v.pitch = tilt(v.dist);
     this.viewTilt = tilt;
-    this.viewDist = d => Math.min(far[0], Math.max(near, d));
-    el.addEventListener(
+    this.viewDist = d => Math.min(distHi, Math.max(distLo, d));
+    // The player's own tilt (Tilt Camera Up / Down keys, or the turn / tilt drag) rides on top of the zoom's pitch
+    // and runs from just above the horizon to straight down, whatever the zoom.
+    const pitchLo = 3 * DEG,
+      pitchHi = 89 * DEG;
+    const pitchOf = p => Math.min(pitchHi, Math.max(pitchLo, p));
+    this.viewPitch = pitchOf;
+    const zoomTo = d => {
+      const off = v.pitch - tilt(v.dist);
+      v.dist = d;
+      v.pitch = pitchOf(tilt(d) + off);
+    };
+    elListen(
       'wheel',
       e => {
         if (this.controlsLocked || this.setup.attract) return;
@@ -2835,20 +2867,19 @@ export class LandGame {
           return;
         }
         if (this.track?.on) {
-          v.dist = Math.min(far[0], Math.max(k[0][0] * 0.25, v.dist * Math.exp(tacticalWheel(e.deltaY) * 0.0011)));
+          v.dist = this.viewDist(v.dist * Math.exp(tacticalWheel(e.deltaY) * 0.0011));
           return;
         }
         if (ui.placing && globalThis.reinforceTurn !== false) {
           ui.placeTurn = (ui.placeTurn || 0) + Math.sign(e.deltaY) * WHEEL_TURN;
           return;
         }
-        v.dist = Math.min(far[0], Math.max(near, v.dist * landZoomStep(e.deltaY)));
-        v.pitch = tilt(v.dist);
+        zoomTo(this.viewDist(v.dist * landZoomStep(e.deltaY)));
       },
       { passive: true }
     );
-    el.addEventListener('contextmenu', e => e.preventDefault());
-    document.documentElement.addEventListener('mouseleave', () => (ui.mouse.gone = true));
+    elListen('contextmenu', e => e.preventDefault());
+    document.documentElement.addEventListener('mouseleave', () => (ui.mouse.gone = true), { signal: this.life.signal });
     addEventListener('mouseup', e => (ui.mouse.buttons = e.buttons));
     addEventListener('mousemove', e => {
       ui.mouse.x = e.clientX;
@@ -2890,13 +2921,14 @@ export class LandGame {
       }
       if (!this.controlsLocked && (tilting || (this.turnDrag === true && e.buttons & 3))) v.yaw -= e.movementX * 0.005 * prefs.turn;
       if (!this.controlsLocked && tilting)
-        v.pitch = Math.min(far[1] * DEG, Math.max(k[0][1] * DEG, v.pitch + e.movementY * 0.005 * prefs.turn));
+        v.pitch = pitchOf(v.pitch + e.movementY * 0.005 * prefs.turn);
     });
     const send = (x, y, mode = '', twice = false) => {
       if (this.controlsLocked) return;
       issue(this.unitAt(x, y), this.groundAt(x, y), mode, twice);
     };
     const rightTwice = new DoubleClick();
+    const midTwice = new DoubleClick();
     // A right click on the minimap (or a click there with a move order armed) sends the selection to that spot of the map,
     // the way a right click on the ground does.
     this.mapOrder = (x, y, mode = '', twice = false) => {
@@ -2963,7 +2995,7 @@ export class LandGame {
       ui.placing = null;
       this.hudTimer = 0;
     };
-    el.addEventListener('mousedown', e => {
+    elListen('mousedown', e => {
       if (this.setup.attract) return;
       this.audio.unlock && this.audio.unlock();
       if (this.controlsLocked) {
@@ -2990,6 +3022,16 @@ export class LandGame {
       this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
       if (e.button === 1) {
         e.preventDefault();
+        // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+        if (midTwice.hit(e.clientX, e.clientY) && this.viewHome) {
+          v.yaw = this.viewHome.yaw;
+          v.pitch = tilt(v.dist);
+          this.ctrlTurn = null;
+          this.turnDrag = false;
+          this.midPan = false;
+          this.down = null;
+          return;
+        }
         this.midPan = !orbit && !ui.placing;
       }
       if (bothButtonsRotate() && (e.buttons & 3) === 3 && !ui.placing) {
@@ -3515,6 +3557,10 @@ export class LandGame {
       v.y += (fy * f - fx * r) * sp;
       if (held(k, 'ROTATE_LEFT')) v.yaw -= real * 1.2 * prefs.turn;
       if (held(k, 'ROTATE_RIGHT')) v.yaw += real * 1.2 * prefs.turn;
+      if (this.viewPitch && !this.track?.on && !this.chase?.on) {
+        const t = (held(k, 'TILT_DOWN') ? 1 : 0) - (held(k, 'TILT_UP') ? 1 : 0);
+        if (t) v.pitch = this.viewPitch(v.pitch + t * real * 0.9 * prefs.turn);
+      }
       const fq = this.following;
       if (fq && (fq.dead || !fq.members?.length || f || r)) this.following = null;
       else if (fq) {
@@ -3531,7 +3577,7 @@ export class LandGame {
     w.look =
       this.warming || this.tacticalCinematics?.on || this.cine?.on
         ? null
-        : { x: v.x, y: v.y, r: v.dist * 2.5 + 300 + (this.chase?.active ? 3000 : 0) };
+        : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
     if (this.lock) this.lockFrame(real);
@@ -3668,7 +3714,11 @@ export class LandGame {
         // another kilometre of lowland mist. Keep distant scenery and authored weather fog.
         const clearColumn = this.ground.userData.endorLandscape?.active
           ? Math.max(0,this.view.dist*Math.sin(this.view.pitch)-120)*.85*(1-a) : 0;
-        lighting.fogRange.value.set((1 - a) * F.start + a * (F.end - 0.0001) + clearColumn, F.end + clearColumn);
+        // Zoomed out past the map's farthest camera step, the fog moves out with the camera, so the far view
+        // looks the way the farthest zoom does instead of fading into a flat sheet.
+        const st = this.cam?.steps,
+          s = st && !this.cine?.on ? Math.max(1, this.view.dist / st[st.length - 1][0]) : 1;
+        lighting.fogRange.value.set(((1 - a) * F.start + a * (F.end - 0.0001)) * s + clearColumn, F.end * s + clearColumn);
       } else lighting.fogRange.value.set(0, 0);
     }
     {
@@ -5038,6 +5088,20 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
+  // Every unit of a type with a Highlight_Blob_Material_Name carries that mark on the ground under it, selected or
+  // not, turned with the unit; it is as large as the unit's shadow blob.
+  drawHighlights(rings) {
+    const w = this.world,
+      me = this.me;
+    for (const u of w.units) {
+      if (u.dead || u.inside || u.seen === false || u.side < 0 || (u.holder && !u.holder.visible)) continue;
+      const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
+      if (!name || !u.shadow) continue;
+      const own = w.ally(u.side, me);
+      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, Math.max(u.shadow[0], u.shadow[1]), u.heading || 0, own);
+    }
+  }
+
   drawMarks() {
     const w = this.world,
       scene = this.scene,
@@ -5066,6 +5130,7 @@ export class LandGame {
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
         R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
       }
+      if (!this.endScreen && !this.track?.on) this.drawHighlights(R);
       R.end();
     }
     this.boltGeo ||= new THREE.BoxGeometry(1, 1, 1);

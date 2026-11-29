@@ -5,7 +5,7 @@ import { contentNow } from '../content.js';
 import { listingContent, listLocalPref } from './lobbycontent.js';
 import { loadMap, mapTitle, mapHeader, loadMapPreview } from '../ted.js';
 import { PALETTE } from './slotrows.js';
-import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, seedBar, dynamicTurn } from './dynamicmap.js';
+import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, seedBar, dynamicTurn, shareDynamicMap } from './dynamicmap.js';
 import {
   INSTANT_MAX_TEAMS,
   INSTANT_BUDGET,
@@ -1138,7 +1138,9 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     net.send(0, { k: 'ready', on: me.ready, faction: me.faction, livery: me.ready && !watching(me) ? activeLivery(me.faction) : null });
     draw();
   }
-  function launch() {
+  let building = false;
+  async function launch() {
+    if (building) return;
     if (board && !editing && (!battle?.file || board.go.disabled || (battle.domain==='space' && st.mapFile!==battle.file))) return;
     if(board && blocked(battle?.domain==='land'?groundPicks:filled()))return;
     const refsFor=(domain,list)=>guestRefs(list.map(p=>sources && sources.guest(domain,p.faction) ? sources.get(domain,p.faction).ref : null));
@@ -1199,6 +1201,19 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     if (net) {
       setup.seed = crypto.getRandomValues(new Uint32Array(1))[0];
       setup.spaceWorker = !new URLSearchParams(location.search).has('nospaceworker');
+      if (isDynamic(setup.mapFile)) {
+        building = true;
+        error.textContent = 'Building the map...';
+        try {
+          await shareDynamicMap(setup);
+        } catch (e) {
+          error.textContent = 'The map could not be built: ' + e.message;
+          return;
+        } finally {
+          building = false;
+        }
+        error.textContent = '';
+      }
       net.setListing(null);
       net.lock(true);
       net.broadcast({ k: 'start', setup });

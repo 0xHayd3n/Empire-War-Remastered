@@ -3,6 +3,7 @@ import { battleMessage } from './game/battlemessages.js';
 import { tacticalIntro } from './game/tacticalintro.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
+import { initSoftCursor } from './softcursor.js';
 import { discordSetting, setDiscord, initDiscord } from './discordpresence.js';
 import { inApp, topFrame } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
@@ -32,10 +33,11 @@ import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
-import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds } from './game/sim.js';
+import { World, Player, Team, modelsForType, factionArtTypes, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
-import { seedSim } from './game/simrandom.js';
+import { seedSim, simSeed } from './game/simrandom.js';
+import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
 import { ticker, NetSession } from './net.js';
 import { execute } from './game/commands.js';
@@ -52,7 +54,7 @@ import { loadGameFonts } from './fonts.js';
 import { diag } from './diag.js';
 import './aidebug.js';
 import { BenchOverlay } from './benchoverlay.js';
-import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported } from './dds.js';
+import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { loadContent } from './content.js';
@@ -107,7 +109,7 @@ import { installTacticalBattle, superweaponMusic } from './game/tacticalbattle.j
 import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
 import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/spacecampaignview.js';
-import { stepTacticalSpeech } from './game/tacticalspeech.js';
+import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
 import { isSuperweaponTarget, isTacticalSuperweapon, superweaponClipNames } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
@@ -208,6 +210,7 @@ function endGame(next) {
     }
   }
   window.game = null;
+  releaseKeptPictures();
   resetPage();
 }
 
@@ -315,7 +318,7 @@ class Game {
     $('lobby').classList.add('hidden');
     if (!this.setup.attract) this.finishSplash = showSplash(this.setup.restore ? 'save' : 'space', battleDestination(this.setup));
     progress('Loading map', 0);
-    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant });
+    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
     stagePlanetSkirmish(map, this.setup);
     ensureMissionPlayers(this.setup, map);
     applySetupLiveries(this.setup);
@@ -333,7 +336,7 @@ class Game {
     // The command bar shares a base across factions. Read it alongside the map's
     // models; the actual human player's skin is still chosen after seating.
     void loadHudAssets().catch(() => {});
-    const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f) : null);
+    const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f, map) : null);
     const factions = (this.artFactions = [...new Set([...teamFactions, ...this.setup.players.map(p => p.skirmishFaction).filter(Boolean)])]);
     const names = (this.artNames = new Set()),
       seen = (this.artSeen = new Set()),
@@ -368,10 +371,9 @@ class Game {
           const t = db.faction(f) && db.type(db.faction(f).str(k).trim());
           if (t) modelsForType(t, factions, names, seen, later);
         }
-    const isPad = t => (t.behaviors().has('TACTICAL_BUILD_OBJECTS') && !t.has('Tactical_Health')) || t.name.toUpperCase().endsWith('_PAD');
     for (const o of map.objects) {
       if (instant && omitInstantObject(o)) continue;
-      modelsForType(o.type, factions, names, seen, isPad(o.type) ? null : later);
+      modelsForType(o.type, factions, names, seen, isBuildPadType(o.type) ? null : later);
     }
     if (this.setup.attract)
       for (const t of await scriptTypes(map.objects.map(o => o.type.str('Lua_Script').trim()))) modelsForType(t, null, names, seen, null);
@@ -395,12 +397,7 @@ class Game {
         }
       }
     if (!this.setup.attract && !this.setup.campaign && !instant) {
-      const sides = new Set(factions.map(f => f.toUpperCase()));
-      for (const t of db.types.values()) {
-        if (!t.str('Space_Model_Name') && !t.list('Squadron_Units').length) continue;
-        if (!t.list('Affiliation').some(a => sides.has(a.toUpperCase()))) continue;
-        if (!seen.has(t) && !later.includes(t)) later.push(t);
-      }
+      for (const t of factionArtTypes(factions)) if (!seen.has(t) && !later.includes(t)) later.push(t);
     }
     for (const env of map.environments || []) for (const s of env.skydomes) names.add(s.str('Space_Model_Name'));
     {
@@ -477,6 +474,7 @@ class Game {
       resetEntityIds();
       seedSim(this.setup.seed >>> 0);
     }
+    if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
     const R = await destructionReady;
     const ram = wantsRamming(this.setup);
@@ -501,6 +499,7 @@ class Game {
           if (h && !this.setup.net) h.budgetMs = 4;
         })
         .catch(e => console.warn('scripts', e));
+    world.lateArt = unit => this.lateArt(unit);
     world.artReady = type => {
       if (this.lock) return true;
       const st = this.artState.get(type);
@@ -824,6 +823,8 @@ class Game {
     this.reportView = null;
     this.bench?.dispose();
     this.bench = null;
+    releaseTacticalSpeech(this);
+    diag.detach(this.renderer?.renderer);
     if (this.renderer) spareRenderer = this.renderer.dispose(keep);
     if (window.game === this) window.game = null;
   }
@@ -1095,6 +1096,24 @@ class Game {
     this.bring(type, true);
     if (this.lock) (this.artHolds ||= new Set()).add(type);
     return this.artState.get(type);
+  }
+
+  // A unit made before its art was loaded (a spawn from a script callback that cannot wait) takes its models once they
+  // are in. In lockstep that happens at the start of the next step: the battle does not step while the art loads.
+  lateArt(unit) {
+    const pending = this.artFor(unit.type);
+    if (!pending) return;
+    (this.lateUnits ||= new Set()).add(unit);
+    if (!this.lock) pending.then(() => this.giveLateModels());
+  }
+
+  giveLateModels() {
+    if (!this.lateUnits?.size) return;
+    for (const unit of this.lateUnits) {
+      if (!unit.dead && this.artState.get(unit.type) !== 'here') continue;
+      this.lateUnits.delete(unit);
+      unit.takeLateModel();
+    }
   }
 
   artHeld() {
@@ -2268,6 +2287,7 @@ class Game {
           this.owed = 0;
           break;
         }
+        this.giveLateModels();
         w.updateBegin(TICK);
         this.midStep = true;
       }
@@ -2936,6 +2956,22 @@ async function boot() {
     };
   }
   {
+    const box = $('optHardpointBars');
+    let on = false;
+    try {
+      on = localStorage.getItem('swr-hardpointbars') === '1';
+    } catch {}
+    box.checked = on;
+    window.showHardpointBars = on;
+    box.parentElement.title = 'A small health bar under each hardpoint reticle, besides the reticle colour.';
+    box.onchange = () => {
+      window.showHardpointBars = box.checked;
+      try {
+        localStorage.setItem('swr-hardpointbars', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
     const box = $('optRecordBattles');
     let on = true;
     try {
@@ -3003,6 +3039,7 @@ async function boot() {
     };
   }
   initCursorLock();
+  initSoftCursor();
   {
     const box = $('optDiscord');
     box.checked = discordSetting();

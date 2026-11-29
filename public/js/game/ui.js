@@ -210,6 +210,7 @@ export class UI {
     this.pings = [];
     this.rightTwice = new DoubleClick();
     this.mapTwice = new DoubleClick();
+    this.midTwice = new DoubleClick();
     this.lastAlert = -100;
     this.placing = null;
     this.reinSig = null;
@@ -400,8 +401,21 @@ export class UI {
       }
     } else if (e.button === 1) {
       e.preventDefault();
-      if (!orbit) this.panDrag = { x: m.x, y: m.y };
+      // A double tap of the middle button puts the camera back to its starting angle, as in the original game.
+      if (this.midTwice.hit(m.x, m.y)) this.resetAngle();
+      else if (!orbit) this.panDrag = { x: m.x, y: m.y };
     }
+  }
+
+  // Turns and tilts the camera back to where the battle started it, keeping the zoom and the spot it looks at.
+  resetAngle() {
+    const rig = this.r.rig,
+      h = rig.home;
+    if (!h) return;
+    this.turnDrag = this.panDrag = null;
+    rig.yaw = h.yaw;
+    rig.pitch = h.pitch;
+    rig.clamp();
   }
 
   mouseMove(e) {
@@ -1958,7 +1972,8 @@ export class UI {
           x = p.x - w / 2,
           y = hasIcon ? p.y + size / 2 + 9 : p.y - r - 9;
         const f = s.healthFrac, shield = !s.isSquad && s.maxShield > 0;
-        if (showUnitVitals(true, s.selected || s === this.hover, f < 1 || (shield && (s.shieldBarDown || s.shield < s.maxShield)))) {
+        const focus = s === this.hover || (s.selected && !s.type.bool('GUI_Hide_Health_Bar'));
+        if (showUnitVitals(focus, focus, f < 1 || (shield && (s.shieldBarDown || s.shield < s.maxShield)))) {
           const width = w * prefs.barWidth, left = p.x - width / 2;
           g.fillStyle = 'rgba(0,0,0,0.6)';
           g.fillRect(left - 1, y - 1, width + 2, 5);
@@ -2074,8 +2089,9 @@ export class UI {
       h.worldPos(w);
       this.r.project(w.x, w.y, w.z, p);
       if (p.behind) return;
+      // A hardpoint shows its health by its reticle's tint, as in the original game; the bar under it is a tweak.
       const f = h.health / h.maxHealth;
-      const color = f > 0.5 ? '#6be675' : f > 0.25 ? '#f2c744' : '#ff5a4d';
+      const color = f >= 0.66 ? '#6be675' : f >= 0.33 ? '#f2c744' : '#ff5a4d';
       const img = reticle(h.kind, isTracked || focus, color);
       const s = focus ? 38 : isTracked ? 34 : 26;
       if (img) {
@@ -2087,11 +2103,13 @@ export class UI {
         g.lineWidth = 1.5;
         g.strokeRect(p.x - s / 3, p.y - s / 3, s / 1.5, s / 1.5);
       }
-      const bw = s * 0.8;
-      g.fillStyle = 'rgba(0,0,0,0.65)';
-      g.fillRect(p.x - bw / 2 - 1, p.y + s / 2, bw + 2, 4);
-      g.fillStyle = f > 0.5 ? '#5fe067' : f > 0.25 ? '#f2c744' : '#ff5a4d';
-      g.fillRect(p.x - bw / 2, p.y + s / 2 + 1, bw * f, 2);
+      if (globalThis.showHardpointBars) {
+        const barWidth = s * 0.8;
+        g.fillStyle = 'rgba(0,0,0,0.65)';
+        g.fillRect(p.x - barWidth / 2 - 1, p.y + s / 2, barWidth + 2, 4);
+        g.fillStyle = color;
+        g.fillRect(p.x - barWidth / 2, p.y + s / 2 + 1, barWidth * f, 2);
+      }
       if (focus) {
         g.font = 'bold 12px "Segoe UI", sans-serif';
         g.textAlign = 'center';

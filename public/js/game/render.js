@@ -35,6 +35,7 @@ import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
+import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -551,15 +552,19 @@ export class SelectionRings {
       .str('Selection_Blob_RGBA')
       .split(',')
       .map(v => parseFloat(v) / 255);
+    const factionColor =
+      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2], THREE.SRGBColorSpace) : null;
     this.color = (
       rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
     ).lerp(new THREE.Color(1, 1, 1), 0.5);
+    // highlight marks take the faction's selection color as it is
+    this.highlightColor = factionColor || new THREE.Color(1, 1, 1);
   }
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '');
+  batch(name, own, big = false, tint = null) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
@@ -568,7 +573,7 @@ export class SelectionRings {
     b = new RingBatch(
       big ? 64 : own ? 1024 : 256,
       tex(m.ring),
-      own ? this.color : new THREE.Color(1, 1, 1),
+      tint || (own ? this.color : new THREE.Color(1, 1, 1)),
       m.mask ? tex(m.mask) : null,
       this.ground,
       big ? RING_GRID_BIG : RING_GRID
@@ -596,10 +601,19 @@ export class SelectionRings {
     const b = this.batch(name, false, !!this.ground && size > RING_BIG);
     if (b) b.add(x, y, z, size, 0);
   }
+  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn under
+  // it at all times: in the faction's Selection_Blob_RGBA for the player's side and pure red for enemies, as seen in
+  // the original game.
+  addHighlight(name, x, y, z, size, heading, own) {
+    if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
+    const b = this.batch(name, own, false, own ? this.highlightColor : ENEMY_HIGHLIGHT);
+    if (b) b.add(x, y, z, size, heading);
+  }
   end() {
     for (const b of this.batches.values()) b.end();
   }
 }
+const ENEMY_HIGHLIGHT = new THREE.Color(1, 0, 0);
 
 let blobMaterials = null;
 export async function loadBlobMaterials() {
@@ -707,6 +721,8 @@ export class Renderer {
     this.closeShadow?.dispose();
     clearOrbitProbes(this);
     removeEventListener('resize', this.onResize);
+    this.fxParticles?.dispose();
+    this.instances?.jobs?.stop();
     this.post.resize(1, 1);
     if (this.shadows) {
       this.shadows.target.depthTexture.dispose();
@@ -718,6 +734,7 @@ export class Renderer {
     if (keep) return this.renderer;
     if (this.gpu) this.gpu.dispose();
     else {
+      releaseRenderer(this.renderer);
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }

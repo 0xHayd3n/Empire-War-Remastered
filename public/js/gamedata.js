@@ -2,6 +2,7 @@ import { fetchText, fetchBinary } from './vfs.js';
 import { parseXML } from './xml.js';
 import { rosterColor, rgbBytes, alternateShade } from './game/commandgroups.js';
 import { languageId, resolveLanguageText, setActiveLanguage, activeLanguage, refreshLanguageViews } from './language.js';
+import { loadUnitNames } from './game/unitnames.js';
 
 const XML = 'Data/XML/';
 
@@ -476,7 +477,7 @@ export async function loadGameData(onProgress = () => {}, { language, universalP
   if (music) readObjects(parseXML(music), db.music, null);
 
   onProgress('Text');
-  await loadText(language);
+  await Promise.all([loadText(language), loadUnitNames()]);
   sealed = true;
   return db;
 }

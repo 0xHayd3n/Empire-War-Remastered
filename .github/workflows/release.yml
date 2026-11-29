@@ -29,9 +29,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin refs/heads/main
+          # Full checkout fetches origin/main along with the tag, without leaving credentials behind.
           commit=$(git rev-parse "$GITHUB_SHA^{commit}")
-          if ! git rev-list --first-parent FETCH_HEAD | grep -Fx "$commit" >/dev/null; then
+          if ! git rev-list --first-parent refs/remotes/origin/main | grep -Fx "$commit" >/dev/null; then
             echo '::error::Version tags must point to a commit on the first-parent history of main, not a Nightly side commit.'
             exit 1
           fi

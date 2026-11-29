@@ -15,7 +15,7 @@ const { checkObjectives } = require('./check-battlefront-objectives.cjs');
       s = f.getByRole('dialog', { name: 'Settings', exact: true });
     await f.getByRole('button', { name: 'System menu' }).click();
     await f.getByRole('button', { name: 'Settings', exact: true }).click();
-    await s.getByRole('tab', { name: 'Gameplay', exact: true }).click();
+    await s.getByRole('tab', { name: 'Gameplay', exact: true }).click();await require('./gameplay-test-fields.cjs').topic(s,'rules');
     const inf = 'Tickets lost per infantry casualty',
       veh = 'Tickets lost per vehicle casualty',
       hero = 'Points per hero deployment',

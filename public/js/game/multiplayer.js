@@ -1,6 +1,8 @@
 import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
 import { openDialog } from './dialogs.js';
+import { campaignCaps, campaignCapOptions, capText } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
 import { playlistPool, ballotSlate } from './mappool.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
@@ -831,7 +833,8 @@ export async function openMultiplayer({
 }
 
 async function campaignOptions(st, campaign) {
-  const dlg = await openDialog('IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG', SCREEN);
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { ...SCREEN, ...(await campaignCapsLayout(id)) });
   if (!dlg) return false;
   const was = { ...st },
     C = db.constants,
@@ -888,6 +891,7 @@ async function campaignOptions(st, campaign) {
         st.autoResolve = +v;
       }
     );
+    bindCampaignCaps(dlg, st);
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
@@ -910,7 +914,9 @@ async function campaignOptions(st, campaign) {
         maxTech: C.num('MP_Default_Max_Tech_Level', 5),
         autoResolve: C.num('MP_Default_Allow_Auto_Resolve', 2) === 0 ? 0 : 2,
         groundAutoResolve: false,
-        randomEvents: true
+        randomEvents: true,
+        landPopCap: 0,
+        spacePopCap: 0
       });
       show();
     });
@@ -1144,7 +1150,9 @@ async function openStaging(args) {
     maxTech: C.num('MP_Default_Max_Tech_Level', 5),
     autoResolve: C.num('MP_Default_Allow_Auto_Resolve', 2) === 0 ? 0 : 2,
     groundAutoResolve: false,
-    randomEvents: true
+    randomEvents: true,
+    landPopCap: 0,
+    spacePopCap: 0
   };
   const rules = kind === 'playlist' && variantOf(args.variant);
   if (rules)
@@ -1504,9 +1512,11 @@ async function openStaging(args) {
         tech: o.tech ?? st.tech,
         maxTech: o.maxTech ?? st.maxTech,
         autoResolve: o.autoResolve ?? st.autoResolve,
-        // a save from before the option keeps the old prompt until the host turns it on
+        // A save from before the option keeps the old prompt until the host turns it on.
         groundAutoResolve: o.groundAutoResolve ?? false,
-        randomEvents: o.randomEvents ?? true
+        randomEvents: o.randomEvents ?? true,
+        landPopCap: snap.galaxy?.landPopCap ?? 0,
+        spacePopCap: snap.galaxy?.spacePopCap ?? 0
       });
     } else {
       const knownMap = isDynamic(base.mapFile)
@@ -1827,7 +1837,8 @@ async function openStaging(args) {
               st.autoResolve === 0 ? T('TEXT_ALLOW_AUTORESOLVE_ALWAYS', 'Always') : T('TEXT_ALLOW_AUTORESOLVE_ASK', 'Ask')
             ],
             [T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'), st.groundAutoResolve === true ? yes : no],
-            ...(offersRandomEvents() ? [[T('TEXT_ALLOW_RANDOM_EVENTS', 'Allow random events'), st.randomEvents !== false ? yes : no]] : [])
+            ...(offersRandomEvents() ? [[T('TEXT_ALLOW_RANDOM_EVENTS', 'Allow random events'), st.randomEvents !== false ? yes : no]] : []),
+            ...campaignCaps.map(({ key, label }) => [label, capText(st[key])])
           ]
         : [
             [
@@ -2003,7 +2014,8 @@ async function openStaging(args) {
           maxTech: st.maxTech,
           autoResolve: st.autoResolve,
           groundAutoResolve: st.groundAutoResolve === true,
-          ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {})
+          ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {}),
+          ...campaignCapOptions(st)
         },
         players: players.map(s =>
           s.kind === 'human'

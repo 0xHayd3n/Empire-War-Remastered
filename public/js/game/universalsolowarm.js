@@ -1,3 +1,4 @@
+import { viewOptions } from './viewpreferences.js';
 import { activeLanguage } from '../language.js';
 import { campaignLibrary, campaignOpening } from './universalcampaign.js';
 import { mapStart } from './universalmaplist.js';
@@ -58,7 +59,8 @@ export function soloWarmer(current, life) {
       m = p.maps[index],
       chart = galaxyChart(profiles),
       worlds = m.worlds.map(([i]) => chart.world(p, i).placed),
-      { view, backdrop, query } = chartPasses(chart, p, m, worlds, w, h);
+      cinematic = viewOptions.galaxyLook === 'cinematic',
+      { view, backdrop, query } = chartPasses(chart, p, m, worlds, w, h, cinematic);
     const keys = new Set(worlds.map(world => planetArt(p, world)?.[0]));
     // Include inactive planets already in the opening camera, not sheets for
     // distant worlds the player hasn't panned to. Missing source art stays an orb.
@@ -84,7 +86,7 @@ export function soloWarmer(current, life) {
     const [images, { plate, shot }] = await Promise.all([
       art.load([...keys]).then(() => art.keep(keys, Infinity)),
       (async () => {
-        const plate = chart.sky.length ? await renderPass(backdrop, signal) : null;
+        const plate = backdrop.spiral || backdrop.scenery.length ? await renderPass(backdrop, signal) : null;
         const portraitsOnly = kind === 'fields' && p.sheets && !p.overlay.ring && !m.routes.length;
         const shot = portraitsOnly ? null : await renderPass(query(plate?.bitmap), signal);
         return { plate, shot };
@@ -92,7 +94,7 @@ export function soloWarmer(current, life) {
     ]);
     signal.throwIfAborted();
     job.profiles = profiles;
-    job.frame = { p, index, chart, w, h, plate, shot, images };
+    job.frame = { p, index, chart, w, h, cinematic, plate, shot, images };
     rememberFrame(profiles, job.frame);
   }
   return mode => {
@@ -100,7 +102,7 @@ export function soloWarmer(current, life) {
     const kind = ['skirmish', 'instant'].includes(mode) ? 'fields' : mode;
     const [w, h] = measure(kind),
       language = activeLanguage,
-      key = [language, w, h].join(':');
+      key = [language, w, h, viewOptions.galaxyLook].join(':');
     const prev = jobs.get(kind);
     if (prev?.key === key) return prev.ready;
     if (prev) drop(prev);

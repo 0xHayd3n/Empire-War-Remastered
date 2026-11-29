@@ -4,15 +4,9 @@ import { iconAtlas, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { openDialog } from './dialogs.js';
 import { loadCampaignData } from './galaxy.js';
-import {
-  campaignLimits,
-  campaignDefaults,
-  creditSteps,
-  creditsAt,
-  techRange,
-  optionBoxes,
-  offersRandomEvents
-} from './campaignsettings.js';
+import { campaignCapOptions } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
+import { campaignLimits, campaignDefaults, creditSteps, creditsAt, techRange, optionBoxes, offersRandomEvents } from './campaignsettings.js';
 
 const key = s =>
   String(s || '')
@@ -126,8 +120,9 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
       players: [],
       teamFactions: [],
       ...(settings?.custom ? { campaignSettings: { ...settings } } : {}),
-      // off unless the player ticks it, and never in a tutorial, which teaches the ground battles
+      // Off unless selected, and never in a tutorial, which teaches ground battles.
       options: {
+        ...(!tutorial && settings ? campaignCapOptions(settings) : {}),
         groundAutoResolve: !tutorial && settings?.groundAutoResolve === true,
         ...(offersRandomEvents() ? { randomEvents: settings?.randomEvents !== false } : {})
       }
@@ -163,7 +158,7 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
     const c = variant();
     if (!c || !settings) return;
     const scratch = { ...settings };
-    if (await campaignOptionsDialog(scratch, c, c.str('Starting_Active_Player'))) settings = scratch;
+    if (await campaignOptionsDialog(scratch, c, c.str('Starting_Active_Player'), { battleLimits: !tutorial })) settings = scratch;
   });
   for (const id of ['IDC_CANCEL_BUTTON', 'IDC_PLAY_BUTTON']) {
     const ctl = dlg.ctl(id);
@@ -185,8 +180,9 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
   return true;
 }
 
-export async function campaignOptionsDialog(st, campaign, faction, dialogOptions = {}) {
-  const dlg = await openDialog('IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG', { modal: true, nativeImages: true, nativeFonts: true, ...dialogOptions });
+export async function campaignOptionsDialog(st, campaign, faction, { battleLimits = true, ...dialogOptions } = {}) {
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { modal: true, nativeImages: true, nativeFonts: true, ...(battleLimits ? await campaignCapsLayout(id) : {}), ...dialogOptions });
   if (!dlg) return false;
   const reset = bindCampaignSettings(dlg, st, campaign, faction);
   return new Promise(done => {
@@ -271,13 +267,14 @@ export function bindCampaignSettings(dlg, st, campaign, faction) {
         mark();
       }
     );
+    bindCampaignCaps(dlg, st);
     optionBoxes(dlg, st, 'Auto-resolve all ground battles');
   };
   if (!limits.custom)
     for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER', 'IDC_ALLOW_AUTORESOLVE_COMBO'])
       dlg.enable(id, false);
   show();
-  return () => { Object.assign(st, campaignDefaults(campaign, faction)); show(); };
+  return () => { Object.assign(st, campaignDefaults(campaign, faction), { landPopCap: 0, spacePopCap: 0 }); show(); };
 }
 
 let blipTexture = null;

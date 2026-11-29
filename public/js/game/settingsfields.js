@@ -61,6 +61,14 @@ export function slider(parent, name, value, min, max, step, change, format = Str
   row(parent, name, box, tip);
   return input;
 }
+// Some renderers accept an ordered set, not every number between the endpoints.
+// Expose only real stops. The thumb index never enters player storage.
+export function stepped(parent,name,values,value,change,format=String) {
+  const index=v=>Math.max(0,values.indexOf(v));
+  const input=slider(parent,name,index(value),0,values.length-1,1,i=>change(values[i]),i=>format(values[i]));
+  input.dataset.stops=JSON.stringify(values);
+  return input;
+}
 export function integer(parent, name, value, min, max, save, tip) {
   const input = el('input');
   Object.assign(input, { type: 'number', min, max, step: 1, required: true, value });

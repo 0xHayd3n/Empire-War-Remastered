@@ -1,4 +1,5 @@
 import { DeployPreview } from './deploy-preview.js';
+import { markPortrait } from './portraitbadge.js';
 import { defenseMarks, drawDefense, unitArrow } from './defense-marks.js';
 import { arrowRadius, facingArrow } from './combat-hud.js';
 import { TERRAIN } from './landtables.js';
@@ -161,6 +162,7 @@ export class BattlefrontDeploy {
     const title = document.createElement('strong'),
       list = document.createElement('span');
     title.textContent = s.cardName(c);
+    markPortrait(title, c.unit);
     list.className = 'bf-loadout';
     for (const text of loadout(s, c, cls)) {
       const line = document.createElement('span');

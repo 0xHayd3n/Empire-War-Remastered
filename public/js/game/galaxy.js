@@ -4,6 +4,7 @@ import { restoreRecovery } from './derelictrecovery.js';
 import { restoreConvoy } from './convoycontract.js';
 import { restoreVessels } from './campaignvessels.js';
 import { restoreUniversalRules } from './universalrules.js';
+import { campaignCapOptions, restoreCampaignCaps } from './campaigncaps.js';
 import { db, ObjType, loadFileList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -352,6 +353,7 @@ export function snapshotGalaxy(g) {
       ]);
   return {
     campaign: g.campaign.name,
+    ...campaignCapOptions(g),
     ...(g.universalPath ? { universalPath: 1 } : {}),
     ...(g.vessels ? { vessels: { ...g.vessels } } : {}),
     ...(g.convoy ? { convoy: { ...g.convoy } } : {}),
@@ -534,6 +536,7 @@ export function snapshotGalaxy(g) {
 export function applyGalaxy(g, s) {
   const t = name => (name ? db.type(name) || null : null),
     list = l => l.map(([n, owner, markerId = -1, flags = {}]) => ({ type: t(n), owner, markerId, ...flags })).filter(x => x.type);
+  restoreCampaignCaps(g, s);
   if (s.universalPath === 1) g.universalPath = 1;
   else delete g.universalPath;
   const rules = s.universalPath === 1 && restoreUniversalRules(s.universalRules);

@@ -4,7 +4,7 @@ import { fetchBinary } from './vfs.js';
 import { readMaterialFile } from './texture-showcase/store.js';
 import { gfx } from './gfx.js';
 import { decodeDXT, decodeRGTC } from './ddsdecode.js';
-import { buildMips, mipsFit } from './ddsmips.js';
+import { buildMipsCooperatively, mipsFit } from './ddsmips.js';
 import { decodePNG, isPNG } from './png.js';
 
 const FOURCC = s => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
@@ -315,7 +315,7 @@ async function fullChain(dds) {
   const kind = dxtKind(dds),
     top = dds.mipmaps[0];
   const off = await decodeElsewhere(top.data, top.width, top.height, kind, false, true);
-  const rest = off && off.mips ? off.mips : buildMips(top.data, top.width, top.height, kind);
+  const rest = off?.mips ?? await buildMipsCooperatively(top.data, top.width, top.height, kind);
   return { ...dds, mipmaps: [top, ...rest] };
 }
 
@@ -639,7 +639,7 @@ export async function canvasUrl(cv) {
   return blob ? URL.createObjectURL(blob) : cv.toDataURL();
 }
 
-export async function loadTextureCanvas(name) {
+export async function loadTextureCanvas(name, { maxEdge = Infinity, readback = false } = {}) {
   const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
   if (!buf) return null;
   if (isPicture(buf)) {
@@ -647,25 +647,32 @@ export async function loadTextureCanvas(name) {
       cv = document.createElement('canvas');
     cv.width = bmp.width;
     cv.height = bmp.height;
-    cv.getContext('2d').drawImage(bmp, 0, 0);
+    cv.getContext('2d', { willReadFrequently: readback }).drawImage(bmp, 0, 0);
     bmp.close();
     return cv;
   }
   const dds = parseTexture(buf);
-  const { width, height } = dds;
+  // A survey samples tiny terrain tiles. Decode an authored mip instead of expanding
+  // a multi-megapixel DDS, uploading it and stalling the campaign GPU to read it back.
+  let mip = dds.mipmaps[0];
+  if (maxEdge < Infinity) for (const m of dds.mipmaps.slice(1)) {
+    if (Math.max(m.width, m.height) < maxEdge) break;
+    mip = m;
+  }
+  const { width, height, data } = mip;
   const cv = document.createElement('canvas');
   cv.width = width;
   cv.height = height;
-  const g = cv.getContext('2d');
+  const g = cv.getContext('2d', { willReadFrequently: readback });
   if (dds.format === THREE.RGBA_BPTC_Format) throw new Error('BC7 textures are not supported here');
   const kind = dxtKind(dds);
-  const off = kind ? await decodeElsewhere(dds.mipmaps[0].data, width, height, kind) : null;
+  const off = kind && !(readback && width * height <= 128 * 128) ? await decodeElsewhere(data, width, height, kind, readback) : null;
   if (off && off.bitmap) {
     g.drawImage(off.bitmap, 0, 0);
     off.bitmap.close();
     return cv;
   }
-  const rgba = off && off.rgba ? off.rgba : kind ? decodeDXT(dds.mipmaps[0].data, width, height, kind) : dds.mipmaps[0].data;
+  const rgba = off?.rgba || (kind ? decodeDXT(data, width, height, kind) : data);
   g.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, width * height * 4), width, height), 0, 0);
   return cv;
 }

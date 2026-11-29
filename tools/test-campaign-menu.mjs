@@ -164,6 +164,7 @@ assert(
 dialog.callbacks.get('IDC_PLAY_BUTTON')();
 assert.deepEqual(result, {
   mode: 'galactic',
+  menuFamily: 'tutorial',
   campaign: tutorial[0].campaign.name,
   faction: tutorial[0].campaign.str('Starting_Active_Player'),
   difficulty: 'medium',
@@ -196,6 +197,7 @@ dialog.callbacks.get('IDC_PLAY_BUTTON')();
 const picked = campaignMenuVariant(data.campaigns, playable.key, faction.name);
 assert.deepEqual(result, {
   mode: 'galactic',
+  menuFamily: 'conquest',
   campaign: picked.name,
   faction: picked.str('Starting_Active_Player'),
   difficulty: 'hard',

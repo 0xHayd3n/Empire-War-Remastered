@@ -390,15 +390,10 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null) {
   if (allowed.length && !allowed.includes(p.type.name.toUpperCase())) return 'Requires another production planet';
   if (!hasStructures(p, owner, type)) return 'Requires a special structure';
   if (!hasOrbiting(g, p, owner, type)) return 'Requires an orbiting unit';
-  // Structure slots hold for every builder: what stands on the planet plus what is queued there must fit.
+  // Structure slots are shared by builders; count reservations in the planet's queues.
   if (force === 'ground structure' || force === 'orbital structure') {
-    const pending = Object.values(p.production || {})
-      .flat()
-      .filter(q => forceKind(q.type) === force).length;
-    if (
-      force === 'ground structure' &&
-      p.groundStructures.length + pending >= planetMaxGroundSlots(p)
-    )
+    const pending = Object.values(p.production || {}).flat().filter(q => forceKind(q.type) === force).length;
+    if (force === 'ground structure' && p.groundStructures.length + pending >= planetMaxGroundSlots(p))
       return 'No ground structure slots';
     if (force === 'orbital structure' && p.orbitalStructures.length + pending >= p.type.num('Special_Structures_Space', 5))
       return 'No orbital structure slots';

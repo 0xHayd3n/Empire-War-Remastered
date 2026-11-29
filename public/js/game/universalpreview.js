@@ -1,3 +1,4 @@
+import { viewOptions } from './viewpreferences.js';
 import {menuMotion} from './menumotion.js';
 import { battlefieldLabels } from './battlefieldlabels.js';
 import { laneDetail } from './universalchartdetail.js';
@@ -191,9 +192,10 @@ export function strategicPreview(host, { selectable = false, showBattlefieldName
     const { p, m, worlds, variant, onlySky } = selection,
       w = map.clientWidth,
       h = map.clientHeight,
-      { W, H, view, backdrop, query } = chartPasses(chart, p, m, worlds, w, h),
+      cinematic = viewOptions.galaxyLook === 'cinematic',
+      { W, H, view, backdrop, query } = chartPasses(chart, p, m, worlds, w, h, cinematic),
       ref = chart.reference,
-      plateId = [ref.id, ref.revision, w, h, W, H].join(':'),
+      plateId = [ref.id, ref.revision, backdrop.profile, backdrop.revision, cinematic, JSON.stringify([backdrop.spiral,backdrop.scenery,backdrop.yaw]), w, h, W, H].join(':'),
       id = [p.id, p.revision, variant.map, plateId, onlySky].join(':');
     const mount = p.sheets && p.laneKit ? 'resolved-lanes:' + plateId : [p.id, p.revision, plateId].join(':');
     if (!onlySky && !firstShot) {
@@ -220,8 +222,8 @@ export function strategicPreview(host, { selectable = false, showBattlefieldName
     const sprites = !!p.sheets;
     // A warm sky can be submitted immediately. Let the renderer process native lanes
     // in parallel with label layout, form updates and drawing this map's portraits.
-    const opening = openingFrame(library), sized = opening?.w === w && opening.h === h;
-    const readyPlate = plates.get(plateId) || (sized && opening.plate);
+    const opening = openingFrame(library), sized = opening?.w === w && opening.h === h && !!opening.cinematic === cinematic;
+    const readyPlate = plates.get(plateId) || (sized && opening.p === p && opening.index === variant.map && opening.plate);
     const shot = shots.get(id) || (!onlySky && sized && opening.p === p && opening.index === variant.map && opening.shot);
     // The tactical index already draws its selectable portraits on the front
     // canvas. With no owner rings or trade routes there is no second GL pass.
@@ -232,7 +234,7 @@ export function strategicPreview(host, { selectable = false, showBattlefieldName
       signal = sceneJob.signal;
       renderLanes = async backplate => {
         signal.throwIfAborted();
-        if (chart.sky.length && !backplate) throw Error('Native backdrop unavailable');
+        if (backdrop.scenery.length && !backplate) throw Error('Native backdrop unavailable');
         return pool.request(mount, query(backplate), signal);
       };
       if (readyPlate && selection.continuing) pending = renderLanes(readyPlate.bitmap);
@@ -291,9 +293,9 @@ export function strategicPreview(host, { selectable = false, showBattlefieldName
       };
       skyReady = readyPlate
         ? Promise.resolve(display(readyPlate))
-        : !chart.sky.length
+        : !backdrop.spiral && !backdrop.scenery.length
           ? Promise.resolve(null)
-          : (reusableSky && !portraitsOnly ? (q, s) => pool.request(mount, { ...q, keepSkyContext: true }, s) : renderPass)(
+          : (reusableSky && !portraitsOnly && !backdrop.scenery.length ? (q, s) => pool.request(mount, { ...q, keepSkyContext: true }, s) : renderPass)(
               backdrop,
               signal
             )
@@ -338,15 +340,16 @@ export function strategicPreview(host, { selectable = false, showBattlefieldName
       host.dataset.models = String(result.placed);
       host.dataset.reused = String(result.reused);
       host.dataset.routes = String(result.routes);
-      if (sprites && result.routes) {
+      if (cinematic || (sprites && result.routes)) {
         const plate = readyPlate?.bitmap || plates.get(plateId)?.bitmap;
-        if (plate || !chart.sky.length) {
+        if (cinematic || plate || !backdrop.scenery.length) {
           // An opaque crop must not jump ahead of the incoming map's sky/lane fade.
           // Render during the dissolve; reveal after it. Cancellation still closes stale bitmaps.
           const faded = Promise.allSettled([...plane.getAnimations(), ...canvas.getAnimations()].map(a => a.finished));
           detail.set(
             async (crop, s) => {
-              const image = await pool.request(mount, query(plate, crop), s);
+              const q = query(plate,crop);
+              const image = q.scenery.length ? await renderPass(q,s) : await pool.request(mount,q,s);
               await faded;
               return image;
             },
@@ -363,11 +366,15 @@ export function strategicPreview(host, { selectable = false, showBattlefieldName
       return;
     }
     if (portraitsOnly) {
+      if (cinematic) {
+        detail.set((crop, signal) => renderPass({ ...backdrop, crop }, signal), w, h, Math.max(1, W / w / Math.min(devicePixelRatio || 1, 2)));
+        detail.move(motion.pose, motion.goal, motion.moving);
+      }
       const exact = selection;
       host.dataset.routes = host.dataset.models = host.dataset.reused = '0';
       host.dataset.scene = 'loading';
       Promise.all([skyReady, portraitsReady]).then(([plate]) => {
-        if (selection === exact && requestKey === id) host.dataset.scene = plate || !chart.sky.length ? 'native' : 'unavailable';
+        if (selection === exact && requestKey === id) host.dataset.scene = plate || (!cinematic && !backdrop.scenery.length) ? 'native' : 'unavailable';
       });
       return;
     }

@@ -1,5 +1,7 @@
 // One preview-only coordinate system. Never write these positions into a campaign/atlas row.
 // Prefer the broad EAWX galactic chart when installed; stock supplies a complete fallback.
+import { registeredSpiral, isGalaxyLayer } from './spiral-registration.js';
+import { spiralFrame } from './spiral-field.js';
 const priority = ['1125571106', '1976399102', '3417277973', 'stock'];
 const rank = p => (priority.includes(p.id) ? priority.indexOf(p.id) : priority.length);
 const median = a => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
@@ -34,7 +36,7 @@ function registration(matches) {
   }
   const tx = matches.length ? median(matches.map(([p, r]) => r[0] - a * p[2] + b * p[3])) : 0,
     ty = matches.length ? median(matches.map(([p, r]) => r[1] - b * p[2] - a * p[3])) : 0;
-  return { scale: Math.hypot(a, b) || 1, xy: p => [a * p[2] - b * p[3] + tx, b * p[2] + a * p[3] + ty] };
+  return { scale: Math.hypot(a, b) || 1, yaw: Math.atan2(b,a), xy: p => [a * p[2] - b * p[3] + tx, b * p[2] + a * p[3] + ty] };
 }
 export function galaxyChart(profiles) {
   const ordered = [...profiles]
@@ -45,6 +47,7 @@ export function galaxyChart(profiles) {
     sky = full.scenery.map(i => reference.planets[i]).filter(p => p[7] === 1),
     coordinates = new Map(),
     rows = new Map(),
+    alignment = new Map(),
     catalog = new Map(),
     ambiguous = new Set(),
     frame = [];
@@ -64,7 +67,9 @@ export function galaxyChart(profiles) {
     const indices = worldIds(p),
       context = new Set(p.maps.filter(m => m.worlds.length > 1).flatMap(m => m.worlds.map(([i]) => i))),
       matches = indices.map(i => [p.planets[i], coordinates.get(identity(p, p.planets[i]))]).filter(([, r]) => r);
-    const { scale, xy } = registration(matches),
+    const transform = registration(matches);
+    alignment.set(p, transform);
+    const { scale, xy } = transform,
       locations = new Map();
     // Place all active worlds with the same transform, preserving their formation.
     // The first ordinary placement for an identity supplies its inactive chart marker.
@@ -91,7 +96,17 @@ export function galaxyChart(profiles) {
     }
     rows.set(p, locations);
   }
-  return { reference, sky, frame, catalog: [...catalog.values()], world: (p, i) => rows.get(p).get(i) };
+  const fallback = spiralFrame(frame.map(w => w.slice(2,5)), reference.camera.plane);
+  function skyFor(p,m) {
+    const {scale,yaw,xy} = alignment.get(p);
+    const scenery = (m.scenery || []).map(i=>p.planets[i]).filter(w=>w[7]===1);
+    const place = w => [ ...w.slice(0,2), ...xy(w), reference.camera.plane + (w[4]-p.camera.plane)*scale, w[5], w[6]*scale, ...w.slice(7) ];
+    const placed = scenery.map(place), layer = placed.find(w=>isGalaxyLayer(w[5]));
+    const fit = registeredSpiral(p.id,layer);
+    if (fit) fit.yaw += yaw;
+    return { scenery:placed, extras:placed.filter(w=>!isGalaxyLayer(w[5]) && !/^Galaxy_Core_Art_Model/i.test(w[0])), yaw, spiral:fit || fallback };
+  }
+  return { reference, sky, skyFor, frame, catalog: [...catalog.values()], world: (p, i) => rows.get(p).get(i) };
 }
 export function sectorView(labels) {
   if (!labels.length) return { zoom: 1, u: 0.5, v: 0.5 };

@@ -2,8 +2,8 @@ import { db } from '../gamedata.js';
 import { markers } from './campaignbattle.js';
 import { tickGarrisons } from './landgarrison.js';
 import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
+import { isMarkerRole } from './markerrole.js';
 
-const normalize = s => s.toUpperCase().replace(/[\s_]+/g, ' ');
 const relevant = t => t.bool('Victory_Relevant', true) || t.bool('Land_Victory_Relevant');
 
 export function pathfinder(units, authoredHero = '') {
@@ -54,7 +54,7 @@ export function structureMarkers(map, type) {
 }
 
 export function savedCompanyMarker(map, markerId) {
-  const slot = map.objects.find(o => o.id === markerId && normalize(o.type.name) === 'DEFENDING FORCES POSITION');
+  const slot = map.objects.find(o => o.id === markerId && isMarkerRole(o.type, 'Defending Forces Position'));
   return slot ? { x: slot.pos[0], y: slot.pos[1], heading: (slot.rot[2] * Math.PI) / 180 - Math.PI / 2 } : null;
 }
 

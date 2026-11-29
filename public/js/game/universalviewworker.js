@@ -4,9 +4,10 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { renderGalacticScenes, placeGalacticModel } from './galacticscenes.js';
 import { RouteBatches } from './routebatch.js';
 import { routeAxes } from './galacticroutes.js';
+import { SpiralScene } from './spiral-scene.js';
 import { omitRegionBorders } from './universalchartdetail.js';
 import { GalacticModelFade } from './galacticfade.js';
-let renderer, canvas, quad, namespace;
+let renderer, canvas, quad, namespace, spiral;
 const planets = new Map(),
   ringStyles = new Map(),
   laneTextures = new Map();
@@ -48,9 +49,9 @@ self.onmessage = async ({ data: q }) => {
     const ns = (shared || q.keepSkyContext ? ['resolved-lanes', q.w, q.h] : [q.profile, q.revision, q.w, q.h]).join(':');
     if (namespace && namespace !== ns) throw Error('Preview mount changed');
     namespace = ns;
-    if (!shared) globalThis.SWR_BASE = `${location.origin}/api/universal/art/${q.profile}/${q.revision}/`;
+    if (!shared || q.scenery.length) globalThis.SWR_BASE = `${location.origin}/api/universal/art/${q.profile}/${q.revision}/`;
     globalThis.SWR_OVERLAY = { read: async () => undefined };
-    const [models, dds] = await Promise.all([q.pass === 'lanes' ? null : import('../model.js'), import('../dds.js')]);
+    const [models, dds] = await Promise.all([q.pass !== 'worlds' && !q.scenery.length ? null : import('../model.js'), import('../dds.js')]);
     const texture = shared ? await lanePalette(q.laneKit, dds) : n => dds.loadTexture(n, { repeat: false });
     canvas ??= new OffscreenCanvas(q.w, q.h);
     renderer ??= new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -69,6 +70,11 @@ self.onmessage = async ({ data: q }) => {
     cam.position.set(...view.eye);
     cam.lookAt(...view.target);
     cam.updateMatrixWorld();
+    if (q.spiral) {
+      spiral ??= new SpiralScene(q.spiral);
+      scenes[1].add(spiral.root);
+      attached.push(spiral.root);
+    }
     if (models) {
       const { lighting, planetLighting } = models,
         L = q.camera.light;
@@ -85,10 +91,10 @@ self.onmessage = async ({ data: q }) => {
     const materials = [],
       bounds = [];
     await Promise.all(
-      (q.pass === 'lanes' ? [] : [...q.worlds, ...q.scenery]).map(async (p, i) => {
+      (q.pass === 'lanes' ? q.scenery : [...q.worlds, ...q.scenery]).map(async (p, i) => {
         const [, , , , , file, scale, layer, excluded] = p;
         if (!file) return;
-        const world = i < q.worlds.length,
+        const world = q.pass !== 'lanes' && i < q.worlds.length,
           type = { num: () => scale, bool: () => excluded };
         let inst = world && planets.get(p[0]);
         if (inst) reused++;
@@ -102,6 +108,7 @@ self.onmessage = async ({ data: q }) => {
         }
         if (q.pass === 'backdrop') omitRegionBorders(inst, file, q.profile);
         placeGalacticModel(inst.root, { pos: p.slice(2, 5), type });
+        if (!world && q.yaw) inst.root.rotation.z += q.yaw;
         attached.push(inst.root);
         scenes[layer].add(inst.root);
         if (inst.billboards.length) models.updateBillboards(inst, cam);
@@ -135,7 +142,9 @@ self.onmessage = async ({ data: q }) => {
       );
       quad.frustumCulled = false;
     }
-    if (quad) {
+    // planetPool sends the full-size plate only on the first upload. Reuse
+    // its quad for subsequent maps, except when rendering a fresh volume crop.
+    if (quad && !q.spiral) {
       const uv = quad.material.uniforms.uvWindow.value;
       if (crop) uv.set(-crop.x / crop.z, -crop.y / crop.z, 1 / crop.z);
       else uv.set(0, 0, 1);
@@ -166,7 +175,7 @@ self.onmessage = async ({ data: q }) => {
     batch.build(routes, { sparks: false });
     const ring = q.overlay?.ring && texture(q.overlay.ring);
     await Promise.all(materials);
-    if (!shared) await dds.texturesReady();
+    if (!shared || q.scenery.length) await dds.texturesReady();
     for (const rt of routes) {
       const l = rt.look;
       batch.setQuad(rt, l.width || rt.quad.group.mesh.material.uniforms.map.value.image?.height || 1, ...l.out);
@@ -220,6 +229,7 @@ self.onmessage = async ({ data: q }) => {
     // The quad texture retains its source for the life of this worker. Terminating the
     // worker releases the renderer, model caches and bitmap together.
     if (q.pass === 'backdrop' && !q.keepSkyContext) {
+      spiral?.dispose();
       renderer?.dispose();
       renderer?.forceContextLoss();
     }

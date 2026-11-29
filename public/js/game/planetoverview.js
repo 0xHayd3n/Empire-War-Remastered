@@ -3,7 +3,7 @@ import { db } from '../gamedata.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { isRaidForce } from './raid.js';
 import { strategicStealth } from './galacticfog.js';
-import { drawMesh, uiMeshDepthAt } from './hud.js';
+import { uiMeshDepthAt } from './hud.js';
 import { NativePanel, loadNativePanelAssets, typeIcon } from './nativepanel.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 export { overviewIcon } from './nativepanel.js';
@@ -284,16 +284,22 @@ export class PlanetOverview extends NativePanel {
 
   covers(cx, cy) {
     if (this.root.hidden) return false;
-    const x = (cx - parseFloat(this.root.style.left)) / this.scale,
-      y = -(cy - parseFloat(this.root.style.top)) / this.scale;
-    for (const [n, mesh] of this.shell)
-      if ((/^Q[123]_FRAME$/.test(n) || n.startsWith('LAND_ART_ALT')) && uiMeshDepthAt(mesh, x, y) > -Infinity) return true;
+    const b=this.bounds, r=this.plate.getBoundingClientRect();
+    if(!r.width || !r.height)return false;
+    const x=b.x+(cx-r.left)*b.w/r.width,y=b.y-(cy-r.top)*b.h/r.height;
+    for (const [n, mesh] of this.shell) {
+      if(!(/^Q[123]_FRAME$/.test(n) || n.startsWith('LAND_ART_ALT')))continue;
+      const part=this.layoutArt.parts.get(n)?.getBoundingClientRect(), m=mesh.rect;
+      const px=part?m.x+(cx-part.left)*m.w/part.width:x, py=part?m.y+m.h-(cy-part.top)*m.h/part.height:y;
+      if(uiMeshDepthAt(mesh,px,py)>-Infinity)return true;
+    }
     return false;
   }
 
   hitControl(e, mesh) {
-    const x = (e.clientX - parseFloat(this.root.style.left)) / this.scale,
-      y = -(e.clientY - parseFloat(this.root.style.top)) / this.scale;
+    const r=e.currentTarget.getBoundingClientRect(),b=mesh.rect;
+    if(!r.width||!r.height)return false;
+    const x=b.x+(e.clientX-r.left)*b.w/r.width,y=b.y+b.h-(e.clientY-r.top)*b.h/r.height;
     return uiMeshDepthAt(mesh, x, y) > -Infinity;
   }
 
@@ -550,7 +556,7 @@ export class PlanetOverview extends NativePanel {
   update() {
     const game = this.game,
       p = game.galaxy.planets[game.view.planet];
-    const visible = !!p && !game.battle && !game.baseLayout?.open && game.view.zoom > 0.9;
+    const visible = !!p && !game.battle && !game.surfaceCommand?.active && !game.baseLayout?.open && game.view.zoom > 0.9;
     const opened = this.root.hidden && visible;
     const closing = !this.root.hidden && !visible;
     this.root.hidden = !visible;
@@ -661,13 +667,14 @@ export class PlanetOverview extends NativePanel {
 
   track(slot, record) {
     slot.record = record || null;
-    if (slot.record) slot.el.removeAttribute('title');
+    if (slot.record) slot.el.title = '';
   }
 
   paint(terrain, known) {
     const key = [terrain, known, this.scale, devicePixelRatio].join('|');
     if (key === this.paintKey) return;
     this.paintKey = key;
+    this.layoutArt.begin(()=>this.paint(terrain,known));
     const b = this.bounds,
       k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.max(1, Math.floor(Math.sqrt(12e6 / (b.w * b.h))))),
       cv = this.plate;
@@ -680,7 +687,7 @@ export class PlanetOverview extends NativePanel {
       const img = this.textures.get(mesh.texture);
       if (!img) continue;
       ctx.globalAlpha = n.startsWith('LAND_ART') && !known ? 0.25 : 1;
-      drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+      this.layoutArt.draw(ctx,n,img,mesh,k);
     }
   }
 }

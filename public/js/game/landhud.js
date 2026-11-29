@@ -284,7 +284,7 @@ export class LandUI {
     };
     $('hud').classList.remove('hidden');
     document.body.classList.add('original-hud');
-    this.bar = new CommandBar(host, this, assets);
+    this.bar = new CommandBar(host, this, assets, 'land');
     {
       const tips = (this.bar.comp('b_special_weapon')?.all('Tooltip_Text') || [])
         .map(n => n.text.trim())
@@ -332,6 +332,8 @@ export class LandUI {
       game.view.x = p.x;
       game.view.y = p.y;
     };
+    this.mapInput = new AbortController();
+    const options = { signal: this.mapInput.signal };
     mm.addEventListener('mousedown', e => {
       const armed = e.button === 0 && MINIMAP_ORDERS.has(this.armed) && !this.placing && !this.aiming;
       if (e.button === 2 || armed) {
@@ -340,11 +342,16 @@ export class LandUI {
         const p = at(e);
         game.mapOrder?.(p.x, p.y, e.ctrlKey ? 'attackmove' : '', e.button === 2 && !e.ctrlKey && mapTwice.hit(e.clientX, e.clientY));
       } else if (e.button === 0) look(e);
-    });
+    }, options);
     mm.addEventListener('mousemove', e => {
       if (e.buttons & 1 && !MINIMAP_ORDERS.has(this.armed)) look(e);
-    });
-    mm.addEventListener('contextmenu', e => e.preventDefault());
+    }, options);
+    mm.addEventListener('contextmenu', e => e.preventDefault(), options);
+  }
+
+  destroy() {
+    this.mapInput.abort();
+    this.bar.destroy();
   }
 
   get hudTimer() {
@@ -713,9 +720,16 @@ export class LandUI {
     return false;
   }
 
-  drawRadar() {
-    const cv = $('minimap'),
-      g = cv.getContext('2d'),
+  drawRadar(now) {
+    // The radar is a separate canvas. Keep up on 60 Hz (or slower) displays
+    // without repainting the terrain, contacts and fog on every high-refresh frame.
+    const cv = $('minimap'), due = this.radarDue, interval = 1000 / 60;
+    const resized = this.radarWidth !== cv.width || this.radarHeight !== cv.height;
+    if (!resized && due !== undefined && now + 1 < due) return;
+    this.radarDue = (resized || due === undefined || now - due >= interval ? now : due) + interval;
+    this.radarWidth = cv.width;
+    this.radarHeight = cv.height;
+    const g = cv.getContext('2d'),
       w = this.world,
       W = cv.width,
       H = cv.height,

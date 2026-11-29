@@ -239,6 +239,7 @@ export class GPURenderer {
     this.instBufs = new WeakMap();
     this.framedAt = new WeakMap();
     this.geoSeen = new WeakMap();
+    this.residentInstances = new WeakMap();
     this.matState = new WeakMap();
     this.modules = new Map();
     this.pipelines = new Map();
@@ -1782,6 +1783,33 @@ export class GPURenderer {
     return at / 16;
   }
 
+  // Opt-in for geometry-owned instance attributes. Dynamic fleets and particle
+  // streams still use the frame arena, including data without version bumps.
+  residentAttribute(geometry, name, attr) {
+    const cache = this.residentInstances;
+    let attributes = cache.get(geometry);
+    if (!attributes) {
+      cache.set(geometry, (attributes = new Map()));
+      const release = () => {
+        for (const e of attributes.values()) this.later(e.buffer);
+        cache.delete(geometry);
+        geometry.removeEventListener('dispose', release);
+      };
+      geometry.addEventListener('dispose', release);
+    }
+    let e = attributes.get(name);
+    if (e?.attr === attr && e.version === attr.version) return e.buffer;
+    const data = attr.array;
+    if (!e || e.buffer.size < data.byteLength) {
+      if (e) this.later(e.buffer);
+      attributes.set(name, (e = { buffer: this.device.createBuffer({ size: Math.max(4, data.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) }));
+    }
+    this.device.queue.writeBuffer(e.buffer, 0, data);
+    e.attr = attr;
+    e.version = attr.version;
+    return e.buffer;
+  }
+
   vertexBuffers(r, pipe, geometry, object, instances) {
     r.vb.push(this.geometryOf(pipe, geometry));
     r.vo.push(0);
@@ -1789,6 +1817,11 @@ export class GPURenderer {
       const a = name === 'instanceMatrix' ? object.instanceMatrix : geometry.attributes[name];
       if (!a) {
         r.vb.push(this.defaults);
+        r.vo.push(0);
+        continue;
+      }
+      if (geometry.userData.staticInstanceAttributes && a === geometry.attributes[name] && a.array instanceof Float32Array) {
+        r.vb.push(this.residentAttribute(geometry, name, a));
         r.vo.push(0);
         continue;
       }

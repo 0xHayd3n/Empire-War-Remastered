@@ -146,7 +146,7 @@ export class GalacticLog {
       throw error;
     }
   }
-  async picture(d, id, name, color = [255, 255, 255], frame = false) {
+  async picture(d, id, name, color = [255, 255, 255], frame = false, type = null) {
     const ctl = d.ctl(id);
     if (!ctl) return;
     const request = (ctl._pictureRequest = Symbol());
@@ -180,7 +180,7 @@ export class GalacticLog {
         })()
       );
     const url = await pictures.get(key);
-    if (this.dialog === d && ctl._pictureRequest === request) d.setImage(id, url);
+    if (this.dialog === d && ctl._pictureRequest === request) d.setImage(id, url, type);
   }
   fillLog(d) {
     const game = this.game,

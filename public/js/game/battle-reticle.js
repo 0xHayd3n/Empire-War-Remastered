@@ -7,6 +7,7 @@ const ring = [0, 120, 240]
 const ticks = Array.from({ length: 9 }, (_, i) => `<rect x="-2.6" y="38" width="5.2" height="6" transform="rotate(${(i - 4) * 9})"/>`).join(
   ''
 );
+export const reticleDiameter = (shortEdge, spread, bloom, scale) => Math.round((Math.max(48, shortEdge * .14) + (bloom ? spread : 10) * .30) * scale);
 export class BattleReticle {
   constructor(parent) {
     const el = (this.el = document.createElement('div'));

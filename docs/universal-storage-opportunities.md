@@ -15,7 +15,9 @@ Read-only Windows snapshot at `757bab3` (local working tree). Steam's installed-
 | Universal's six primary manifests | **41.54 GiB already avoided** vs six separate expanded payloads | `node tools/audit-universal-packs.mjs`: 117.56 GiB logical, 76.02 GiB distinct. This comparison is **not additive** to the Steam figure. |
 | Universal's current object cache | **33.84 GiB** (36,340,514,999 bytes) | All 25,927 cached objects hashed correctly. For each referring primary, verified an installed winning loose file or MEG slice against that digest: 42,147 profile/digest checks, zero mismatches, zero orphan objects. Count bytes once per digest. |
 
-**What changed since this audit:** the [installed-parent reader](universal-library.md#what-is-stripped) verifies and serves the selected parent’s bytes without making another disk copy. The 33.84 GiB above was an upper bound for that installation, **not** a claim of space freed. `npm run universal:trim` reports which private cached objects are reproducible; it does not delete them by default. The audit did not write to the game, Workshop or packs.
+**What changed since the audit:** the [installed-parent reader](universal-library.md#what-is-stripped) verifies and serves the selected parent’s bytes without making another disk copy. `npm run universal:trim` reports reproducible cached objects without deleting them by default.
+
+A separate local trim trial removed 25,927 verified private cache objects (33.90 GiB allocated on that NTFS volume). Full and range reads were checked on six mounted profiles afterward, and materialized offline loading was checked in a separate fixture. No Steam files were deleted or linked.
 
 ## Earlier measurements
 

@@ -4941,14 +4941,14 @@ export class LandWorld {
     return true;
   }
 
-  setAnim(u, kind) {
+  setAnim(u, kind, clockOnly = false) {
     if (u.cast) {
       if (this.time < u.cast && !u.dead && kind !== 'die' && !/DIE|CRUSHED/.test(kind)) return;
       u.cast = 0;
       u.animKind = '';
     }
     if (u.once) {
-      if (kind === u.once && this.time < u.onceEnd) return;
+      if (kind === u.once && this.time < u.onceEnd) return u.anim?.anim;
       u.once = null;
       u.animKind = '';
     }
@@ -4981,7 +4981,7 @@ export class LandWorld {
       const K = kind === 'turnL' ? 'TURNL' : 'TURNR';
       kind = variants(u.type, K) ? K : 'move';
     }
-    if (!u.anims.idle && !u.structure && !u.askedIdle) {
+    if (!clockOnly && !u.anims.idle && !u.structure && !u.askedIdle) {
       u.askedIdle = true;
       animOf(u.type, 'IDLE').then(a => {
         if (a) {
@@ -4990,7 +4990,7 @@ export class LandWorld {
         }
       });
     }
-    if (u.animKind === kind) return;
+    if (u.animKind === kind) return u.anim?.anim;
     u.animKind = kind;
     const once = kind === 'die' || /DIE|CRUSHED|DEATH/.test(kind),
       K = kind.toUpperCase();
@@ -5001,6 +5001,7 @@ export class LandWorld {
       (once ? null : u.anims.idle);
     const from0 = once || (u.fromStart && K === 'MOVE') || (u.preTurn && /^TURN[LR]/.test(K));
     u.fromStart = false;
+    if (clockOnly) return a; // the death clock needs the clip, not bone bindings
     u.anim = a ? new AnimState(u.inst, a, { loop: !once, time: from0 ? 0 : simRandom() * a.duration, speed: this.animRate(u, K) }) : null;
     if (u.anim) {
       u.animAt = this.time;
@@ -5685,27 +5686,40 @@ export class LandWorld {
     u.endFx = src.list('Death_Explosions_End');
     u.endSfx = src.str('Death_SFXEvent_End_Die');
     u.fadeTime = src.num('Death_Fade_Time', 0.25);
-    this.setAnim(u, 'die');
+    const clockOnly = u.vehicleSectionsCaptured === true && !clone?.bool('Death_Clone_Is_Obstacle');
+    u.clockOnlyDeath = clockOnly;
+    const selected = this.setAnim(u, 'die', clockOnly);
+    const base = clockOnly ? selected : u.anim?.anim;
+    if (clockOnly) u.anim = null;
     const after = d => (lie < 0 ? Infinity : d + lie);
     const play = a => {
       if (a) {
-        u.anim = new AnimState(u.inst, a, { loop: false });
-        u.animKind = '~die';
+        if (!clockOnly) {
+          u.anim = new AnimState(u.inst, a, { loop: false });
+          u.animKind = '~die';
+        }
         u.vanish = false;
         u.lieFor = after(a.duration);
       }
     };
-    u.vanish = src.bool('Remove_Upon_Death') && !(u.anim && u.anim.anim);
-    u.lieFor = u.vanish ? 0 : after(u.anim && u.anim.anim ? u.anim.anim.duration : 0);
+    u.vanish = src.bool('Remove_Upon_Death') && !base;
+    u.lieFor = u.vanish ? 0 : after(base?.duration ?? 0);
+    // No alternate clip can change an indefinite, non-vanishing clock.
+    if (clockOnly && u.lieFor === Infinity) return;
     const file = clone ? clone.str('Land_Model_Name') : '';
     if (file && file.toUpperCase() !== u.type.str('Land_Model_Name').toUpperCase() && !/^NI_|^EI_|^RI_|^UI_/i.test(file)) {
-      loadModel(file, { teamColor: this.teamColorFor(u.side, u.type), livery: this.liveryFor(u.side) })
+      // A missing clone leaves the base clock intact. For finite clocks we
+      // still check its asset and clip, but never build the hidden Three model.
+      const model = clockOnly ? loadALO(file) : loadModel(file, { teamColor: this.teamColorFor(u.side, u.type), livery: this.liveryFor(u.side) });
+      model
         .then(inst => {
           if (!inst || u.gone) return;
-          u.inst.root.visible = false;
-          u.holder.add(inst.root);
-          u.inst = inst;
-          u.skinOf = null;
+          if (!clockOnly) {
+            u.inst.root.visible = false;
+            u.holder.add(inst.root);
+            u.inst = inst;
+            u.skinOf = null;
+          }
           Promise.resolve(loadALA(animName(file, 'DIE', Math.max(0, index))))
             .then(play)
             .catch(() => {});
@@ -9439,11 +9453,11 @@ export class LandWorld {
           if (!end) {
             if (u.fadeAt === undefined) {
               u.fadeAt = this.time;
-              settlePose(u.inst);
+              if (!u.clockOnlyDeath) settlePose(u.inst);
             }
             const w = (2 / u.fadeTime) * (this.time - u.fadeAt),
               left = (1 + w) * Math.exp(-w);
-            this.skin(u).fade = 1 - left;
+            if (!u.clockOnlyDeath) this.skin(u).fade = 1 - left;
             end = left <= 0.025;
           }
           if (end) {

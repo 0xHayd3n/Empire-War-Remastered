@@ -13,6 +13,7 @@ export function labelPixels(z) {
   return 13 - 2 * t * t * (3 - 2 * t);
 }
 export function planetArt(profile, world) {
+  if (world[10]) return world[10]; // Exact world's sharper local donor sheet.
   const cell = world[9];
   return cell && profile.sheets?.[cell[0]] ? [profile.sheets[cell[0]], cell[1]] : null;
 }

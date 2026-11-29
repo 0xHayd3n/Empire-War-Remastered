@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { viewOptions as prefs } from './viewpreferences.js';
-import { keysOf, keyName } from './keybinds.js';
+import { createChaseSight, chaseReminder } from './chasesight.js';
 
 const BLEND = 0.9;
 const LOOK = 0.0025;
@@ -147,25 +147,8 @@ export class ChaseView {
   }
 
   showReticle(on) {
-    if (!this.reticle) {
-      const st = document.createElement('style');
-      st.textContent = `body.chase-view canvas { cursor: none !important; }
-.chase-reticle { position: fixed; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 50; pointer-events: none; color: #d8e6f4; }
-.chase-reticle[data-state="in"] { color: #ff7a3a; }
-.chase-reticle svg { width: 100%; height: 100%; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000); }
-.chase-note[hidden] { display: none !important; }
-.chase-note { position: fixed; left: 50%; top: 104px; transform: translateX(-50%); z-index: 50; pointer-events: none; font: 12px "Segoe UI", sans-serif; color: #ffd76a; text-shadow: 0 0 3px #000, 0 0 3px #000; }`;
-      document.head.appendChild(st);
-      const r = (this.reticle = document.createElement('div'));
-      r.className = 'chase-reticle';
-      r.innerHTML =
-        '<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2"><circle cx="17" cy="17" r="9"/><path d="M17 1v9M17 24v9M1 17h9M24 17h9"/><circle cx="17" cy="17" r="1.2" fill="currentColor"/></svg>';
-      const n = (this.note = document.createElement('div'));
-      n.className = 'chase-note';
-      document.body.append(r, n);
-    }
-    const key = keyName(keysOf('DIRECT_VIEW')[0] || null);
-    this.note.textContent = `Mouse to look, wheel to zoom, left button fires at the reticle, ${key} for the battle view`;
+    if (!this.reticle) Object.assign(this,createChaseSight(document.body));
+    this.note.textContent = chaseReminder();
     this.reticle.style.display = this.note.style.display = on ? 'block' : 'none';
     if (on) this.refreshOverlay();
     document.body.classList.toggle('chase-view', on);

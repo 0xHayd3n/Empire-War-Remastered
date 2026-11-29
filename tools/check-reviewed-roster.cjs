@@ -1,0 +1,15 @@
+// Require a locally installed HD library; no image proxies or fixture URLs.
+// Open through the Universal window, bind the mount's real definitions, then
+// check provenance, decoded resolution, alpha, model priority and stale binds.
+const assert=require('node:assert/strict'),{chromium}=require('playwright-core'),{mounted}=require('./check-portrait-waist-studio.cjs');
+(async()=>{const b=await chromium.launch({channel:'chrome'});try{const p=await b.newPage(),remote=[];p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).hostname!=='127.0.0.1')remote.push(r.url());});await p.goto(process.env.BASE_URL||'http://127.0.0.1:8590/');for(const profile of ['stock','1976399102','1125571106']){
+ const f=await mounted(p,profile);const result=await f.evaluate(async profile=>{
+  const {db}=await import('/js/gamedata.js'),{SurfaceConstruction}=await import('/js/game/surface-construction.js'),{SurfacePortraits}=await import('/js/game/surface-portraits.js'),{referenceForTile,warmCharacterPortraits}=await import('/js/game/surface-reference-art.js');
+  if(!(await warmCharacterPortraits())?.size)throw Error('HD index absent; install it and restart the Universal launcher');
+  const a=new SurfacePortraits({library:'off'}),ctx={portraits:a,surface:{game:{factionColor:()=>[1,1,1]}}},tile=document.body.appendChild(document.createElement('button')),bind=t=>SurfaceConstruction.prototype.portrait.call(ctx,tile,t,'unit');a.setDeferred(true);
+  async function picture(name){const deadline=performance.now()+15000;while(performance.now()<deadline){const im=tile.querySelector('img[data-source-portrait]');if(im){await im.decode();return im;}await new Promise(ok=>setTimeout(ok,20));}throw Error('Missing HD character portrait: '+name+' · '+tile.innerHTML);}
+  try{const out=[];for(const name of profile==='stock'?['Mon_Mothma_Team','Grand_Admiral_Thrawn_Team']:profile==='1976399102'?['Mon_Mothma','Bail_Organa','Ask_Aak','Onaconda_Farr','Shu_Mai_Castell']:['Mon_Mothma_Team']){const t=db.type(name);if(!t)throw Error('Missing fixture: '+name);bind(t);const im=await picture(name),w=im.naturalWidth,c=Object.assign(document.createElement('canvas'),{width:w,height:w}).getContext('2d');c.drawImage(im,0,0);const px=c.getImageData(0,0,w,w).data;let ink=0,edge=0;for(let i=0;i<w*w;i++)if(px[i*4+3]){ink++;if(i<w||i>=w*(w-1)||i%w===0||i%w===w-1)edge++;}
+   out.push({name,slug:im.dataset.sourcePortrait,origin:im.dataset.portraitOrigin,w,edge,ink,url:im.src});}
+   referenceForTile(tile,{name:'Unrelated'},'unit','');if(tile.querySelector('[data-source-portrait]'))throw Error('Stale portrait');return out;
+  }finally{a.dispose();tile.remove();}
+ },profile);for(const r of result)assert(r.w===768 && r.origin==='databank' && r.edge===0 && r.ink>20000 && r.url.includes('/api/universal/stills/'),JSON.stringify(r));console.log(profile,result.map(r=>r.name+':'+r.slug));}assert.equal(remote.length,0,'gameplay never fetches online art');}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1});

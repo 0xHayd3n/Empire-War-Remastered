@@ -48,7 +48,7 @@ const VERT = `
     ${reliefCutVertex(false)}
   }`;
 
-const terrainFragment = mixed => `
+const terrainFragment = (mixed, survey = false) => `
   precision highp sampler2DArray;
   uniform sampler2DArray map, bump;
   uniform ${mixed?'sampler2DArray':'sampler2D'} soilColor, soilSurface;
@@ -63,6 +63,14 @@ const terrainFragment = mixed => `
   ${orbitShader('glsl')}
   ${groundFillShader(false)}
   uniform float forestSlot, fullTerrain, terrainContactMask;
+  ${survey ? `// Strategic exposures have no tactical receivers, weather, remaster passes or shadow casters.
+  #define fullTerrain 0.0
+  #define forestSlot 0.0
+  #define shadowOn 0.0
+  #define landGround vec4(0.0)
+  #define landProbeOn 0.0
+  #define receiverMap vec4(0.0)
+  #define groundWet 0.0` : ''}
   bool remasteredReceiver(){ return ${mixed?'true':'fullTerrain>.5'}; }
   float sunlit(vec3 wp,vec3 normal) {
     if (shadowOn < 0.5) return 1.0;
@@ -87,6 +95,7 @@ const terrainFragment = mixed => `
   uniform float textureCubic;
   ${cubicShader('glsl', true)}
   uniform vec4 fieldLook;
+  ${survey ? '#define fieldLook vec4(0.0)' : ''}
   ${airShader(false)}
   ${footprintShader(false)}
   vec3 layer(float slot) {
@@ -132,7 +141,7 @@ const terrainFragment = mixed => `
     n = normalize(vNormal); toEye = normalize(cameraPosition - vWorld);
     dPx = dFdx(vWorld); dPy = dFdy(vWorld);
     float dist = distance(cameraPosition,vWorld);
-    nearK = max(detail * (1.0 - smoothstep(25.0,260.0,dist)),terrainLayers * 0.85 * (1.0 - smoothstep(160.0,1200.0,dist)));
+    nearK = ${survey ? '0.0' : 'max(detail * (1.0 - smoothstep(25.0,260.0,dist)),terrainLayers * 0.85 * (1.0 - smoothstep(160.0,1200.0,dist)))'};
     soft = ambient + fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0);
     float vis=groundSun(vWorld,n); vec3 cl=texture(clouds,(vWorld.xy+cloudAt.xy)/cloudAt.z).rgb;
     direct=sunColor;
@@ -166,7 +175,7 @@ const terrainFragment = mixed => `
 #endif
     ${mixed?'c=orbitEncode(c);':'if(fullTerrain>.5)c=orbitEncode(c);'}
     if(landGround.w<0.5 && !remasteredReceiver()){if(receiverMap.z>0.0)c*=vis;else c*=cl*vis;}
-    ${scorchedSoil(false)}
+    ${survey ? '' : `${scorchedSoil(false)}
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       vec4 G = glowAt[i];
@@ -181,7 +190,7 @@ const terrainFragment = mixed => `
       float d = distance(vWorld.xy, O.xy) / O.z;
       if (d < 1.0) occ *= 1.0 - O.w * (1.0 - d) * (1.0 - d);
     }
-    c = c * occ + glow * (vec3(0.35) + c);
+    c = c * occ + glow * (vec3(0.35) + c);`}
     if(fullTerrain>.5){${woodMist(false,'c','vWorld')}${forestAir(false,false,'vWorld','c')}}
     if(fieldLook.x>0.0)c=mix(c,fogTint,airDepth(vWorld));
     float seen = texture(fog, vWorld.xy / side).r;
@@ -498,7 +507,7 @@ export async function buildTerrain(t, map, render, signal) {
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: VERT,
-    fragmentShader: terrainFragment(false),
+    fragmentShader: terrainFragment(false, render?.surveyExposure),
     uniforms: {
       map: { value: tex },
       bump: { value: bump },

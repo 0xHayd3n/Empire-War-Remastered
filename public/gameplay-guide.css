@@ -1,0 +1,184 @@
+/* One inspection surface for Gameplay; the Command deck orbit remains the scene. */
+.us-guided {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(16rem, 0.9fr);
+  gap: clamp(1.5rem, 4vw, 5rem);
+  align-items: start;
+  max-width: 89rem;
+  margin-inline: auto;
+}
+.us-guided .us-topic-picker {
+  margin-bottom: 1.25rem;
+  border-top: 0;
+  border-bottom: 1px solid var(--brief-rule);
+  padding-bottom: 0.8rem;
+}
+.us-guided .us-topic-picker select {
+  width: 100%;
+}
+.us-guided [data-inspected] {
+  background: linear-gradient(90deg, #b7d7df12, transparent);
+  box-shadow: inset 2px 0 var(--brief-amber);
+  padding-left: 0.55rem;
+}
+.us-guide {
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  border-top: 2px solid var(--brief-amber);
+  padding: 1rem 1.15rem;
+  background: #0d1722f5;
+  overflow-wrap: anywhere;
+}
+.us-guide-heading small {
+  display: block;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  font-size: 0.68rem;
+  color: var(--brief-copy);
+}
+.us-guide-heading h3 {
+  font-size: clamp(1.3rem, 2.5vw, 2.15rem);
+  font-weight: 450;
+  line-height: 1.15;
+  margin: 0.32rem 0;
+  color: var(--brief-title);
+}
+.us-guide-value {
+  color: var(--brief-amber);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.us-game-stage {
+  position: relative;
+  overflow: hidden;
+  height: clamp(9rem, 21vw, 17rem);
+  margin: 0.65rem 0;
+  background: #101923;
+}
+.us-game-stage[hidden] {
+  display: none;
+}
+.us-game-surface,
+.us-combat-sample {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.us-game-surface {
+  display: grid;
+  place-items: center;
+}
+.us-game-surface > canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.us-radar-sample {
+  height: 90%;
+  aspect-ratio: 1;
+  width: auto;
+}
+.us-unit-sample,
+.us-label-sample {
+  width: 100%;
+}
+.us-game-surface iframe {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border: 0;
+  transform-origin: center;
+  pointer-events: none;
+  max-width: none;
+}
+.us-radar-frame {
+  position: relative;
+  height: 94%;
+  max-width: 100%;
+  background: center/100% 100% no-repeat;
+}
+.us-radar-frame > * {
+  position: absolute;
+}
+.us-radar-frame img {
+  mix-blend-mode: screen;
+  opacity: 0.5;
+}
+.us-game-stage .chase-reticle,
+.us-game-stage .chase-note {
+  position: absolute;
+}
+.us-game-stage .chase-note {
+  top: 4%;
+  max-width: 94%;
+  width: max-content;
+  text-align: center;
+}
+.us-guide p {
+  margin: 0.4rem 0 0;
+  line-height: 1.4;
+}
+.us-guided .us-split {
+  display: block;
+}
+.us-guided .us-rail {
+  position: static;
+  margin-bottom: 0.75rem;
+}
+.us-guided .us-rail [role='tablist'] {
+  display: flex;
+  flex-wrap: wrap;
+}
+.universal-settings .us-guided .us-columns {
+  display: block;
+}
+.us-guided .us-row :is(select, input) {
+  scroll-margin-block: 1rem;
+}
+@media (max-width: 800px) {
+  .us-guided {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+  .us-guided > * {
+    box-sizing: border-box;
+    width: 100%;
+  }
+  .us-guide {
+    order: -1;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(5rem, 32%);
+    gap: 0.25rem 0.6rem;
+    padding: 0.5rem 0.65rem;
+    box-shadow: 0 3px 6px #04091288;
+  }
+  .us-guide-heading h3 {
+    font-size: 1.12rem;
+  }
+  .us-game-stage {
+    margin: 0;
+    align-self: center;
+    height: 4.8rem;
+  }
+  .us-guide p {
+    grid-column: 1/-1;
+    margin: 0;
+    font-size: 0.86rem;
+  }
+  .us-guide-heading small {
+    font-size: 0.6rem;
+  }
+  .us-guided .us-row :is(input, select),
+  .us-guided :is(summary, button) {
+    scroll-margin-top: 10rem;
+  }
+}
+@media (max-height: 520px) {
+  .us-guide {
+    position: static;
+  }
+}

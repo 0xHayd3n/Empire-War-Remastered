@@ -2,6 +2,7 @@
 // economy, production buildings and AI; a source supplies combatants and art,
 // never campaign/Lua logic. Guest IDs cannot shadow a host type or TED CRC.
 import { db, ObjType, guestObjects, skirmishFactions, skirmishStation } from '../gamedata.js';
+import { setDonorPortraitClass } from './portraitclass.js';
 import { activeLanguage } from '../language.js';
 import { factionKey, guestRefs, readDetachment, productName, productCost, openingProducts } from './tacticalroster.js';
 export { factionKey };
@@ -83,6 +84,7 @@ function install(k, next, instant) {
       else set(t, key, val);
     }
     t.sourceUnit = name;
+    if (bucket === 'types') setDonorPortraitClass(t, def.portraitClass);
     return t;
   }
   for (const [name, d] of Object.entries(k.defs)) convert(name, d, 'types');
@@ -100,6 +102,7 @@ function install(k, next, instant) {
       );
     } else t = next.types.get(productName(k, r).toUpperCase());
     t.sourceUnit = r.name;
+    setDonorPortraitClass(t, r.portraitClass);
     set(t, 'Affiliation', side);
     set(t, 'Tactical_Build_Cost_Multiplayer', productCost(r));
     set(t, 'Tactical_Build_Time_Seconds', Math.max(2, Math.min(60, r.time || 8)));

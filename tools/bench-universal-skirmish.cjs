@@ -75,9 +75,8 @@ const pct = (xs, p) => +[...xs].sort((a, b) => a - b)[Math.ceil(xs.length * p) -
       await board.getByRole('tab', { name: 'Teams' }).click();
       await board.getByRole('button', { name: 'Add ally' }).click();
       await board.getByRole('button', { name: 'Add opponent' }).click();
-      await board.getByRole('button', { name: /^Ally 1 faction:/ }).click();
-      await board.locator('.op-command-stage input').fill('Tyber Zann');
-      await board.locator('[data-source="stock"][data-faction="Underworld"]').click();
+      // Keep the default stock rosters so the benchmark does not depend on a
+      // localized commander name or an authored faction being eligible here.
       await board.locator('.op-go').click();
       const fr = page.frames().find(fr => fr.url().includes('play.html'));
       await fr.waitForFunction(
@@ -100,12 +99,22 @@ const pct = (xs, p) => +[...xs].sort((a, b) => a - b)[Math.ceil(xs.length * p) -
           begin = w.time,
           raf = () => new Promise(requestAnimationFrame),
           gaps = [];
-        let now = await raf(),
-          start = now;
-        while (now - start < 5000) {
-          const next = await raf();
-          gaps.push(next - now);
-          now = next;
+        const ctx = g.setup.mode === 'land' && document.getElementById('minimap').getContext('2d'),
+          drawImage = ctx && ctx.drawImage;
+        let radarPaints = 0;
+        if (ctx) ctx.drawImage = function (source, ...args) {
+          if (source === g.ui.ground) radarPaints++;
+          return drawImage.call(this, source, ...args);
+        };
+        let now = await raf(), start = now;
+        try {
+          while (now - start < 5000) {
+            const next = await raf();
+            gaps.push(next - now);
+            now = next;
+          }
+        } finally {
+          if (ctx) delete ctx.drawImage;
         }
         return {
           file: g.setup.mapFile,
@@ -114,6 +123,7 @@ const pct = (xs, p) => +[...xs].sort((a, b) => a - b)[Math.ceil(xs.length * p) -
           units: w.units.length,
           worker: !!g.mirror,
           frames: gaps,
+          ...(ctx ? { radarPaints } : {}),
           worstMs: Math.max(...gaps),
           over33ms: gaps.filter(ms => ms > 33.4).length
         };
@@ -135,6 +145,10 @@ const pct = (xs, p) => +[...xs].sort((a, b) => a - b)[Math.ceil(xs.length * p) -
         await session.detach();
       }
       assert(result.advanced > 0 && result.units > 0, 'live simulation must advance');
+      if (domain === 'land') {
+        assert(result.radarPaints > 0, 'the live minimap must paint');
+        assert(result.radarPaints <= 5 + 60 * result.elapsed / 1000, 'the minimap must stay near 60 paints/s on high-refresh displays');
+      }
     }
     assert(ui.worlds > 0 && ui.maxLive <= 100, 'large catalogs should not lay out hundreds of off-screen rows on input');
   } finally {

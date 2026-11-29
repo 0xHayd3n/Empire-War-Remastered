@@ -188,6 +188,9 @@ export class VehicleWrecks {
     }
     if (!keep && this.live.length >= MAX_WRECKS) this.remove(this.live.find(r=>r.doll));
     this.live.push(wreck);
+    // Only a completed vehicle capture owns this visual. Additive ejecta,
+    // crushed remains and infantry dolls must not select the vehicle shortcut.
+    if (!wreck.doll) u.vehicleSectionsCaptured = true;
     this.replaced.add(u);
     u.holder.visible = false;
     return true;

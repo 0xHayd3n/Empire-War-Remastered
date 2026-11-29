@@ -2,7 +2,6 @@
 
 | Branch | Purpose |
 | --- | --- |
-| `upstream-sync` | Read-only mirror of `Glenn332/Empire-At-War-Browser-Edition:main`. No fork commits or player releases here. |
 | `nightly` | Default branch of this fork and where Universal development happens. It includes unfinished work and experiments. |
 | `main` | Stable release branch. It changes through a pull request with passing source and no-game tests, never an upstream sync. |
 
@@ -10,9 +9,9 @@ The sibling classic edition is not the Nightly upload source.
 
 ## Incoming Browser Edition changes
 
-[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches Browser Edition every six hours, or on **Run workflow → nightly**. One job fast-forwards `upstream-sync` independently of whether the merge is clean. An upstream history rewrite stops the mirror rather than force-pushing it.
+[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours, or on **Run workflow → nightly**. The run summary records the upstream commit and the number of incoming commits even when the merge is blocked. Upstream is tracked directly rather than mirrored to a writable fork branch, which would need additional permissions for upstream workflow changes.
 
-A separate job tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards `nightly` to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The workflow does not rebase, force-push, change `main` or upstream, deploy a server, or download game data.
+The workflow tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards `nightly` to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The workflow does not rebase, force-push, change `main` or upstream, deploy a server, or download game data.
 
 On a conflict, failed check, or sensitive workflow/publisher/hosting change, the job leaves Nightly untouched and reports the reason in Actions. It does **not** resolve conflicts by always preferring one project. To reconcile locally, fetch upstream, branch from current `origin/nightly`, merge `upstream/main`, resolve the affected systems, run the same checks and mounted gameplay checks, then submit a PR to `nightly`. For someone who just cloned the fork:
 

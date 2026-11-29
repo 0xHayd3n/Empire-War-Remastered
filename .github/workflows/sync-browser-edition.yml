@@ -15,26 +15,6 @@ env:
   UPSTREAM: https://github.com/Glenn332/Empire-At-War-Browser-Edition.git
 
 jobs:
-  mirror:
-    if: github.repository == '0xHayd3n/Empire-War-Remastered' && github.ref == 'refs/heads/nightly'
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      # Start from the fork's trusted branch; never run code from the mirror.
-      - uses: actions/checkout@v4
-        with:
-          ref: nightly
-      - name: Fast-forward the upstream mirror
-        shell: bash
-        run: |
-          set -eu
-          git fetch --no-tags "$UPSTREAM" refs/heads/main
-          tip=$(git rev-parse FETCH_HEAD)
-          git push origin "$tip:refs/heads/upstream-sync"
-          echo "upstream-sync now mirrors Browser Edition main at $tip." >> "$GITHUB_STEP_SUMMARY"
-
   candidate:
     if: github.repository == '0xHayd3n/Empire-War-Remastered' && github.ref == 'refs/heads/nightly'
     runs-on: ubuntu-latest
@@ -56,7 +36,10 @@ jobs:
           set -eu
           git fetch --no-tags "$UPSTREAM" refs/heads/main
           base=$(git rev-parse HEAD); tip=$(git rev-parse FETCH_HEAD)
-          echo "Nightly: $base; upstream main: $tip" >> "$GITHUB_STEP_SUMMARY"
+          read -r nightly_only upstream_only < <(git rev-list --left-right --count "$base...$tip")
+          printf 'Nightly: `%s` (%s fork-only commits)\n\n' "$base" "$nightly_only" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Browser Edition main: [`%s`](%s/commit/%s) (%s incoming commits)\n\n' \
+            "$tip" "${UPSTREAM%.git}" "$tip" "$upstream_only" >> "$GITHUB_STEP_SUMMARY"
           if git merge-base --is-ancestor "$tip" "$base"; then
             echo 'Already up to date.' >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi

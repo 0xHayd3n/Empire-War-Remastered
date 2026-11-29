@@ -98,6 +98,8 @@ export async function serveUniversal(
     }
     if (req.method === 'HEAD' && req.url === '/') {
       res.setHeader('X-EaW-Universal', '1');
+      if (/^[a-f0-9]{64}$/.test(process.env.SWR_NIGHTLY_LAUNCH_ID || ''))
+        res.setHeader('X-EaW-Nightly-Launch', process.env.SWR_NIGHTLY_LAUNCH_ID);
       return send(200, '');
     }
     if (req.method !== 'POST' || req.headers.origin !== origin) return send(403, 'Use the running game.');

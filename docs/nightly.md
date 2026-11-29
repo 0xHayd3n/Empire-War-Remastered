@@ -7,6 +7,12 @@
 
 The sibling classic edition is not the Nightly upload source.
 
+## Launch from the coding chat
+
+Open your Nightly checkout in T3/Pi and say **“Update and launch Nightly”**, or use `/skill:launch-nightly`. If the skill was just installed, reopen the project (or use `/reload` in Pi).
+
+The launcher fast-forwards a clean checkout and starts Universal. With local edits or diverged commits, it launches your local version without merging. It leaves other servers running and may use a different port; browser saves and settings stay on their original port. It never pushes or releases anything. You still need your local Gold Pack installation.
+
 ## Incoming Browser Edition changes
 
 [Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours, or on **Run workflow → nightly**. The run summary records the upstream commit and the number of incoming commits even when the merge is blocked. Upstream is tracked directly rather than mirrored to a writable fork branch, which would need additional permissions for upstream workflow changes.

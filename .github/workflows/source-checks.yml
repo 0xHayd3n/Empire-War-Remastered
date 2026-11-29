@@ -2,9 +2,9 @@ name: Source checks
 
 on:
   push:
-    branches: [nightly, remastered]
+    branches: [main, nightly, remastered]
   pull_request:
-    branches: [nightly, remastered]
+    branches: [main, nightly, remastered]
   workflow_dispatch:
 
 permissions:

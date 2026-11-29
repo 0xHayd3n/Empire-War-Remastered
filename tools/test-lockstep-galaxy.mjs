@@ -18,7 +18,7 @@ const mod = arg('--mod'),
 
 if (update) updateBaseline('lockstep-galaxy', fileURLToPath(import.meta.url));
 
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? [mod] : []);
+const archive = openGame(process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? [mod] : []);
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('file:')) {

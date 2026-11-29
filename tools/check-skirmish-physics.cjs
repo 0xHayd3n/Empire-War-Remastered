@@ -20,7 +20,7 @@ const assert = require('node:assert/strict');
         if (/rapier\.es\.js|jolt-physics/i.test(req.url())) requests.push(req.url());
       });
       if (fallback) await page.route('**/vendor/rapier/rapier.es.js', route => route.abort('failed'));
-      await page.goto('http://127.0.0.1:8590/');
+      await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');
       const f = page.frameLocator('#game'),
         board = f.locator('.op-setup');
       await f.locator('[data-id="TITLE_PLAY"]').click();

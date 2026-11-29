@@ -1,10 +1,18 @@
 # Nightly
 
-`nightly` is the default branch of **this fork** and the branch to use for Universal development. It includes unfinished source and experiments, not just release candidates. [`remastered`](https://github.com/0xHayd3n/Empire-War-Remastered/tree/remastered) remains the earlier checkpoint; the sibling classic edition is not the Nightly upload source.
+| Branch | Purpose |
+| --- | --- |
+| `upstream-sync` | Read-only mirror of `Glenn332/Empire-At-War-Browser-Edition:main`. No fork commits or player releases here. |
+| `nightly` | Default branch of this fork and where Universal development happens. It includes unfinished work and experiments. |
+| `main` | Stable release branch. It changes through a pull request with passing source and no-game tests, never an upstream sync. |
+
+The sibling classic edition is not the Nightly upload source.
 
 ## Incoming Browser Edition changes
 
-[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours, or on **Run workflow → nightly**. It tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards the public branch to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The job does not rebase, force-push, change upstream, deploy a server, or download game data.
+[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches Browser Edition every six hours, or on **Run workflow → nightly**. One job fast-forwards `upstream-sync` independently of whether the merge is clean. An upstream history rewrite stops the mirror rather than force-pushing it.
+
+A separate job tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards `nightly` to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The workflow does not rebase, force-push, change `main` or upstream, deploy a server, or download game data.
 
 On a conflict, failed check, or sensitive workflow/publisher/hosting change, the job leaves Nightly untouched and reports the reason in Actions. It does **not** resolve conflicts by always preferring one project. To reconcile locally, fetch upstream, branch from current `origin/nightly`, merge `upstream/main`, resolve the affected systems, run the same checks and mounted gameplay checks, then submit a PR to `nightly`. For someone who just cloned the fork:
 
@@ -15,3 +23,10 @@ git rev-list --left-right --count HEAD...upstream/main
 ```
 
 The first number is fork-only commits and is expected to be nonzero. The second counts upstream commits not yet merged. A scheduled check is not a guarantee that the second number is always zero. [Compare current branches](https://github.com/0xHayd3n/Empire-War-Remastered/compare/nightly...Glenn332:Empire-At-War-Browser-Edition:main).
+
+## Promoting Nightly to stable
+
+1. Open a PR from `nightly` to `main` when the changes are ready. If the branches conflict, bring `main` into `nightly` and resolve the conflicts there first.
+2. Let the `source` and `without-game` checks pass. Playtest the candidate through the mounted Universal window (`http://127.0.0.1:8590/`) using your Gold Pack; CI does not use retail game data. If Nightly moves after the playtest, recheck the new candidate before merging.
+3. Merge with a **merge commit**, not squash or rebase, to preserve the upstream history. Merge any stable-only changes back into `nightly` so development picks them up.
+4. When ready to publish installers, create the `v…` tag on the tested `main` commit. Merging the PR on its own does not publish a release. Use the manual **Release** workflow for test artifacts without publishing.

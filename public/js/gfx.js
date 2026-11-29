@@ -191,6 +191,8 @@ export function markHDROutput(canvas, state) {
   canvas.dispatchEvent(new Event('hdroutputchange', { bubbles: true }));
 }
 export function gammaOn(canvas) {
+  // canvases of a battle or galaxy that has ended are off the page: let them go
+  for (const c of canvases) if (!c.isConnected) canvases.delete(c);
   canvases.add(canvas);
   applyGamma();
 }

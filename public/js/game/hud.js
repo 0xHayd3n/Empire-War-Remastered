@@ -1049,6 +1049,8 @@ export class CommandBar {
       title: db.t('TEXT_TOOLTIP_REINFORCEMENTS') || 'Reinforcements'
     });
     this.bReinforce.style.setProperty('--flash', css(this.tex('b_reinforcement', 'Flash_Texture_Name')));
+    // The flash texture outlines the button's square backing; a button drawn without one (a round mod icon) blinks its icon.
+    this.bReinforce.classList.toggle('hb-flash-icon', !this.tex('b_reinforcement', 'Blank_Texture_Name'));
     this.bRetreat = this.button('b_retreat', {
       onClick: () => game.retreatClicked && game.retreatClicked(),
       title: game.canRetreat && game.canRetreat() ? '' : 'Retreat — not available in this battle'
@@ -1305,8 +1307,8 @@ export class CommandBar {
     };
   }
 
-  showInfo(type, { builder = null, pinned = false, flagship = false, reserveLabel = '' } = {}) {
-    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + reserveLabel;
+  showInfo(type, { builder = null, pinned = false, flagship = false, reserveLabel = '', unitName = '' } = {}) {
+    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + reserveLabel + (unitName ? '|' + unitName : '');
     this.infoPinned = pinned;
     const box = this.info;
     if (this.infoKey === key) {
@@ -1366,7 +1368,8 @@ export class CommandBar {
     q('.epop').classList.toggle('adds', pop > 0);
     q('.ecost').textContent = builder ? String(cost) : '';
     q('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
-    q('.eclass span').textContent = cls;
+    // a unit with its own name (ShipNameTextFiles) shows it in quotes in place of its class
+    q('.eclass span').textContent = unitName ? `"${unitName}"` : cls;
     for (const a of abil) {
       const i = document.createElement('i');
       i.style.backgroundImage = `${css(abilityIcon(a.kind, a.icon))}, ${css(this.tex('special_button_00', 'Blank_Texture_Name'))}`;
@@ -1522,11 +1525,17 @@ export class CommandBar {
       this.encyclopedia.shown = null;
       this.info.classList.add('hidden');
     }
-    const h = this.ui.hover && !this.ui.hover.dead && !this.ui.hover.isPad ? this.ui.hover : null;
-    if (h !== this.hoverUnit) {
-      this.hoverUnit = h;
-      this.hoverTip = h
-        ? { id: h, key: h.type.name + (h.flagship ? '|flagship' : ''), show: () => this.showInfo(h.type, { flagship: !!h.flagship }) }
+    const h = this.ui.hover && !this.ui.hover.dead && !this.ui.hover.isPad ? this.ui.hover : null,
+      shown = (h && this.ui.hoverMember) || h;
+    if (shown !== this.hoverUnit) {
+      this.hoverUnit = shown;
+      const options = shown ? { flagship: !!h.flagship, unitName: shown.unitName || '' } : null;
+      this.hoverTip = shown
+        ? {
+            id: shown,
+            key: shown.type.name + (options.flagship ? '|flagship' : '') + '|' + options.unitName,
+            show: () => this.showInfo(shown.type, options)
+          }
         : null;
     }
     const target = this.tipTarget || this.hoverTip;

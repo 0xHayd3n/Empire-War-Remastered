@@ -19,13 +19,27 @@ function vertex(c, j, out) {
   }
   return out;
 }
+// Three draws only geometry.drawRange of a buffer. The rest can be a leftover
+// from a merged export or an undrawn LOD span, so it is not on screen and must
+// never lift a body.
+function drawnSpan(g, position) {
+  const index = g.index,
+    total = index ? index.count : position.count,
+    start = Math.min(total, Math.max(0, g.drawRange?.start || 0)),
+    end = Math.min(total, start + (g.drawRange?.count ?? Infinity));
+  return { index, start, end: Math.max(start, end) };
+}
 export function supportClearance(c, height, separate, lift) {
   for (const w of c.weights) (w.world ||= new Matrix4()).multiplyMatrices(w.s.matrix, w.bind);
   if (!c.support) {
     const g = c.mesh.geometry,
       { skinIndex, skinWeight, position } = g.attributes,
-      bySpan = new Map();
-    const used = g.index ? new Set(g.index.array) : Array.from({ length: position.count }, (_, i) => i);
+      bySpan = new Map(),
+      { index, start, end } = drawnSpan(g, position),
+      used = new Set();
+    // Only drawn vertices vote, and only once each.
+    if (index) for (let i = start; i < end; i++) used.add(index.getX(i));
+    else for (let j = start; j < end; j++) used.add(j);
     for (const j of used) {
       let k = 0;
       for (let h = 1; h < 4; h++) if (skinWeight.getComponent(j, h) > skinWeight.getComponent(j, k)) k = h;
@@ -64,15 +78,14 @@ export function exactClearance(copies, height, separate, limit, lift) {
     const g = c.mesh.geometry;
     if (!c.mesh.visible || !g?.attributes?.position) continue;
     const { position } = g.attributes,
-      index = g.index?.array,
-      n = index ? index.length : position.count,
+      { index, start, end } = drawnSpan(g, position),
       seen = index ? new Uint8Array(position.count) : null;
     // Rigid kit rides one span; skin blends several, so its island comes from the
     // influences the triangles actually draw with.
     if (c.weights) for (const w of c.weights) (w.world ||= new Matrix4()).multiplyMatrices(w.s.matrix, w.bind);
     else toWorld.multiplyMatrices(c.s.matrix, c.bind);
-    for (let i = 0; i < n; i++) {
-      const j = index ? index[i] : i;
+    for (let i = start; i < end; i++) {
+      const j = index ? index.getX(i) : i;
       if (seen) {
         if (seen[j]) continue;
         seen[j] = 1;

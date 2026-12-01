@@ -331,6 +331,21 @@ async function probe(page) {
     results.callerContext.aliveAfterDispose = callerContext.isContextLost() === false;
     if (!callerContext.isContextLost()) callerContext.getExtension('WEBGL_lose_context')?.loseContext();
 
+    // The nested renderer options are also a supported way to supply a context.
+    const nestedCanvas = document.createElement('canvas');
+    const nestedContext = nestedCanvas.getContext('webgl2');
+    const nested = await window.createFiberRenderer({
+      canvas: nestedCanvas,
+      gl: { context: nestedContext },
+      size: { width: 32, height: 32 }
+    });
+    await nested.dispose();
+    results.nestedCallerContext = {
+      sameContext: nested.getContext() === nestedContext,
+      aliveAfterDispose: !nestedContext.isContextLost()
+    };
+    if (!nestedContext.isContextLost()) nestedContext.getExtension('WEBGL_lose_context')?.loseContext();
+
     // An explicit forceContextLoss:true is still honoured for a caller context.
     const optInCanvas = document.createElement('canvas');
     optInCanvas.width = 64;
@@ -460,6 +475,7 @@ async function main() {
     assert.equal(result.callerContext.aliveAfterUnmountSettled, true, 'a caller context survives deferred R3F teardown');
     assert.equal(result.callerContext.nativeFrameAfterUnmount, true, 'native rendering continues on the caller context');
     assert.equal(result.callerContext.aliveAfterDispose, true, 'a caller context survives dispose without forceContextLoss');
+    assert.deepEqual(result.nestedCallerContext, { sameContext: true, aliveAfterDispose: true }, 'nested gl options preserve a caller context too');
     assert.equal(result.callerContextOptIn.contextLost, true, 'forceContextLoss:true still loses a caller context');
     assert.match(result.failure, /WebGL/i, 'a missing WebGL2 context rejects cleanly');
 

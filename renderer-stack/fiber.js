@@ -231,10 +231,11 @@ export async function createFiberRenderer(options = {}) {
   const framePriority = Number.isFinite(options.framePriority) ? Math.max(1, options.framePriority) : 1;
   const disposeScene = options.disposeScene !== undefined ? !!options.disposeScene : !options.scene;
   const preserveCanvasStyle = options.preserveCanvasStyle !== undefined ? !!options.preserveCanvasStyle : !ownsCanvas;
-  // A caller-provided WebGL context belongs to the caller; only lose one we created.
-  const loseContext = options.forceContextLoss !== undefined ? !!options.forceContextLoss : !options.context;
+  const params = glProps(options);
+  // Use the same flattened options as Three so nested caller contexts are also preserved.
+  const loseContext = options.forceContextLoss !== undefined ? !!options.forceContextLoss : !params.context;
 
-  const renderer = new THREE.WebGLRenderer({ ...glProps(options), canvas });
+  const renderer = new THREE.WebGLRenderer({ ...params, canvas });
   const nativeRender = renderer.render;
   const nativeRenderBufferDirect = renderer.renderBufferDirect;
   const nativeSetSize = renderer.setSize;

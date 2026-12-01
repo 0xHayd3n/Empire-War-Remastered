@@ -35,10 +35,12 @@ const assert = require('node:assert/strict');
         const caps = wreck.pieces.flatMap(p=>p.root.children).filter(m=>m.material===layer.cuts.interior).length;
         info.samples.push({ name, dead:unit.dead, stockHidden:!unit.holder.visible, drawn:root.visible && root.parent === g.scene, parts:wreck.pieces.length, caps, relativeMotion, moved, rotation });
       }
-      for (let i=0; i<300; i++) layer.step(1/60);
+      // Measure the falling pieces before the bake deadline; afterwards they are
+      // render-only archived sections with no bodies left to sample.
+      for (let i=0; i<240; i++) layer.step(1/60);
       const { heightAt } = await import('/js/game/terrain.js');
       info.groundClearance = layer.live.flatMap(r => r.pieces.map(({root}) => root.position.z - heightAt(g.terrain, root.position.x, root.position.y)));
-      for (let i=0; i<430; i++) layer.step(1/60);
+      for (let i=0; i<490; i++) layer.step(1/60);
       info.parked = !layer.live.length && !layer.world.bodies.len() && !layer.world.colliders.len();
       info.samePieces = originals.filter(({root,u})=>root.parent === g.scene && root.visible && layer.replaced.has(u) && !u.holder.visible).length;
       info.released = originals.length;

@@ -348,3 +348,95 @@ test('step(dt) remains the no-units entry point for the local battle loop', asyn
   assert.ok(wreck.pieces.some((p, i) => p.body.translation().z !== z0[i] || p.root.position.z !== z0[i]));
   layer.dispose();
 });
+
+test('a wreck bakes its final pose at the deadline even if a piece never sleeps', async () => {
+  const { layer, scene } = setup();
+  const { v, wreck } = spawn(layer);
+  const roots = wreck.pieces.map(p => p.root);
+  // A hull resting on another, or on a contact that keeps jittering, can be at
+  // rest without ever being allowed to sleep. The deadline, not the sleep flag,
+  // has to end its solver work.
+  for (const p of wreck.pieces) p.body.isSleeping = () => false;
+  assert.equal(layer.piecesAsleep(wreck), false);
+
+  const sync = layer.syncPieces.bind(layer);
+  let drawn = null;
+  layer.syncPieces = w => {
+    sync(w);
+    if (w === wreck) drawn = roots.map(snapshot);
+  };
+
+  const deadline = Math.ceil(VEHICLE_WRECK_LIMITS.BAKE_AGE * 60);
+  let frames = 0;
+  while (layer.live.includes(wreck) && frames < deadline + 240) {
+    layer.step(1 / 60);
+    frames++;
+  }
+  assert.equal(layer.live.includes(wreck), false, 'the bake deadline must release the wreck');
+  assert.ok(frames <= deadline + 2, `baked at ${frames} frames, deadline ${deadline}`);
+  assert.ok(frames > deadline - 120, 'the wreck must not be baked while it is still falling');
+  assert.ok(drawn, 'the layer must draw the pose it bakes');
+
+  const rec = layer.parked.at(-1);
+  assert.ok(rec.pieces.every(p => p.body === null), 'every baked piece must release its native body');
+  assert.ok(empty(layer), 'no bodies, joints or ground patches may survive the bake');
+  assert.deepEqual(roots.map(snapshot), drawn, 'the baked pose must be the last drawn pose, unchanged');
+  assert.equal(scene.children.length, roots.length, 'the same visible pieces stay in the scene');
+  assert.equal(v.u.holder.visible, false, 'the authored replacement stays suppressed');
+  assert.equal(layer.replaced.has(v.u), true);
+
+  // Nothing re-solves or re-poses a baked wreck: later frames are render-only.
+  let synced = 0;
+  layer.syncPieces = w => {
+    synced++;
+    sync(w);
+  };
+  const frozen = roots.map(snapshot);
+  for (let i = 0; i < 240; i++) layer.step(1 / 60);
+  assert.equal(synced, 0, 'a baked wreck must not be stepped or re-synced');
+  assert.deepEqual(roots.map(snapshot), frozen);
+  assert.ok(empty(layer));
+  assert.equal(layer.parked.length, 1);
+  layer.dispose();
+});
+
+test('a section still falling past the deadline keeps falling while the baked wreck persists', async () => {
+  const { layer, scene } = setup();
+  const { v, wreck } = spawn(layer);
+  const roots = wreck.pieces.map(p => p.root);
+  const piece = wreck.pieces[0];
+  const deadline = Math.ceil(VEHICLE_WRECK_LIMITS.BAKE_AGE * 60);
+  // Resting contacts that never report sleep keep the wreck live to the deadline.
+  for (const p of wreck.pieces) p.body.isSleeping = () => false;
+  for (let i = 0; i < deadline - 30; i++) layer.step(1 / 60);
+  assert.equal(layer.live.includes(wreck), true, 'the fixture must still be live at 4.5 s');
+
+  // One section is still in the air when the deadline arrives.
+  const above = piece.body.translation().z + 60;
+  piece.body.setTranslation({ x: piece.body.translation().x, y: piece.body.translation().y, z: above }, true);
+  piece.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  piece.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  piece.body.wakeUp();
+
+  for (let i = 0; i < 40; i++) layer.step(1 / 60);
+  assert.equal(layer.live.includes(wreck), true, 'a falling section must keep the wreck in the solver');
+  const z1 = piece.body.translation().z;
+  assert.ok(z1 < above - 1, `the falling section must keep falling, z ${z1.toFixed(2)} of ${above.toFixed(2)}`);
+  assert.ok(roots.every(r => r.parent === scene), 'every visible section must stay drawn while one falls');
+
+  // It lands, and the whole wreck then bakes the pose the player last saw.
+  let frames = 0;
+  while (layer.live.includes(wreck) && frames < 600) {
+    layer.step(1 / 60);
+    frames++;
+  }
+  assert.equal(layer.live.includes(wreck), false, 'the landed wreck must bake');
+  const rec = layer.parked.at(-1);
+  assert.ok(rec.pieces.every(p => p.body === null));
+  assert.ok(empty(layer), 'the baked wreck must leave no solver work behind');
+  assert.ok(roots.every(r => r.parent === scene && r.visible), 'visuals persist after the bake');
+  const landed = piece.root.position.z;
+  assert.ok(Math.abs(landed) < 20, `the landed section must bake where it came to rest, z ${landed.toFixed(2)}`);
+  assert.equal(v.u.holder.visible, false);
+  layer.dispose();
+});

@@ -240,6 +240,11 @@ export async function createSpaceAtmosphere(view, { dominantDisk, lighting, inci
     const mapKey = new T.Vector3();
     const lastSun = lighting.sunDir.value;
     const size = [0, 0];
+    // The composer sizes its buffers and every pass/fx resolution from the
+    // renderer's drawing buffer, not from the CSS box, so a resolution change
+    // (gfx.scale or a supersample adjustment) is a resize even when the game
+    // keeps the same logical size for its own layout.
+    const drawing = new T.Vector2();
     let queued = null;
     let disposed = false;
     let frames = 0;
@@ -329,9 +334,14 @@ export async function createSpaceAtmosphere(view, { dominantDisk, lighting, inci
       if (disposed || !world || renderer !== view.renderer) return drawNative();
       const width = Math.max(1, Math.round(view.width || 0));
       const height = Math.max(1, Math.round(view.height || 0));
-      if (size[0] !== width || size[1] !== height) {
+      renderer.getDrawingBufferSize(drawing);
+      if (size[0] !== width || size[1] !== height || size[2] !== drawing.x || size[3] !== drawing.y) {
         size[0] = width;
         size[1] = height;
+        size[2] = drawing.x;
+        size[3] = drawing.y;
+        // The logical size stays the caller's (updateStyle false); the composer
+        // reads the fresh drawing buffer while resizing its own targets.
         composer.setSize(width, height, false);
       }
       const time = Number.isFinite(world.time) ? world.time : 0;

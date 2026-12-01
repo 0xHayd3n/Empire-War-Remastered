@@ -1,7 +1,7 @@
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
-import { openDialog, loadDialogs } from './dialogs.js';
+import { openDialog, loadDialogs, trapTab } from './dialogs.js';
 import { toMainMenu, loadSaved } from './transit.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
@@ -122,6 +122,8 @@ export class Menus {
     this.listening = false;
     this.wasPaused = false;
     this.pauseHeld = false;
+    this.returnFocus = null;
+    this.untrap = null;
     this.ready = loadDialogs()
       .then(d => !!(d && d.dialogs.has('IDD_GAME_OPTIONS_DIALOG')))
       .catch(() => false);
@@ -131,12 +133,31 @@ export class Menus {
     return this.stack.length > 0;
   }
 
+  // The menu owns the keyboard while it is up: focus goes to its first action and comes back to whatever opened it.
+  hold(dlg) {
+    this.untrap?.();
+    this.untrap = dlg.trapTab?.() || (dlg.veil ? trapTab(dlg.veil) : null);
+    dlg.focus?.();
+  }
+
+  restoreFocus() {
+    const origin = this.returnFocus;
+    this.returnFocus = null;
+    if (origin?.isConnected && origin.getClientRects().length) origin.focus({ preventScroll: true });
+  }
+
   async push(id, opts) {
+    const origin = document.activeElement;
     const dlg = await openDialog(id, { ...NATIVE, ...opts });
     if (!dlg) return null;
     const below = this.stack[this.stack.length - 1];
-    if (below) below.veil.style.display = 'none';
+    if (below) {
+      below.veil.style.display = 'none';
+      // The page underneath gets its own action back when this one closes, not always its first one.
+      below.returnFocus = origin;
+    } else if (origin && !this.returnFocus) this.returnFocus = origin;
     this.stack.push(dlg);
+    this.hold(dlg);
     return dlg;
   }
 
@@ -144,24 +165,42 @@ export class Menus {
     const dlg = await openDialog(id, { ...NATIVE, ...opts });
     if (!dlg) return null;
     const old = this.stack.pop();
-    if (old) old.close();
+    this.untrap?.();
+    this.untrap = null;
+    if (old) {
+      dlg.returnFocus = old.returnFocus;
+      old.close();
+    }
     this.stack.push(dlg);
+    this.hold(dlg);
     return dlg;
   }
 
   pop() {
     const dlg = this.stack.pop();
+    this.untrap?.();
+    this.untrap = null;
     if (dlg) dlg.close();
     const below = this.stack[this.stack.length - 1];
     if (below) {
       below.veil.style.display = '';
-      below.focus?.();
-    } else this.releasePause();
+      this.untrap = below.trapTab?.() || (below.veil ? trapTab(below.veil) : null);
+      const back = below.returnFocus;
+      below.returnFocus = null;
+      if (back?.isConnected && below.veil.contains(back)) back.focus({ preventScroll: true });
+      else below.focus?.();
+    } else {
+      this.releasePause();
+      this.restoreFocus();
+    }
   }
 
   closeAll() {
+    this.untrap?.();
+    this.untrap = null;
     while (this.stack.length) this.stack.pop().close();
     this.releasePause();
+    this.restoreFocus();
   }
 
   releasePause() {
@@ -732,9 +771,11 @@ export class Menus {
       const below = this.stack.at(-1);
       const { settingsPage } = await import('./universalsettings.js');
       if (!below?.veil.isConnected || this.stack.at(-1) !== below) return;
+      below.returnFocus = document.activeElement;
       const page = settingsPage(this.game, () => this.pop());
       below.veil.style.display = 'none';
       this.stack.push(page);
+      this.hold(page);
       return;
     }
     const def = (await loadDialogs())?.dialogs.get('IDD_IN_GAME_OPTIONS_DIALOG');

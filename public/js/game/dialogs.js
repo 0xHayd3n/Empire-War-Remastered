@@ -104,6 +104,33 @@ export async function loadDialogs() {
 }
 
 const loose = new Map();
+const TAB_STOPS = 'a[href], button, input, select, textarea, [tabindex]';
+// What a keyboard player can actually land on in a window: on screen, enabled, not inside an inert pane.
+export function tabStops(host) {
+  return [...host.querySelectorAll(TAB_STOPS)].filter(
+    n => !n.hidden && n.tabIndex >= 0 && n.getClientRects().length && n.getAttribute('aria-disabled') !== 'true' && !n.closest('[inert]')
+  );
+}
+
+// A modal keeps its own actions as the only tab stops: focus cannot wander into the battle or campaign HUD behind it.
+// Returns the release for callers that stack dialogs and must retarget the trap to the new top.
+export function trapTab(host) {
+  const onKey = e => {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    const list = tabStops(host);
+    if (!list.length) {
+      host.querySelector('.dlg')?.focus({ preventScroll: true });
+      return;
+    }
+    const i = list.indexOf(document.activeElement),
+      next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : i < 0 || i === list.length - 1 ? 0 : i + 1;
+    list[next].focus({ preventScroll: true });
+  };
+  addEventListener('keydown', onKey, true);
+  return () => removeEventListener('keydown', onKey, true);
+}
+
 async function image(name) {
   if (!name || /^none$/i.test(name)) return null;
   const r = iconCanvasRect(name);
@@ -1040,6 +1067,14 @@ export async function openDialog(
       }
       d.addEventListener('mouseenter', () => window.game && window.game.audio.play('GUI_Highlight_Mouse_Over'));
       d.addEventListener('click', () => window.game && window.game.audio.play('GUI_Button_Press_2_SFX'));
+      d.tabIndex = 0;
+      d.setAttribute('role', 'button');
+      d.onkeydown = e => {
+        if (e.code !== 'Enter' && e.code !== 'Space') return;
+        e.preventDefault();
+        // A greyed engine button ignores the keyboard exactly as it ignores the mouse.
+        if (!d.classList.contains('off')) d.click();
+      };
     } else if (c.kind === 'LTEXT' || c.kind === 'CTEXT' || c.kind === 'RTEXT') {
       d = box(el, 'dlg-txt', c.x, c.y, c.w, c.h);
       d.style.textAlign = c.kind === 'LTEXT' ? 'left' : c.kind === 'RTEXT' ? 'right' : 'center';
@@ -1312,6 +1347,17 @@ export async function openDialog(
     }
     box(pane, 'dlg-pane-end', 0, Math.max(0, ...[...pane.children].map(n => parseFloat(n.style.top) + parseFloat(n.style.height) || 0)) + 6, 1, 1);
   }
+  // A modal dialog is a landmark for assistive tech, and its own actions are the only tab stops. Callers may relabel it.
+  const paintName = () => {
+    const heading = dlg.controls.find(c => /^(L|C|R)TEXT$/.test(c.kind) && /^TEXT_/i.test(c.text) && !/^TEXT_BUTTON/i.test(c.text));
+    el.setAttribute('aria-label', heading ? db.t(heading.text) : id.replace(/^IDD_/, '').replace(/_/g, ' '));
+  };
+  if (modal) {
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.tabIndex = -1;
+    paintName();
+  }
   parent.appendChild(veil);
   const api = {
     el,
@@ -1332,8 +1378,16 @@ export async function openDialog(
       d.dataset.id = as;
       delete d.dataset.layoutField;
       if (d._textEl) d._setText = (value, color) => nativeLabel(d._textEl, value, d._textFont, color ? { top: color, bottom: color } : {});
-      if (d.classList.contains('dlg-btn'))
+      if (d.classList.contains('dlg-btn')) {
         d.addEventListener('mouseenter', () => window.game && window.game.audio.play('GUI_Highlight_Mouse_Over'));
+        d.tabIndex = 0;
+        d.setAttribute('role', 'button');
+        d.onkeydown = e => {
+          if (e.code !== 'Enter' && e.code !== 'Space') return;
+          e.preventDefault();
+          if (!d.classList.contains('off')) d.click();
+        };
+      }
       if (x != null) d.style.left = x + 'px';
       if (y != null) d.style.top = y - (c.parentNode._top || 0) + 'px';
       c.parentNode.appendChild(d);
@@ -1415,13 +1469,31 @@ export async function openDialog(
       const c = ctls.get(cid);
       if (c) c.hidden = !on;
     },
+    // The first action a keyboard player lands on, or the dialog itself when it has none yet.
+    focus() {
+      const first = tabStops(el)[0];
+      (first || el).focus({ preventScroll: true });
+      return first;
+    },
     on(cid, fn) {
       const c = ctls.get(cid);
       if (c) c.addEventListener('click', fn);
     },
     enable(cid, on) {
       const c = ctls.get(cid);
-      if (c) c.classList.toggle('off', !on);
+      if (!c) return;
+      c.classList.toggle('off', !on);
+      // A disabled action stays readable but leaves the tab order, like the engine's own greyed button.
+      c.setAttribute('aria-disabled', String(!on));
+      if (c.classList.contains('dlg-btn') || c.classList.contains('dlg-radio') || c.classList.contains('dlg-check')) {
+        c.tabIndex = on ? 0 : -1;
+        // A keyboard player must not be left sitting on an action that just became unavailable.
+        if (!on && document.activeElement === c) api.focus();
+      }
+    },
+    // Keep Tab inside this dialog while it is the top one; returns the release for callers that stack dialogs.
+    trapTab() {
+      return trapTab(veil);
     },
     slider(cid, value, change, steps = 0, enabled = true) {
       const c = ctls.get(cid);
@@ -1710,6 +1782,7 @@ export async function openDialog(
   const unsubscribeLanguage = onLanguageChange(async () => {
     await resize();
     if (!veil.isConnected) return;
+    if (modal) paintName();
     for (const [cid, paint] of sources) {
       const c = ctls.get(cid);
       if (c?._preserveList) c._preserveList(paint);

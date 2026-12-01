@@ -5,7 +5,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { StoryCinematic } from './storycinematic.js';
 import { loadTextureCanvas } from '../dds.js';
 import { linkPlanets } from './planetlinks.js';
-import { openDialog, loadDialogs } from './dialogs.js';
+import { openDialog, loadDialogs, trapTab } from './dialogs.js';
 
 const key = s => String(s || '').toUpperCase(),
   rgba = c => `rgba(${c.slice(0, 3).join(',')},${(c[3] ?? 255) / 255})`;
@@ -185,6 +185,8 @@ export class GalacticStoryDialog {
     this.list = null;
     this.options = null;
     this.wasPaused = false;
+    this.returnFocus = null;
+    this.trap = null;
     this.summary = false;
     this.summaryTab = false;
     this.summaryRows = null;
@@ -235,6 +237,7 @@ export class GalacticStoryDialog {
     if (!commands.length) return false;
     this.open = true;
     this.options = options;
+    this.returnFocus = document.activeElement;
     this.wasPaused = !!this.game.paused;
     if (this.game.pauseGalactic) this.game.pauseGalactic(true);
     else this.game.paused = true;
@@ -300,7 +303,10 @@ export class GalacticStoryDialog {
         }
       };
       addEventListener('keydown', this.keyHandler, true);
-      d.ctl(options.choice ? 'IDC_STORY_DIALOG_ACCEPT' : 'IDC_STORY_DIALOG_CLOSE_BUTTON')?.focus();
+      // Take the keyboard as soon as the window is up. Waiting for the replayed text would leave a visibly open modal
+      // that neither Tab nor Escape reaches, because nothing inside the frame had focus yet.
+      this.trap = trapTab(d.veil);
+      d.ctl(options.choice ? 'IDC_STORY_DIALOG_ACCEPT' : 'IDC_STORY_DIALOG_CLOSE_BUTTON')?.focus({ preventScroll: true });
       this.replay(commands, options);
       return true;
     } catch (error) {
@@ -323,6 +329,7 @@ export class GalacticStoryDialog {
     this.summary = true;
     this.summaryTab = false;
     this.options = null;
+    this.returnFocus = document.activeElement;
     this.popupRequests = options?.id ? [options] : [];
     this.speechFinished = true;
     this.wasPaused = !!this.game.paused;
@@ -382,8 +389,11 @@ export class GalacticStoryDialog {
         }
       };
       addEventListener('keydown', this.keyHandler, true);
+      // Focus and the escape route belong to the window itself, not to its contents: the objective scripts load after
+      // it is already up, and a player pressing Tab or Escape then must still reach the open card.
+      this.trap = trapTab(d.veil);
+      close?.focus({ preventScroll: true });
       await this.refreshSummary(options);
-      close?.focus();
       return true;
     } catch (error) {
       this.close();
@@ -626,6 +636,11 @@ export class GalacticStoryDialog {
     this.dialog?.close();
     this.dialog = null;
     removeEventListener('keydown', this.keyHandler, true);
+    this.trap?.();
+    this.trap = null;
+    // Hand the keyboard back to where it was, when that is still on screen (a redraw or a new battle may have taken it).
+    const origin = this.returnFocus;
+    this.returnFocus = null;
     if (this.game.pauseGalactic) this.game.pauseGalactic(false);
     else this.game.paused = this.wasPaused;
     const options = this.options;
@@ -642,6 +657,7 @@ export class GalacticStoryDialog {
     if (result === 'accept') options?.onAccept?.();
     else if (result === 'cancel') options?.onCancel?.();
     options?.onClose?.(result);
+    if (origin?.isConnected && origin.getClientRects().length && !this.queuedPopups?.length) origin.focus({ preventScroll: true });
     const next = this.queuedPopups?.shift();
     if (next && !this.disposed) this.show(next).catch(error => console.error(error));
   }

@@ -12,6 +12,10 @@ export const ruleFields = {
 };
 import { equalFooting, canonStart, fractalStart } from './universaleligibility.js';
 import { envoyEligible } from './universalobjectives.js';
+import { beginFrontier, readFrontier } from './frontiermission.js';
+import { readRelief, reliefEligible } from './relief-operation.js';
+import { logisticsEligible, readLogistics, supplyHome } from './conquest-logistics.js';
+import { restoreAftermath } from './campaign-aftermath.js';
 export const rescueCampaign = equalFooting;
 export const validLoss = n => Number.isFinite(n) && n >= 0 && n <= 1;
 export const revanId = '3417277973';
@@ -55,6 +59,19 @@ export function expeditionSites(g, allies = []) {
 }
 export function beginUniversalRules(g, options, allies) {
   const rules = resolvedOptions(options);
+  if (options?.frontier === true) rules.frontier = beginFrontier(g);
+  if (logisticsEligible(g)) {
+    const home = options?.supplyLanes === true ? supplyHome(g) : undefined;
+    if (Number.isInteger(home)) rules.supply = { home };
+    if (options?.orbitalRecon === true) rules.orbit = { planet: null, recon: false };
+    if (options?.rebuild === true) rules.rebuild = [];
+    if (options?.raids === true) rules.raids = true;
+    if (options?.veteranCrews === true) rules.veteranCrews = true;
+    if (options?.fightingRetreat === true) rules.fightingRetreat = true;
+    if (options?.blockades === true) rules.blockades = true;
+    if (options?.frontTruce === true) rules.frontTruce = true;
+  }
+  if (options?.relief === true && reliefEligible(g)) rules.relief = { phase: 'sullust', open: null };
   if (options?.heroRescue === true && g.campaign?.name === rescueCampaign && g.active === 'Rebel') rules.rescue = { state: 'ready' };
   if (options?.envoy === true && envoyEligible(g)) rules.envoy = { state: 'travel' };
   if (options?.fractal === true && fractalStart(g.active) && g.campaign?.name === fractalStart(g.active))
@@ -82,6 +99,16 @@ export function restoreUniversalRules(raw) {
   ) {
     rules.expedition = { owner: x.owner, sites: [...x.sites], found: x.sites.filter(s => x.found.includes(s)) };
   }
+  readLogistics(rules, raw);
+  restoreAftermath(rules, raw);
+  if (raw?.veteranCrews === true) rules.veteranCrews = true;
+  if (raw?.fightingRetreat === true) rules.fightingRetreat = true;
+  if (raw?.blockades === true) rules.blockades = true;
+  if (raw?.frontTruce === true) rules.frontTruce = true;
+  const relief = readRelief(raw?.relief);
+  if (relief) rules.relief = relief;
+  const frontier = readFrontier(raw?.frontier);
+  if (frontier) rules.frontier = frontier;
   const envoy = raw?.envoy;
   if (['travel', 'complete', 'unavailable'].includes(envoy?.state)) rules.envoy = { state: envoy.state };
   if (envoy?.state === 'report' && Number.isFinite(envoy.until) && envoy.until >= 0) rules.envoy = { state: 'report', until: envoy.until };

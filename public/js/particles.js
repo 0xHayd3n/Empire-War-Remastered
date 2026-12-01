@@ -7,6 +7,7 @@ import { puffShader } from './fieldreceivers.js';
 import { dustSpriteShader } from './immersive-weather.js';
 import { lighting, blastLights } from './model.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
+import { compactParticleDirection } from './gpu/env.js';
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
@@ -400,7 +401,7 @@ const BATCH_MIN = 256,
   BATCH_SHRINK_SETS = 1200;
 
 export class Batch {
-  constructor(texture, additive, noDepth, heat, frames, dustAir) {
+  constructor(texture, additive, noDepth, heat, frames, dustAir, stretch = null) {
     this.cap = BATCH_MIN;
     this.count = 0;
     this.peak = 0;
@@ -462,6 +463,8 @@ export class Batch {
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor
     });
+    // Only an explicit batch descriptor can rule out future stretch data.
+    this.material.userData.particleStretch = stretch;
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = additive ? 5 : 3;
@@ -587,6 +590,9 @@ export class ParticleManager {
       [true, false],
       [false, true]
     ].map(([additive, heat]) => new Batch(tex, additive, false, heat, this.frames, this.dustAir));
+    if (compactParticleDirection && renderer.device)
+      for (const [additive, heat] of [[false, false], [true, false], [false, true]])
+        this.kept.push(new Batch(tex, additive, false, heat, this.frames, this.dustAir, false));
     const g = new THREE.Group();
     for (const b of this.kept) {
       b.mesh.visible = true;
@@ -610,7 +616,7 @@ export class ParticleManager {
       if (!b) {
         if (!o.desc) continue;
         const d = o.desc;
-        b = new Batch(loadTexture(d.texture, { repeat: false }), d.additive, d.noDepth, d.heat, this.frames, this.dustAir);
+        b = new Batch(loadTexture(d.texture, { repeat: false }), d.additive, d.noDepth, d.heat, this.frames, this.dustAir, d.stretch);
         this.batches.set(o.key, b);
         (d.heat && this.heatScene ? this.heatScene : this.scene).add(b.mesh);
       }

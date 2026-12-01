@@ -2,6 +2,9 @@ import { db } from '../gamedata.js';
 import { bombingRun, garrison, ungarrison, orbitalBombard, canExit } from './landbase.js';
 import { PICKS_UNIT, SILENT } from './landabilities.js';
 import { Beacons, beaconType } from './beacons.js';
+import { fieldRepair } from './tactical-support.js';
+import { landDoctrine } from './land-doctrine.js';
+import { startPickup, cancelPickup } from './transport-pickup.js';
 
 export function executeLand(game, side, cmd) {
   const w = game.world;
@@ -9,7 +12,15 @@ export function executeLand(game, side, cmd) {
   const own = () => (Array.isArray(cmd.u) ? cmd.u : []).map(squad).filter(q => q && q.side === side);
   const movers = () => own().filter(q => q.isMobile && !q.native);
   const num = v => (Number.isFinite(+v) ? +v : 0);
+  if (w.pickup && ['move', 'stop', 'garrison', 'ability', 'formmove'].includes(cmd.c)) {
+    const ids = Array.isArray(cmd.u) ? cmd.u : Array.isArray(cmd.p) ? cmd.p.map(p => p?.[0]) : [];
+    if (w.pickup.q.side === side && (ids.includes(w.pickup.q.id) || ids.includes(w.pickup.s.id))) cancelPickup(game);
+  }
   switch (cmd.c) {
+    case 'doctrine': return landDoctrine(w, side, own(), cmd);
+    case 'pickup': return startPickup(game, own(), cmd) ? {} : { why: 'Select one infantry company and a compatible transport, then pick a reachable pickup point.' };
+    case 'cancel-pickup': if (w.pickup?.q.side === side) cancelPickup(game); return {};
+    case 'field-repair': return fieldRepair(w, side, own());
     case 'beacon': {
       const b = (w.beacons ||= new Beacons()).place(
         side,

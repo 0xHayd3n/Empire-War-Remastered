@@ -3,7 +3,7 @@ const { chromium } = require('playwright-core');
 const { observeReveal, readReveal, checkReveal } = require('./remaster/first-battlefield.cjs');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const [which = 'all', mode = 'remaster'] = process.argv.slice(2);
-const planets = ['endor','yavin','tatooine','hoth','geonosis','naboo','utapau'];
+const planets = ['endor','yavin','tatooine','hoth','geonosis','naboo','utapau','dantooine'];
 if (!(which === 'all' || planets.includes(which)) || !['remaster','original','fallback'].includes(mode)) throw Error('Unknown map or mode');
 const backend = process.env.LOOK_BACKEND || 'webgpu';
 if (!['webgpu','webgl'].includes(backend)) throw Error('Unknown renderer');

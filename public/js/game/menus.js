@@ -13,6 +13,7 @@ import { inApp } from '../platform.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
+import { replayComparePanel } from './replay-compare.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
@@ -217,10 +218,10 @@ export class Menus {
     return true;
   }
 
-  async confirm(question, yes) {
+  async confirm(question, yes, allowFallback = true) {
     const dlg = await this.push('IDD_DIALOG_BOX_QUIT_CONFIRM');
     if (!dlg) {
-      yes();
+      if (allowFallback) yes();
       return;
     }
     dlg.setText('IDC_CAPTION', question);
@@ -651,13 +652,17 @@ export class Menus {
     name.select();
   }
 
-  async loadChecked(id, load = loadSaved) {
+  async loadChecked(id, load = loadSaved, accept) {
     const saved = await getSave(id).catch(() => null);
     if (!saved) return this.notify('That save could not be read.');
+    if (accept && !await accept(saved)) return this.notify('That checkpoint changed. Open Recent Saves to refresh the list.');
+    // For an archive selection, restore the same snapshot that was checked,
+    // not a second read which could pick up an overwritten slot.
+    const restore = () => accept ? load(saved) : load(id);
     const differences = contentDifferences(saved.content, await loadContent());
-    if (!differences.length) return load(id);
+    if (!differences.length) return restore();
     const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
-    return this.choose(`This save was made with a different setup: ${shown}. Load it anyway?`, () => load(id));
+    return this.choose(`This save was made with a different setup: ${shown}. Load it anyway?`, restore);
   }
 
   async load(family = null) {
@@ -718,6 +723,7 @@ export class Menus {
       }
     };
     this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310, 38, 150, () => file.click());
+    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Compare replays', c.x, 38, 150, () => replayComparePanel(dlg.el, readReplayFile));
     await refresh();
   }
 

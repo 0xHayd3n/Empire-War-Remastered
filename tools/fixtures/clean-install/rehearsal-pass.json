@@ -1,0 +1,52 @@
+{
+  "kind": "clean-install-rehearsal-record",
+  "environment": {
+    "isolated": true,
+    "sandbox": "Windows Sandbox, temporary instance discarded afterwards",
+    "windowsVersion": "Windows 11 24H2 (26100.1742)",
+    "gameCopy": "read-only Gold Pack copy at D:\\Rehearsal\\GoldPack",
+    "notes": "Fresh profile. No app installed before, no Star Wars settings folder, no saves, no Steam client running."
+  },
+  "artifact": {
+    "file": "EmpireAtWarBrowserEdition-setup.exe",
+    "version": "9.9.9",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "observations": {
+    "installed.launch": {
+      "status": "pass",
+      "note": "The installer completed and the Start menu shortcut opened the app window with its title screen.",
+      "evidence": ["screenshot 01-start-menu.png", "version line: Desktop app 9.9.9 · stable build deadbee"]
+    },
+    "first-run.clean-profile": {
+      "status": "pass",
+      "note": "The settings, saves and library folders were absent before the first launch and were created empty by it.",
+      "evidence": ["screenshot 03-empty-settings-folder.png"]
+    },
+    "first-run.missing-game": {
+      "status": "pass",
+      "note": "Your game reported No game folder was found and asked to choose the folder holding GameData and corruption.",
+      "evidence": ["screenshot 04-your-game.png", "log line: no game install found"]
+    },
+    "discovery.gold-pack": {
+      "status": "pass",
+      "note": "Choose your game folder accepted the Gold Pack copy, named the folder and labelled it chosen by you.",
+      "evidence": ["screenshot 05-folder-chosen.png"]
+    },
+    "edition.expansion": {
+      "status": "pass",
+      "note": "The edition selector kept Forces of Corruption and the first battle loaded expansion units.",
+      "evidence": ["screenshot 06-edition.png"]
+    },
+    "skirmish.stock-playable": {
+      "status": "pass",
+      "note": "Single player then Skirmish started a stock land battle; units deployed and accepted move orders.",
+      "evidence": ["screenshot 07-skirmish.png", "screenshot 08-battle.png"]
+    },
+    "isolation.no-personal-state": {
+      "status": "pass",
+      "note": "The Gold Pack copy stayed read-only: its timestamps and file count were unchanged after the battle.",
+      "evidence": ["before/after folder listing with hashes", "sandbox discarded without touching the host profile"]
+    }
+  }
+}

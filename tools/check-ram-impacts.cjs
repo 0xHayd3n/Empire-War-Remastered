@@ -4,6 +4,7 @@
 //
 //   npm run test:ramming                # land + space
 //   npm run test:ramming -- --space     # space only
+//   EW_FIBER=1 npm run test:ramming      # checkout client on the mounted game
 //
 // Requires the mounted window at http://127.0.0.1:8590/ (EW_BASE overrides).
 // Nothing here edits the app: every check runs inside the mounted game frame.
@@ -20,7 +21,9 @@ const BASE = process.env.EW_BASE || 'http://127.0.0.1:8590/';
 async function launch(){
   const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}),errors=[];
-  page.on('pageerror',e=>errors.push(e.message));return {browser,page,errors};
+  page.on('pageerror',e=>errors.push(e.message));
+  if (process.env.EW_FIBER === '1') await require('./use-checkout-universal.cjs').useCheckout(page, { fiber: true });
+  return {browser,page,errors};
 }
 const waitGame=frame=>frame.waitForFunction(()=>window.game?.world?.units?.length>0,null,{timeout:180000});
 const setFrameQuery=(page,key)=>page.locator('#game').evaluate((f,k)=>{const u=new URL(f.src);u.searchParams.set(k,'');f.src=u.href;},key);
@@ -293,6 +296,17 @@ async function land() {
     const control = await frame.evaluate(async () => {
       const w = game.world;
       const c = w.units.find(u => u.__ramKey === 'C'), d = w.units.find(u => u.__ramKey === 'D');
+      // Reset the control's starting overlap after the hostile trial. That
+      // trial ticks the entire world, including the legacy separation pass.
+      d.x = c.x;
+      d.y = c.y;
+      d.z = c.z;
+      for (const u of [c, d]) {
+        u.lastX = u.x;
+        u.lastY = u.y;
+        u.lastZ = u.z;
+        u.speed = u.mv = u.v = 0;
+      }
       const impacts0 = w.ramImpacts.impacts;
       const damage0 = w.__ram.damage.length;
       const before = { c: c.health + (c.shield || 0), d: d.health + (d.shield || 0) };

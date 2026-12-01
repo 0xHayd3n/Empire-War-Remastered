@@ -1,0 +1,12 @@
+{
+  "job":"03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+  "map":"_MP_LAND_GEONOSIS.TED",
+  "stamp":"e12cbf8236a089b6c6bec84621ef14e8988a807f7dccff4d0f44b7f6b4c5c328",
+  "skies":["Geo_CLear","Sunrise_Clear","Noon_Clear"],
+  "references":["58aa62becd3087f4c4a748e404b98b3dd5d63f76b3eec3bcfb60658f6f61e45f","2b2f4d504b443dac53c6865dac6d175d2a38cff0c68d81a9723dff6b5579849b"],
+  "views":[
+    {"id":"squad","note":"Check infantry against open sediment and look for near silhouettes lost to warmth. This is the scale and open-route control.","probes":{}},
+    {"id":"scarp","note":"Compare the exposed slope and fines beyond its foot, excluding the spire prop and its shadow.","probes":{"near":[[0.59,0.35],[0.74,0.44]]}},
+    {"id":"scarp-reverse","note":"Look back past the scarp toward open flats. Keep visible separation between the near mineral ground and the distant benches without losing the authored volcanic mood.","probes":{}}
+  ]
+}

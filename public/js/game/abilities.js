@@ -334,6 +334,12 @@ export function refreshMods(u) {
     m.damageDealt *= s.damageDealt ?? 1;
     m.weaponDelay *= s.weaponDelay ?? 1;
   }
+  if (u.crewShieldRegen) m.shieldRegen *= u.crewShieldRegen;
+  if (u.drillPower) {
+    m.speed *= u.drillPower.speed;
+    m.shieldRegen *= u.drillPower.shields;
+    m.damageDealt *= u.drillPower.weapons;
+  }
   u.cloaked = u.abilities.some(st => st.active && st.def.kind === 'STEALTH');
 }
 

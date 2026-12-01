@@ -19,7 +19,8 @@ export const hothPreview=!endorPreview && !yavinPreview && !tatooinePreview && p
 export const geonosisPreview=!endorPreview && !yavinPreview && !tatooinePreview && !hothPreview && presentation('geonosis-presentation');
 export const nabooPreview=!endorPreview && !yavinPreview && !tatooinePreview && !hothPreview && !geonosisPreview && presentation('naboo-presentation');
 export const utapauPreview=!endorPreview && !yavinPreview && !tatooinePreview && !hothPreview && !geonosisPreview && !nabooPreview && presentation('utapau-presentation');
-export const landPreview=yavinPreview || tatooinePreview || hothPreview || geonosisPreview || nabooPreview || utapauPreview;
+export const dantooinePreview=!endorPreview && !yavinPreview && !tatooinePreview && !hothPreview && !geonosisPreview && !nabooPreview && !utapauPreview && presentation('dantooine-presentation');
+export const landPreview=yavinPreview || tatooinePreview || hothPreview || geonosisPreview || nabooPreview || utapauPreview || dantooinePreview;
 export function endorGraphics(mode,defaults){
   if(!['ultra','original'].includes(mode))return null;
   const ultra=mode==='ultra';

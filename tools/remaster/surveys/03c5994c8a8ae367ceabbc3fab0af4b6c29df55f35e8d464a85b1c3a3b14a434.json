@@ -1,0 +1,12 @@
+{
+  "job": "03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+  "annotations": [
+    { "kind": "weakest-view", "label": "Scarp · exposed rock above the flats", "at": [1431, 3812], "evidence": "Registered scarp camera: inspect the exposed face and debris at its foot. Compare slope shading with actual material placements." },
+    { "kind": "transition", "label": "Eastern wash · keep the dry floor legible", "at": [4953, 2900], "evidence": "Registered eastern-wash camera: inspect fine sediment separately from exposed bedrock and keep dust behind readable near surfaces." },
+    { "kind": "keep-clear", "label": "Western muster · open dry control", "rect": [630, 4320, 1100, 4800], "evidence": "Draft control around the western command view. Keep the area visible and open; the box is not a gameplay boundary." }
+  ],
+  "risks": [
+    { "tag": "landform", "action": "add", "evidence": "Review the scarp and dry-wash contrast in the registered separate views; rock and sediment should remain distinct." },
+    { "tag": "weather", "action": "add", "evidence": "Assess the depth and haze of the authored look without claiming a weather scenario or adding fog to the near surface." }
+  ]
+}

@@ -4,6 +4,7 @@
 import { db, ObjType, guestObjects, skirmishFactions, skirmishStation } from '../gamedata.js';
 import { setDonorPortraitClass } from './portraitclass.js';
 import { activeLanguage } from '../language.js';
+import { loadContent } from '../content.js';
 import { factionKey, guestRefs, readDetachment, productName, productCost, openingProducts } from './tacticalroster.js';
 export { factionKey };
 const keys = ['types', 'factions', 'hardpoints'];
@@ -30,14 +31,28 @@ export async function prepareDetachments(setup, { restoring = !!setup.restore } 
   }
   if (key === installed) return;
   const next = { types: new Map(), factions: new Map(), hardpoints: new Map(), text: new Map() };
-  for (const k of kits) install(k, next, !!setup.instant);
+  // Compiled kits cannot reference arbitrary assets from a different mount.
+  // A standalone land detachment from this exact pack can safely reuse its
+  // authored sound events and projectile art through the normal host VFS.
+  const localLand = setup.instant && domain === 'land' && kits.some(k => k.id === db.universalProfile)
+    ? (await loadContent()).mods : [];
+  const mount = localLand.length === 1 && localLand[0].source === 'mounted' ? localLand[0] : null;
+  for (const k of kits) install(k, next, !!setup.instant, mount?.workshop === k.id && mount.packRevision === k.revision);
   for (const k of keys) guestObjects[k] = next[k];
   for (const k of labels) db.text.delete(k);
   for (const [id, text] of next.text) db.text.set(id, text);
   labels = [...next.text.keys()];
   installed = key;
 }
-function install(k, next, instant) {
+const launchMedia = ['SFXEvent_Fire'];
+const shotMedia = [
+  ...launchMedia, 'Land_Model_Name', 'Space_Model_Name', 'Projectile_Custom_Render', 'Projectile_Length', 'Projectile_Width',
+  'Projectile_Texture_Slot', 'Projectile_Laser_Color', 'Projectile_Object_Creation_Particle', 'Projectile_Object_Detonation_Particle',
+  'Projectile_Ground_Detonation_Particle', 'Projectile_Lifetime_Detonation_Particle', 'Projectile_SFXEvent_Detonate',
+  'Projectile_SFXEvent_Detonate_Reduced_By_Armor'
+];
+
+function install(k, next, instant, localMedia) {
   const side = factionKey(k.id, k.faction),
     root = side + '__',
     art = `UXA${k.id}_${k.revision}__`,
@@ -82,6 +97,11 @@ function install(k, next, instant) {
             .join(',')
         );
       else set(t, key, val);
+    }
+    if (localMedia) {
+      const original = db[bucket].get(name.toUpperCase());
+      for (const field of /^Projectile$/i.test(def.tag) ? shotMedia : launchMedia)
+        if (original?.has(field)) set(t, field, original.str(field));
     }
     t.sourceUnit = name;
     if (bucket === 'types') setDonorPortraitClass(t, def.portraitClass);

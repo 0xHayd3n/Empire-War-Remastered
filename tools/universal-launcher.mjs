@@ -13,6 +13,7 @@ const hostFiles = new Map(
   [
     ['/', 'universal-host.html', 'text/html; charset=utf-8'],
     ['/universalhost.js', 'js/universalhost.js', 'text/javascript'],
+    ['/campaign-save-host.js', 'js/campaign-save-host.js', 'text/javascript'],
     ['/socialidentity.js', 'js/socialidentity.js', 'text/javascript'],
     ['/briefing.css', 'briefing.css', 'text/css'],
     ['/art/briefings.svg', 'art/briefings.svg', 'image/svg+xml'],
@@ -93,6 +94,8 @@ export async function serveUniversal(
       const { url, type } = hostFiles.get(req.url);
       return send(200, fs.readFileSync(url), type);
     }
+    if (req.method === 'GET' && req.url === '/api/campaign-save-profiles')
+      return send(200, JSON.stringify(eras().filter(row => row.ready)), 'application/json');
     if (req.method === 'GET' && req.url === '/campaign-orbit.jpg') {
       const bytes = await campaignOrbit();
       return send(bytes ? 200 : 204, bytes, 'image/jpeg');

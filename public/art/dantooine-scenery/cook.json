@@ -1,0 +1,7 @@
+{
+  "pack": "dantooine-scenery",
+  "families": [
+    { "id": "ruin-stone", "asset": "old_stone_wall", "role": "rock", "tileMeters": 2, "levelTangent": true },
+    { "id": "broken-ledge", "asset": "rock_face_03", "role": "rock", "tileMeters": 2.7, "reuse": "tatooine-ground" }
+  ]
+}

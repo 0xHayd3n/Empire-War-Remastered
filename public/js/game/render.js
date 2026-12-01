@@ -1,8 +1,8 @@
 import { viewOptions } from './viewpreferences.js';
 import { spaceBattleLook } from '../battlelook.js';
-import { battlePrefs } from '../battlerealism.js';
+import { battlePrefs, hasBattleAtmosphere } from '../battlerealism.js';
 import { CloseSubject } from './close-subject.js';
-import { planetDisk, bindPlanetDisk } from './planetdisk.js';
+import { planetDisk, bindPlanetDisk, dominantDisk, readPlanetAlbedo } from './planetdisk.js';
 import { bindOrbitProbe, clearOrbitProbes, finishProbe } from './orbitprobe.js';
 import { DestroyerLook } from './destroyer-look.js';
 import { HullShadow } from './hullshadow.js';
@@ -13,10 +13,14 @@ import { SpaceWrecks } from './space-wrecks.js';
 import { releaseTime } from './wreck-skin.js';
 import { loadWreckPhysics } from './rapier-runtime.js';
 import { BlastField } from './blastfield.js';
+import { BattleImpactFx, impactFxOn } from './battle-impact-fx.js';
+import { BattleSmokeVolume } from './battle-smoke-volume.js';
 import { SpaceBackdrop } from './spacebackdrop.js';
 import * as THREE from 'three';
 import { setPlanetEnvironment, setBattleSurface, tacticalPlanetColumn, depthMaterial, lighting, blastLights, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { openFiberOrbit, openFiberRenderer } from '../gpu/renderer-stack.js';
+import { incidentTargetsGL } from './incidentgl.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -27,6 +31,7 @@ import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { gfx, livePlanetAir, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { BattleRenderBudget } from './battle-render-budget.js';
 import { ModelDetail } from './model-detail.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
@@ -637,7 +642,17 @@ const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-p
 export class Renderer {
   static async create(container, spare = null) {
     if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
-    return new Renderer(container, await startGPU());
+    const fiber = await openFiberRenderer(glOptions());
+    return new Renderer(container, fiber ? null : await startGPU(), fiber);
+  }
+
+  async prepareFiberOrbit(calibrated, neighborhood) {
+    if (!this.renderer.isFiberRenderer || this.fiberOrbital) return;
+    try {
+      this.fiberOrbital = await openFiberOrbit(this, { dominantDisk, lighting, incidentTargetsGL, calibrated, neighborhood, readPlanetAlbedo });
+    } catch (error) {
+      console.warn('Takram atmosphere unavailable; retaining the authored sky.', error);
+    }
   }
 
   constructor(container, gpu = null, gl = null) {
@@ -658,14 +673,16 @@ export class Renderer {
     this.bgScene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
     this.rig = new CameraRig(this.camera);
-    this.sprites = new SpriteBatch(6000, glowTex());
+    const glow = glowTex();
+    this.sprites = new SpriteBatch(6000, glow);
+    this.missileHeads = new SpriteBatch(512, glow);
     this.bolts = new BoltBatch(4000, boltTex());
     this.pills = new LaserBatch(4000, false);
     this.kites = new LaserBatch(4000, true);
     this.shotModels = new ShotModels(this.scene);
     this.shotFx = [];
     this.shotStamp = 0;
-    this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
+    this.scene.add(this.sprites.mesh, this.missileHeads.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
@@ -697,7 +714,11 @@ export class Renderer {
 
   dispose(keep = false) {
     this.armorDamage?.clear(); this.armorDamage = null;
+    this.impactFx?.clear(); this.impactFx = null;
+    this.blastSmoke?.dispose(); this.blastSmoke = null;
     this.spaceWrecks?.dispose(); this.spaceWrecks = null;
+    this.fiberOrbital?.dispose(); this.fiberOrbital = null;
+    this.shotModels.disposeCinematic();
     this.modelDetail?.dispose();
     this.planetLight=null;
     this.spaceBackdrop.dispose();
@@ -935,10 +956,18 @@ export class Renderer {
   // A ship off screen still has to be posed and drawn into the shadow map when its shadow can land
   // inside the shadow camera's square; ships farther away cast nothing that can be seen.
   // Squadron fighters cast no shadow: they are small, many and move every step.
+  sampleBattleBudget(real, world, active) {
+    const target = gfx.battleRenderTarget;
+    if (!target && !this.battleBudget) return;
+    (this.battleBudget ||= new BattleRenderBudget()).sample(real, active && target ? Math.min(target, gfx.fpsCap || target) : 0, world.units.length);
+  }
+
+  get shadowBudgetScale() { return this.battleBudget?.shadowScale() ?? 1; }
+
   castsShadowInView(unit) {
     if (!unit.casters || !this.shadowsOn || unit.squad) return false;
     const rig = this.rig,
-      reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
+      reach = shadowHalfExtent(rig.dist) * this.shadowBudgetScale * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
     return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
   }
 
@@ -982,7 +1011,7 @@ export class Renderer {
     lighting.shadowOn.value = 1;
     const rig = this.rig,
       cam = sh.camera,
-      half = shadowHalfExtent(rig.dist),
+      half = shadowHalfExtent(rig.dist) * this.shadowBudgetScale,
       far = half * 4;
     const dir = lighting.sunDir.value;
     cam.left = cam.bottom = -half;
@@ -1075,6 +1104,8 @@ export class Renderer {
     this.planetLight=null;
     this.closeSubject = null;
     this.blastField = null;
+    this.impactFx?.clear(); this.impactFx = null;
+    this.blastSmoke?.dispose(); this.blastSmoke = null;
     this.blasts = null;
     this.hullDamage?.clear();
     if (!env) return;
@@ -1546,6 +1577,8 @@ export class Renderer {
     };
   }
 
+  attachShotFx = (p, look) => this.startShotFx(p, look);
+
   startShotFx(p, look) {
     const scale = p.def._shotModel.scale,
       hs = [];
@@ -1646,7 +1679,15 @@ export class Renderer {
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
     const prefs = battlePrefs(gfx);
-    if (prefs.hullBlastLight || prefs.litPuffs) (this.blastField ||= new BlastField()).emit(x, y, z, size, big);
+    const distant = this.battleBudget?.level && Math.hypot(x - this.rig.x, y - this.rig.y) > Math.max(1300, this.rig.dist * (this.battleBudget.level === 2 ? 0.8 : 1.5));
+    const lit = !distant && (prefs.hullBlastLight || prefs.litPuffs);
+    if (lit) (this.blastField ||= new BlastField()).emit(x, y, z, size, big);
+    if (!distant && impactFxOn(gfx)) (this.impactFx ||= new BattleImpactFx(this.scene)).blast(x, y, z, size * 2.2, {
+      big, field: lit ? null : (this.blastField ||= new BlastField())
+    });
+    if (!distant && gfx.battleSmokeDepth === true && size >= 42) {
+      (this.blastSmoke ||= new BattleSmokeVolume(this.scene)).emit(x, y, z, size * 1.22);
+    }
     if (!prefs.hullBlastLight && extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
@@ -1947,8 +1988,9 @@ export class Renderer {
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
-    const sp = this.sprites;
+    const sp = this.sprites, heads = this.missileHeads;
     sp.begin();
+    heads.begin();
     const ps = this.particles;
     let n = 0;
     for (let i = 0; i < ps.length; i++) {
@@ -2074,15 +2116,17 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = 1 / p.speed;
         const look = this.shotModels.lookOf(p.def);
-        if (p.fxs === null) p.fxs = look && look.proxies.length ? this.startShotFx(p, look) : NO_FX;
-        if (look) {
-          if (look.parts.length) this.shotModels.add(look.parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
-        } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
-          laser(p, inv);
-        } else if (p.missile) {
-          sp.add(p.x, p.y, p.z, 7 + p.width, p.r, p.g, p.b, 1.2);
-          if (Math.random() < dt * 40) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 4, 6, 0.5, p.r * 0.6, p.g * 0.6, p.b * 0.6, 0.6);
-        } else laser(p, inv);
+        this.shotModels.attachFx(p, look, this.attachShotFx);
+        if (look?.parts.length) {
+          this.shotModels.add(look.parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+        } else if (p.missile && !(P._cr > 0)) {
+          // Some mounted missile ALOs supply an exhaust emitter, but no body.
+          // Keep a visible nose even after the trail loads. Intentional invisible
+          // models are not replaced with markers.
+          if (/INVISIBLE/i.test(P._sm)) continue;
+          heads.add(p.x, p.y, p.z, 7 + p.width, p.r, p.g, p.b, 1.2);
+          if (!look && Math.random() < dt * 40) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 4, 6, 0.5, p.r * 0.6, p.g * 0.6, p.b * 0.6, 0.6);
+        } else if (!look) laser(p, inv);
       }
       if (lit && cand.length) {
         cand.sort((a, b) => a.prio - b.prio);
@@ -2255,6 +2299,7 @@ export class Renderer {
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
+    heads.end();
     bolts.end();
     pills.end();
     kites.end();
@@ -2266,6 +2311,10 @@ export class Renderer {
     if (world) this.updateFog(world, dt || 0.016);
     diag.lap('fog');
     for (const sky of this.skydomes) sky.root.position.copy(cam.position);
+    if (this.impactFx) {
+      if (world && !world.attract && impactFxOn(gfx)) this.impactFx.frame(dt || 0, cam, world);
+      else { this.impactFx.clear(); this.impactFx = null; }
+    }
     this.draw(world, this.renderer, dt);
     if (this.blastField) {
       this.blastField.advance(dt);
@@ -2295,13 +2344,36 @@ export class Renderer {
   }
 
   draw(world, r, dt) {
+    const draw = () => {
+      const orbital = this.fiberOrbital;
+      if (orbital && world && !world.attract && r === this.renderer) {
+        try {
+          return orbital.render(world, dt, disk => this.shotModels.drawCinematic(() => this.drawNative(world, r, dt, disk)));
+        } catch (error) {
+          this.fiberOrbital = null;
+          orbital.dispose();
+          r.setRenderTarget(null);
+          console.warn('Takram draw failed; retaining the authored sky.', error);
+        }
+      }
+      return this.drawNative(world, r, dt);
+    };
+    return r.isFiberRenderer ? r.fiberFrame(draw) : draw();
+  }
+
+  drawNative(world, r, dt, orbitDisk) {
     const cam = this.camera;
     r.autoClear = false;
-    const prefs = battlePrefs(gfx), universal = gfx.battleRealism === 'on';
+    const atmosphere = !!world && !world.attract && hasBattleAtmosphere(gfx);
+    const prefs = battlePrefs(gfx, atmosphere), universal = gfx.battleRealism === 'on';
     const look = world ? spaceBattleLook(prefs) : prefs;
     const stage = look.orbitStage || 0;
     this.spaceBackdrop.use(stage === 4);
-    const disk = world && prefs.orbitalLighting === 'bounce' ? planetDisk(this,r,world) : null;
+    const contactLight = !!world && !world.attract && gfx.battleContactLight === true;
+    // Fiber reflects its actual displayed world by default. A null source
+    // explicitly suppresses bounce if the planet has been destroyed.
+    const disk = orbitDisk !== undefined ? orbitDisk :
+      world && (contactLight || prefs.orbitalLighting === 'bounce') ? planetDisk(this,r,world) : null;
     this.separatePlanet=disk?.source.mesh;
     if (stage >= 3) bindOrbitProbe(this, r, lighting, stage === 4);
     if (world && (prefs.destroyerDetail === 'detail' || prefs.destroyerDetail === 'finish'))
@@ -2310,9 +2382,15 @@ export class Renderer {
     const workshop = world && ['finish','orbit'].includes(prefs.destroyerSurface) ? (this.hullWorkshop ||= new HullWorkshop()) : null;
     const surfaces = workshop?.prepare(this,world,r,prefs.destroyerSurface,stage,lighting);
     if (!workshop && this.hullWorkshop?.roster) this.hullWorkshop.clear();
-    setBattleSurface(!!world, look, stage, !!r.hdrPass);
+    const steadyBattle = !!world && !world.attract;
+    setBattleSurface(!!world, look, stage, !!r.hdrPass, prefs, steadyBattle);
     const finish=world && prefs.mapReflections && finishProbe(this,r,stage===4)?.texture;
+    this.blastSmoke?.hide();
     this.updateShadows(world, r);
+    if (this.blastSmoke) {
+      if (world && !world.attract && gfx.battleSmokeDepth === true) this.blastSmoke.frame(dt || 0, cam, world, lighting.sunDir.value);
+      else { this.blastSmoke.dispose(); this.blastSmoke = null; }
+    }
     if (!universal && this.closeSubject) this.closeSubject.last = null;
     const lead = universal && world ? (this.closeSubject ||= new CloseSubject()).pick(world, cam, this.flybySubject) : this.destroyerLook?.lead;
     const close = prefs.closeHullShadows === true && this.shadowsOn && world && lead &&
@@ -2322,10 +2400,14 @@ export class Renderer {
     const post = this.post;
     post.r = r;
     post.battleImage = !!world;
+    post.atmosphere = atmosphere;
+    post.sceneLight = prefs.sceneLight;
+    post.steadyBattle = steadyBattle;
     post.fleetBattle = post.spaceBattle = !!world;
     post.closeNear = !!(world && lead);
     post.glare = world ? look.lensStreaks : 0;
     post.contact = world ? (universal ? prefs.contactShade : look.contactShade) : 0;
+    post.contactSun = contactLight && this.shadowsOn ? lighting.sunDir.value : null;
     useGrade(post, !!world && extraFxOn());
     const offscreen = post.begin();
     r.clear();
@@ -2360,8 +2442,9 @@ export class Renderer {
       workshop?.bindLoose(batch ? this.instances : null);
       gpuEnv.refitOrbit = !!workshop?.probe?.texture;
       // Scope incident light to the tactical scene, never the sky, environment probes or HUD.
-      if (world && prefs.litPuffs) lighting.receiverMode.value.x = prefs.hullBlastLight ? 1 : 2;
-      if (world && this.blastField && (prefs.hullBlastLight || prefs.litPuffs)) this.blastField.bind(blastLights, world, cam);
+      const impacts = world && !world.attract && impactFxOn(gfx);
+      if (world && (prefs.litPuffs || impacts)) lighting.receiverMode.value.x = prefs.hullBlastLight || impacts ? 1 : 2;
+      if (world && this.blastField && (prefs.hullBlastLight || prefs.litPuffs || impacts)) this.blastField.bind(blastLights, world, cam);
       if (disk) bindPlanetDisk(disk,lighting);
       const color = () => close ? this.closeShadow.renderScene(r,this.scene,cam,lighting) : r.render(this.scene,cam);
       if (detail && this.instances?.fleetLod !== false) {

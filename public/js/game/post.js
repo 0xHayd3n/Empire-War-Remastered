@@ -6,12 +6,12 @@ import { loadTexture } from '../dds.js';
 import { gfx } from '../gfx.js';
 import { strength } from '../battlelook.js';
 import { spatialFragment } from '../spatialupscale.js';
-import { battleScale, imagePostNeeded, cubicShader, nativeSharpen, upscaleMethod, postVertex as VERT } from '../imagesampling.js';
+import { battleScale, imagePostNeeded, cubicShader, nativeSharpen, steadyBattleDensity, upscaleMethod, postVertex as VERT } from '../imagesampling.js';
 import { closeEdgeDensity, CLOSE_RESOLVE } from '../closeedges.js';
 import { fleetSampleRatio } from '../fleetcoverage.js';
 import { battlePrefs } from '../battlerealism.js';
 import { canMixLight, incidentTargetsGL } from './incidentgl.js';
-import { displayEnergy, energyBloom } from '../sceneenergy.js';
+import { atmosphereDisplay, displayEnergy, energyBloom } from '../sceneenergy.js';
 import { contactGLSL } from './contactshade.js';
 
 const BLOOM_CUTOFF = 0.9,
@@ -65,8 +65,9 @@ void main() {
 
 const COMBINE = `
 uniform sampler2D scene, glow, heat, streak;
-uniform float glare, edges, displayLight;
+uniform float glare, edges, displayLight, atmosphere;
 ${displayEnergy(false)}
+${atmosphereDisplay(false)}
 uniform vec2 texel;
 uniform float bloom, haze; varying vec2 vUv;
 #ifdef CONTACT_SHADE
@@ -98,7 +99,9 @@ void main() {
   if (displayLight>0.0) c+=texture2D(glow,vUv).rgb * bloom * 0.15;
   else if (bloom > 0.0) { vec3 g = clamp(texture2D(glow, vUv).rgb * bloom, 0.0, 1.0); c = clamp(c, 0.0, 1.0); c += g * (1.0 - c); }
   if (glare > 0.0) c += texture2D(streak, vUv).rgb * glare * vec3(0.72,0.87,1.0);
-  if(displayLight>0.0) c=orbitEncode(displayLight>1.5 ? c : orbitShoulder(c));
+  if (displayLight>1.5) c=orbitEncode(c);
+  else if (displayLight>0.0) c=orbitEncode(atmosphere>0.0 ? atmosphericSDR(c,1.0) : orbitShoulder(c));
+  else if (atmosphere>0.0) c=orbitEncode(atmosphericSDR(orbitDecode(clamp(c,0.0,1.0)),0.52));
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -109,6 +112,9 @@ export class PostFX {
     this.heat = false;
     this.glare = 0;
     this.contact = 0;
+    this.contactSun = null;
+    this.contactDirection = new THREE.Vector3();
+    this.atmosphere = false;
     this.contactMats = [];
     this.battleImage = true;
     this.flare = false;
@@ -129,11 +135,13 @@ export class PostFX {
     this.closeDensity = 1;
     this.fleetBattle = false;
     this.fleetDensity = 1;
+    this.steadyDensity = 1;
     this.mClose = mat(CLOSE_RESOLVE,{map:{value:null},sourceSpan:{value:new THREE.Vector2()}});
     this.mUpscale = mat(UPSCALE, { map: { value: null }, upscaleBlend: { value: 0 } });
     this.mCombine = mat(COMBINE, {
       edges: { value: 1 },
       displayLight: { value: 0 },
+      atmosphere: { value: 0 },
       glare: { value: 0 },
       streak: { value: null },
       texel: { value: new THREE.Vector2() },
@@ -150,10 +158,10 @@ export class PostFX {
   }
 
   get baseActive() {
-    return this.incident || this.bloom || this.heat || !!this.finish || strength(this.glare) > 0 || strength(this.contact) > 0 || (this.battleImage && imagePostNeeded(gfx));
+    return this.incident || (this.atmosphere && !this.r.hdrPass) || this.bloom || this.heat || !!this.finish || strength(this.glare) > 0 || (!!this.contactSun || strength(this.contact) > 0) || (this.battleImage && imagePostNeeded(gfx));
   }
 
-  get sceneDensity() { return Math.max(this.closeDensity, this.fleetDensity); }
+  get sceneDensity() { return Math.max(this.closeDensity, this.fleetDensity, this.steadyDensity); }
   get active() { return this.baseActive || this.sceneDensity > 1; }
 
   dropTarget(t) {
@@ -172,7 +180,7 @@ export class PostFX {
 
   ensureTargets() {
     const samples = gfx.aa !== false ? SCENE_SAMPLES : 0;
-    const contact = strength(this.contact) > 0;
+    const contact = !!this.contactSun || strength(this.contact) > 0;
     const scale = this.battleImage ? battleScale(gfx) : 1;
     const needInput = scale < 1 || (this.battleImage && nativeSharpen(gfx));
     if (this.targets && (this.incident !== !!this.targets.scene.texture.userData.incidentScene || needInput !== !!this.targets.upInput || this.inputScale !== scale || this.targets.scene.samples !== samples || !!this.targets.scene.depthTexture !== contact)) this.resize(this.w, this.h);
@@ -220,11 +228,13 @@ export class PostFX {
     const limit = this.r.device?.limits.maxTextureDimension2D ?? this.r.capabilities?.maxTextureSize;
     const webgl = !!this.r.isWebGLRenderer || this.r.isMirror && !this.r.webgpu;
     const prefs = battlePrefs(gfx);
-    this.incident=!!(this.spaceBattle && prefs.sceneLight && canMixLight(this.r));
+    const linearSpace = this.spaceBattle && (this.sceneLight ?? prefs.sceneLight);
+    this.incident = !!((this.linearLand || linearSpace) && canMixLight(this.r));
     if (this.incident) incidentTargetsGL(this.r);
     else if(this.targets?.scene.texture.userData.incidentScene)this.resize(this.w,this.h);
     this.closeDensity = closeEdgeDensity(this.battleImage && this.closeNear, prefs, w, h, limit, webgl);
     this.fleetDensity = this.fleetBattle ? fleetSampleRatio(prefs, w, h, limit, webgl) : 1;
+    this.steadyDensity = this.steadyBattle ? steadyBattleDensity(prefs, w, h, limit, webgl) : 1;
     if (!this.active) {
       if (this.targets?.upInput || this.targets?.resolved) this.resize(this.w, this.h);
       return false;
@@ -246,7 +256,7 @@ export class PostFX {
     if(t.resolved){
       this.mClose.uniforms.map.value=t.scene.texture;
       // Slightly wider, positive footprint for thin fleet silhouettes. Close-ups retain the exact one-pixel box.
-      const width = this.fleetDensity > 1 && this.closeDensity <= 1 ? 1.25 : 1;
+      const width = this.closeDensity > 1 ? 1 : this.fleetDensity > 1 ? 1.25 : this.steadyDensity > 1 ? 1.12 : 1;
       this.mClose.uniforms.sourceSpan.value.set(width*t.scene.width/source.width,width*t.scene.height/source.height);
       // With no effects, resolve straight to the canvas; no extra copy or implicit FXAA.
       const effects=this.baseActive;
@@ -286,6 +296,7 @@ export class PostFX {
     const u = this.mCombine.uniforms;
     u.edges.value = !this.battleImage || gfx.postAA === 'fxaa' || (gfx.postAA !== 'off' && gfx.aa !== false) ? 1 : 0;
     u.displayLight.value=this.incident ? (r.hdrPass ? 2 : 1) : 0;
+    u.atmosphere.value = this.atmosphere && !r.hdrPass ? 1 : 0;
     u.glare.value = glare;
     u.streak.value = glare ? t.streak.texture : null;
     u.scene.value = source.texture;
@@ -299,7 +310,8 @@ export class PostFX {
       const ms = t.scene.samples > 1 ? 1 : 0;
       combine = this.contactMats[ms] ||= new THREE.ShaderMaterial({
         vertexShader: VERT, fragmentShader: COMBINE, defines: { CONTACT_SHADE: 1, CONTACT_MS: ms },
-        uniforms: { ...u, contactDepth: { value: null }, contactSurface: { value: null }, terrainContactMask: { value: 0 }, contactMaxSpan: { value: 28 }, contactParams: { value: new THREE.Vector4() }, waterPlane: { value: new THREE.Vector4() } }, depthTest:false, depthWrite:false
+        uniforms: { ...u, contactDepth: { value: null }, contactSurface: { value: null }, terrainContactMask: { value: 0 }, contactMaxSpan: { value: 28 }, contactParams: { value: new THREE.Vector4() }, waterPlane: { value: new THREE.Vector4() },
+          contactLens: { value: new THREE.Vector4() }, contactSun: { value: new THREE.Vector4() } }, depthTest:false, depthWrite:false
       });
       combine.uniforms.contactDepth.value = t.scene.depthTexture;
       // Use the original scene's coverage, not the graded or downsampled output.
@@ -318,7 +330,13 @@ export class PostFX {
       // Contact modulates the combined colour here, not just its ambient component.
       // Keep the compact crease subtle rather than drawing a black contour on lit rocks.
       const contactGain = strength(this.contact) * (this.compactGroundContact ? 0.4 : 1);
-      combine.uniforms.contactParams.value.set(camera.near,camera.far,2/camera.projectionMatrix.elements[5],contactGain);
+      combine.uniforms.contactParams.value.set(camera.near,camera.far,2/proj[5],contactGain);
+      combine.uniforms.contactLens.value.set(proj[0], proj[5], proj[8], proj[9]);
+      const sun = combine.uniforms.contactSun.value;
+      if (this.contactSun) {
+        const eye = this.contactDirection.copy(this.contactSun).transformDirection(camera.matrixWorldInverse);
+        sun.set(eye.x, eye.y, eye.z, this.spaceBattle ? 64 : 16);
+      } else sun.w = 0;
     }
     if (this.finish && t.mid) {
       this.pass(combine, t.mid);

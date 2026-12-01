@@ -1,0 +1,79 @@
+{
+  "old_stone_wall": {
+    "page": "https://polyhaven.com/a/old_stone_wall",
+    "license": "https://polyhaven.com/license",
+    "api": "https://api.polyhaven.com/files/old_stone_wall",
+    "authors": [
+      "Charlotte Baglioni"
+    ],
+    "dimensionsMm": [
+      2000,
+      2000
+    ],
+    "inputs": {
+      "color": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/old_stone_wall/old_stone_wall_diff_2k.jpg",
+        "size": 3603324,
+        "md5": "139dbf185244e9db6c211e2e87d234c1",
+        "sha256": "97b705f9f5acb69890e734cd60d52294d926623dff681572acb37cc52b385801"
+      },
+      "normal": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/old_stone_wall/old_stone_wall_nor_gl_2k.jpg",
+        "size": 4329690,
+        "md5": "3ed463bbf1bc272affa62876087cf0a0",
+        "sha256": "962f9ab9966a8c2b077f348f95fb7da6da3baec9cf3d91b5b33c5e273d123e4b"
+      },
+      "roughness": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/old_stone_wall/old_stone_wall_rough_2k.jpg",
+        "size": 1044808,
+        "md5": "8dca847e17ae3bc9e0bd6f269780f299",
+        "sha256": "5bfe7835424446421f352132be3e9bc46638e79100c4444f273a4eb4cf90607c"
+      },
+      "height": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/old_stone_wall/old_stone_wall_disp_2k.png",
+        "size": 6063316,
+        "md5": "997f71290a23bbfe8c0e3dd6f68e50df",
+        "sha256": "4ae0b874c23fbe454672dc885b724e3d629624be114fa36ab30632fa71eeaf6f"
+      }
+    }
+  },
+  "rock_face_03": {
+    "page": "https://polyhaven.com/a/rock_face_03",
+    "license": "https://polyhaven.com/license",
+    "api": "https://api.polyhaven.com/files/rock_face_03",
+    "authors": [
+      "Dario Barresi",
+      "Rico Cilliers"
+    ],
+    "dimensionsMm": [
+      2699.9995708465576,
+      2699.9995708465576
+    ],
+    "inputs": {
+      "color": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_diff_2k.jpg",
+        "size": 3814362,
+        "md5": "657add9e8a8dffaeed19bdfc58078b59",
+        "sha256": "644ee79df7ffbf5f6afc330b64dd3f33794bab8820915fe61ffe0c88ecfd7ece"
+      },
+      "normal": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_nor_gl_2k.jpg",
+        "size": 4473242,
+        "md5": "279b33e71ae6275cafa24e6597024c98",
+        "sha256": "a498cef4ba6191f6959b6d03fb835263c77271948264a289af24497ab7111dec"
+      },
+      "roughness": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_rough_2k.jpg",
+        "size": 2601552,
+        "md5": "8895a8b199487fd6cfeed2fed1fb39b4",
+        "sha256": "9ca3e9e196685f702328f24d66f039b72f5330fc35cf2a2c265cfa50a7916301"
+      },
+      "height": {
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/png/2k/rock_face_03/rock_face_03_disp_2k.png",
+        "size": 6047229,
+        "md5": "f73349643abeff648141626a3471c1b6",
+        "sha256": "3cb398fc7e958c4a1c05428dbdb124da70ac5c62dab0820c1fada48065370d2b"
+      }
+    }
+  }
+}

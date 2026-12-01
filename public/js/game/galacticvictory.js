@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
 import { checkPrison, heldForRescue, rescueDeath } from './universalrescue.js';
 import { scheduleHeroRespawn, stepHeroRespawns } from './galacticherorespawn.js';
+import { stepFrontier } from './frontiermission.js';
 const key = x => String(x || '').toUpperCase();
 export const GALACTIC_VICTORIES = [
   'Galactic_All_Planets_Controlled',
@@ -110,7 +111,7 @@ export class GalacticVictory {
     return !!name && key(name) !== 'HUMAN';
   }
   declareCondition(type, owner, frames = 30, suppressNotice = false) {
-    if (this.winner || !this.registered(type, owner)) return false;
+    if (this.game.galaxy.universalRules?.frontier || this.winner || !this.registered(type, owner)) return false;
     this.winner = { type, player: this.registered(type, owner).player, frames, suppressNotice };
     if (type >= 11 && type <= 22) this.game.story?.signal('STORY_VICTORY', this.winner.player);
     return true;
@@ -309,6 +310,14 @@ export class GalacticVictory {
     this.lastFrame = frame;
     if (this.game.galaxy.universalRules?.rescue?.state === 'captive') checkPrison(this.game);
     stepHeroRespawns(this.game);
+    if (g.universalRules?.frontier) {
+      const player = stepFrontier(g);
+      if (player && !this.finished) {
+        this.finished = true;
+        this.game.endCampaign?.({ type: 16, player });
+      }
+      return;
+    }
     for (const p of g.players)
       if (this.credits.get(p.faction) !== p.credits) {
         this.credits.set(p.faction, p.credits);

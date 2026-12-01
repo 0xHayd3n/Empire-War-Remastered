@@ -1,0 +1,11 @@
+{
+  "job": "03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+  "map": "_MP_LAND_GEONOSIS.TED",
+  "edition": "foc",
+  "order": [],
+  "mode": "instant",
+  "stamp": "e12cbf8236a089b6c6bec84621ef14e8988a807f7dccff4d0f44b7f6b4c5c328",
+  "question": "Can you spot the squad on the dry flats and separate the scarp from traversable ground as haze and camera scale change the view?",
+  "stops": ["squad", "command", "scarp", "landmark", "reverse", "return"],
+  "between": 2
+}

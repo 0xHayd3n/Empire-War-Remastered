@@ -254,7 +254,12 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     draw();
   };
 
-  const groundPicks = foes().map((f,i)=>{const source=sources&&saved.groundSources?.[i];return source?{faction:sources.resolve('land',source)||'Unavailable',source,company:typeof saved.groundCompanies?.[i]==='string'?saved.groundCompanies[i]:''}:{faction:f};});
+  const groundPicks = foes().map((f, i) => {
+    const source = sources && saved.groundSources?.[i];
+    if (source) return { faction: sources.resolve('land', source) || 'Unavailable', source, company: typeof saved.groundCompanies?.[i] === 'string' ? saved.groundCompanies[i] : '' };
+    const faction = sources?.localGround(f) || f;
+    return { faction, loadOnLand: sources?.guest('land', faction) };
+  });
   if(sources)await Promise.all(groundPicks.filter(p=>p.source).map(async p=>{try{await sources.load('land',p.faction)}catch(e){p.problem=e.message;}}));
   const groundArmy = p => sources?.guest?.('land',p.faction) ? sources.ground(p.faction,p.company) : groundForces(p.faction);
   const blocked = list => list.find(p=>p.pending || p.problem);
@@ -264,7 +269,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     // Native-only editing keeps the existing prune-on-change behavior.
     const startingKit = domain === 'space' && !c.home;
     if(startingKit)p.army=[];
-    if(domain==='land')p.company='';
+    if(domain==='land'){p.company='';p.loadOnLand=false;}
     draw();
     try {await sources.load(domain,value); if(p.pending!==token||ended)return;
       if(domain==='space'){
@@ -1310,6 +1315,11 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
   if (board) atlas = battlefieldAtlas(board,{files:{space:maps.filter(m=>!isDynamic(m)),land:landMaps},onPlanet:()=>tabs.select(0),change:info=>{
     battle=info;
     if(info.domain==='space' && info.file) st.mapFile=info.file;
+    if (info.domain === 'land' && info.file) for (const pick of groundPicks) {
+      if (!pick.loadOnLand) continue;
+      pick.loadOnLand = false;
+      void choose(pick, 'land', pick.faction);
+    }
     draw();
   }});
   draw();

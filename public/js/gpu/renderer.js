@@ -5,6 +5,7 @@ import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
 import { gfx, isGameCanvas, markHDROutput } from '../gfx.js';
 import { configureExtended, createHDRPass, hdrDisplay } from '../hdr.js';
+import { terrainIndexRangesEnabled, terrainIndexSpans } from './terrain-index-ranges.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
@@ -216,6 +217,7 @@ export class GPURenderer {
     this.target = null;
     this.losses = 0;
     this.lost = false;
+    this.terrainIndexRanges = terrainIndexRangesEnabled;
     this.init(device);
   }
 
@@ -1004,6 +1006,9 @@ export class GPURenderer {
     f[o+347]=L.landProbeOn?.value||0;
     if(L.canopyView)L.canopyView.value.toArray(f,o+348);else f.fill(0,o+348,o+352);
     f[o+352] = L.sceneryWet?.value || 0;
+    f[o+353] = L.fieldAtmosphere?.value || 0;
+    f[o+354] = L.materialResponse?.value || 0;
+    if(L.canopyCenter)L.canopyCenter.value.toArray(f,o+356);else f.fill(0,o+356,o+358);
     out.cloudTex=f[o+330]>0?L.fieldCloud?.value:null;out.cloud=this.texture(out.cloudTex,'2d');
     const probe=f[o+334], useSoil=f[o+331]>0 || probe<0;
     out.soil=this.texture(useSoil?L.fieldSoil?.value:null,'2d');out.sky=this.texture(probe!==0?L.fieldSky?.value:null,'2d');
@@ -1846,6 +1851,12 @@ export class GPURenderer {
         };
         this.instBufs.set(index, b);
       }
+      const spans = this.terrainIndexRanges && terrainIndexSpans(index, b);
+      if (spans) {
+        for (const [from, to] of spans) this.device.queue.writeBuffer(b.buffer, from, arr.buffer, arr.byteOffset + from, to - from);
+        b.version = index.version;
+        return b;
+      }
       const src = u32 || arr instanceof Uint16Array ? arr : Uint32Array.from(arr);
       if (!(u32 || arr instanceof Uint16Array)) b.format = 'uint32';
       const data =
@@ -1857,6 +1868,7 @@ export class GPURenderer {
             })()
           : src;
       this.device.queue.writeBuffer(b.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
+      b.array = arr;
       b.version = index.version;
     }
     return b;

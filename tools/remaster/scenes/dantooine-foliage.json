@@ -1,0 +1,10 @@
+{
+  "job":"5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "map":"_MP_LAND_DANTOOINE.TED",
+  "stamp":"8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "sites":[
+    {"id":"ruin-shelter","role":"rich","camera":[2538,2190,-1.45],"grid":[2390,2040,14,14,20],"anchor":[2620,2115],"reference":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590","basis":"A weathered, sheltered bench can carry short grass and occasional low crowns. Leave actual crossing and exposed edges unplanted.","targets":{"canopy":"Sparse anchors, not a continuous tree line.","understory":"No new dry shrub mat on this crossing.","ground-cover":"Short sward in connected patches with worn and exposed gaps."}},
+    {"id":"open-muster","role":"open","camera":[1430,1260,-1.50],"grid":[1250,1080,18,18,20],"reference":"0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8","basis":"Preserve sight lines and formation space; compare the adjacent shoulder separately rather than filling the gap.","targets":{"canopy":"No added crowns in the muster.","understory":"No added upright cover.","ground-cover":"Open assembly ground; do not fill it with a second grass field."}},
+    {"id":"inlet-margin","role":"wet-edge","camera":[4875,2190,-1.43],"grid":[4675,1990,20,20,20],"reference":"3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61","basis":"Moisture, not repeated shore decoration, explains the rise in plant height at the inlet.","targets":{"canopy":"Keep the inlet open; no new canopy band.","understory":"Localized reed groups on soft banks; interrupt with clear approaches.","ground-cover":"Short grass on viable land above the reed margin."}}
+  ]
+}

@@ -1154,10 +1154,11 @@ function start(world, q, st, c, tgt) {
           my = tgt.y + Math.sin(a) * ring;
         lay(world, mine, mx, my, side, u => {
           {
+            if (world.tacticalDoctrine) { u.proximityMine = true; u.mineTriggerRadius = trigger; }
             let armed = false;
             effect(world, () => {
               if (u.dead) {
-                blast(world, P, u.x, u.y, side);
+                if (!u.mineDisarmed) blast(world, P, u.x, u.y, side);
                 return true;
               }
               if (!armed) {

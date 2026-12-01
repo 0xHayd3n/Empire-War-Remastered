@@ -1,0 +1,11 @@
+{
+  "job":"5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "map":"_MP_LAND_DANTOOINE.TED",
+  "stamp":"8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "views":[
+    {"id":"field-near","role":"turf","camera":[2550,2130,240,1.02,-1.45],"patch":[2494,2074,112],"note":"Ruin-bench shoulder. Read blades below the shallow slope and keep the crossing bare."},
+    {"id":"field-turn","role":"turf","camera":[2550,2130,274,0.91,-0.62],"patch":[2494,2074,112],"note":"The same ground after a turn at mid zoom; watch wind highlights, roots and shadows."},
+    {"id":"field-command","role":"turf","camera":[2550,2130,525,0.97,-2.10],"patch":[2494,2074,112],"note":"Same shoulder with the far blade silhouette; look for patches and repeats at command height."},
+    {"id":"muster-shoulder","role":"control","camera":[1090,1570,270,0.86,-1.50],"patch":[1034,1514,112],"note":"A sparse contrast: the open lane should remain clear. Inspect worn, shaded and bare patches without assuming all gaps are defects."}
+  ]
+}

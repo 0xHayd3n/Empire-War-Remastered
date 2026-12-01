@@ -3,17 +3,30 @@ const { chromium } = require('playwright-core'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
-  assert = require('node:assert/strict');
+  assert = require('node:assert/strict'),
+  { createHash } = require('node:crypto');
 const startFleet = require('./mounted-space-roster.cjs'),
-  gl = process.env.LOOK_BACKEND === 'webgl';
+  gl = process.env.LOOK_BACKEND === 'webgl',
+  deep = process.env.LOOK_DEEP === '1',
+  mod = process.env.LOOK_HULL_MODULE && fs.readFileSync(process.env.LOOK_HULL_MODULE);
 (async () => {
   const out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), 'universal-hull-surfaces'), gl ? 'webgl' : 'webgpu');
   fs.mkdirSync(out, { recursive: true });
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
   try {
-    const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
+    const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce', serviceWorkers: 'block' }),
       errors = [];
     p.setDefaultTimeout(90000);
+    let substitutions = 0;
+    // Pin just the shader module, leaving the mounted game, art and renderer untouched.
+    if (mod)
+      await p.route(
+        url => url.hostname === '127.0.0.1' && url.pathname === '/js/hullfinish.js',
+        route => {
+          substitutions++;
+          return route.fulfill({ contentType: 'text/javascript', body: mod });
+        }
+      );
     p.on('pageerror', e => {
       errors.push(e.message);
       console.error(e.message);
@@ -52,6 +65,7 @@ const startFleet = require('./mounted-space-roster.cjs'),
     await p.reload();
     await settings();
     assert.equal(await select.inputValue(), 'orbit');
+    if (deep) await s.getByLabel('Space battle look').selectOption('deep-space');
     await s.getByRole('button', { name: 'Back', exact: true }).click();
     await startFleet(f);
     const { report, images } = await body.evaluate(async (_, gl) => {
@@ -80,7 +94,15 @@ const startFleet = require('./mounted-space-roster.cjs'),
           'Unsupported paint ' + JSON.stringify({ flags: hull.material.defines, source: hull.material.uniforms.map.value?.name })
         );
       const orig = hull.material,
-        report = { roster: g.setup.instant.armies.map(a => a.length), backend: gl ? 'webgl' : 'webgpu', views: [], planets: 0 },
+        report = {
+          roster: g.setup.instant.armies.map(a => a.length),
+          backend: gl ? 'webgl' : 'webgpu',
+          resolution: [W, H],
+          map: g.setup.mapFile,
+          spaceLook: gfx.spacePresentation,
+          views: [],
+          planets: 0
+        },
         images = {};
       for (const scene of [r.bgScene, r.scene])
         scene.traverseVisible(m => {
@@ -109,7 +131,12 @@ const startFleet = require('./mounted-space-roster.cjs'),
         await r.orbitProbe?.ready;
         await r.hullWorkshop?.probe?.ready;
         r.draw(w, R, 0);
-        if (gpu) await gpu.settle();
+        if (gpu) {
+          // A ready pipeline can still need one draw to populate the shadow/post targets.
+          await gpu.settle();
+          r.draw(w, R, 0);
+          await gpu.settle();
+        }
         const next = gpu?.readNext();
         r.draw(w, R, 0);
         if (hull.material !== orig) throw Error('Leaked hull material');
@@ -184,19 +211,24 @@ const startFleet = require('./mounted-space-roster.cjs'),
       for (const key of ['stock', 'orbit', 'orbit', 'stock']) {
         gfx.destroyerSurface = key;
         let prev;
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 80; i++) {
           const t = await tick();
-          if (i >= 8) samples[key].push(t - prev);
+          if (i >= 16) samples[key].push(t - prev);
           prev = t;
           r.rig.yaw += 0.001;
         }
       }
       for (const [k, a] of Object.entries(samples)) {
         a.sort((x, y) => x - y);
-        report[k] = { median: a[Math.floor(a.length / 2)], p95: a[Math.ceil(0.95 * a.length) - 1] };
+        report[k] = { samples: a.length, median: a[Math.floor(a.length / 2)], p95: a[Math.ceil(0.95 * a.length) - 1] };
       }
       return { report, images };
     }, gl);
+    if (deep) assert.equal(report.spaceLook, 'deep-space');
+    if (mod) {
+      assert(substitutions > 0, 'Expected the mounted game to import the pinned shader module');
+      report.shaderSHA256 = createHash('sha256').update(mod).digest('hex');
+    }
     console.log(JSON.stringify(report), out);
     fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
     for (const [k, a] of Object.entries(images)) fs.writeFileSync(path.join(out, k + '.png'), Buffer.from(a, 'base64'));

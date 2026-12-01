@@ -23,6 +23,8 @@ import { stagingInvite } from './staginginvite.js';
 import { playlistKey, searchRelay } from './playlistrelay.js';
 import { lobbyRecord, rankedFinish } from './matchrank.js';
 import { optionBoxes, offersRandomEvents } from './campaignsettings.js';
+import { expansion } from '../edition.js';
+import { coopArrivalMap, splitArrivalSeats } from './coop-arrival.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);
@@ -1293,7 +1295,10 @@ async function openStaging(args) {
     if (!menuEntry() || st.save) return;
     for (const s of slots) if (s.kind === 'human' && lead()) s.faction = lead();
   };
+  const coopOffered = () => kind === 'lan' && !rules && !st.save && st.type === 'space' && expansion() &&
+    document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock' && st.mapFile?.toUpperCase() === coopArrivalMap;
   const publish = () => {
+    if (!coopOffered()) delete st.reserveHandoff;
     if (manyTeams() && !isDynamic(st.mapFile)) {
       st.mapFile = dynamicMaps()[1];
       fillMaps();
@@ -1919,7 +1924,7 @@ async function openStaging(args) {
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (!host || rules) return;
     if (campaign()) await campaignOptions(st, campaignOf(st.mapFile)?.campaign);
-    else await advancedOptions(st);
+    else await advancedOptions(st, false, coopOffered());
     unready();
     publish();
   });
@@ -2060,6 +2065,14 @@ async function openStaging(args) {
       ),
       ...(watchers.length ? { spectators: watchers.map(s => s.peer), spectatorNames: watchers.map(s => s.name) } : {})
     };
+    if (st.reserveHandoff && coopOffered()) {
+      const shared = !watchers.length && splitArrivalSeats(setup.players, setup.teamFactions);
+      if (!shared) {
+        note.textContent = 'Co-op reserve handoff needs two players on the same Rebel or Empire team, and one opposing computer player.';
+        return;
+      }
+      Object.assign(setup, shared, { spaceWorker: false });
+    }
     if (rules) {
       setup.variant = rules.id;
       setup.ladder = args.ladder;

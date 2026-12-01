@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { engineerTarget } from './tactical-support.js';
+import { pickupPair } from './transport-pickup.js';
+import { TacticalDesk, localTactical } from './tactical-desk.js';
+import { drawTacticalLayers } from './tactical-map-layers.js';
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { CommandBar } from './hud.js';
@@ -17,7 +21,7 @@ import {
 } from './landbase.js';
 import { CELL } from './terrain.js';
 import { contactSymbol } from './radarcontacts.js';
-import { viewOptions as prefs } from './viewpreferences.js';
+import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { Radar } from './radar.js';
 import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
@@ -285,6 +289,59 @@ export class LandUI {
     $('hud').classList.remove('hidden');
     document.body.classList.add('original-hud');
     this.bar = new CommandBar(host, this, assets, 'land');
+    if (game.previewGroundRoute) {
+      const label = document.createElement('label');
+      this.routePreview = document.createElement('input');
+      this.routePreview.type = 'checkbox';
+      label.className = 'land-route-preview';
+      label.append(this.routePreview, ' Ground route preview');
+      $('hud').append(label);
+      this.tacticalUtility = document.createElement('div');
+      this.tacticalUtility.className = 'land-tactical-utility';
+      const create = (label, run) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = run;
+        this.tacticalUtility.append(b); return b;
+      };
+      this.firePreviewButton = create('Mark aim point', () => {
+        if (game.firePreviewAim) { game.firePreviewAim = null; game.mapIntent = null; }
+        else { game.mapIntent = 'fire-preview'; game.say('Click an aim point, then hover a proposed firing position with a vehicle selected.'); }
+      });
+      this.pickupButton = create('Plan transport pickup', () => {
+        if (w.pickup) this.command({ c: 'cancel-pickup' });
+        else { game.mapIntent = 'pickup'; game.say('Click a rendezvous point; both units move there before boarding.'); }
+      });
+      $('hud').append(this.tacticalUtility);
+      if (localTactical(game)) this.tacticalDesk = new TacticalDesk(this, $('hud'), { land: true });
+    }
+    if (w.tacticalDoctrine) {
+      this.doctrine = document.createElement('details');
+      this.doctrine.className = 'land-doctrine';
+      const summary = document.createElement('summary'); summary.textContent = 'Ground field orders';
+      this.doctrine.append(summary);
+      const field = (label, kind, hint) => {
+        const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+        button.dataset.swrTip = hint;
+        button.onclick = () => {
+          if (kind === 'dismount') this.command({ c: 'doctrine', kind, u: this.selection.map(q => q.id) });
+          else { game.mapIntent = `doctrine:${kind}`; game.say(hint); }
+        };
+        this.doctrine.append(button);
+      };
+      field('Suppress infantry', 'suppress', 'Select armed infantry, then click visible enemy infantry. Hits slow their movement.');
+      field('Lay smoke screen', 'smoke', 'Select infantry and click a nearby point. Smoke reduces direct damage for ten seconds.');
+      field('Establish aid station', 'aid', 'Select infantry and click a friendly capture point. The point must be uncontested.');
+      field('Clear proximity mine', 'clear', 'Select infantry and click a visible mine while within clearance range, but outside its trigger area.');
+      field('Toggle emergency dismount', 'dismount', 'Select an occupied transport. When armed, troops exit at 45% hull if the way is clear.');
+      $('hud').append(this.doctrine);
+    }
+    if (w.fieldEngineers) {
+      this.repairButton = document.createElement('button');
+      this.repairButton.type = 'button';
+      this.repairButton.className = 'field-repair';
+      this.repairButton.dataset.swrTip = 'Select infantry beside a damaged friendly vehicle, out of combat.';
+      this.repairButton.onclick = () => this.command({ c: 'field-repair', u: this.selection.map(q => q.id) });
+      $('hud').append(this.repairButton);
+    }
     {
       const tips = (this.bar.comp('b_special_weapon')?.all('Tooltip_Text') || [])
         .map(n => n.text.trim())
@@ -519,6 +576,10 @@ export class LandUI {
     this.game.command({ c: 'garrison', u: m.map(q => q.id), t: host.squad.id });
     return true;
   }
+  canBoardPreview(q, host) {
+    return canGarrison(this.world, q, host);
+  }
+
   canEnter(host) {
     return !!host && !host.dead && host.slots > 0 && this.movers().some(q => q !== host.squad && canGarrison(this.world, q, host));
   }
@@ -618,6 +679,23 @@ export class LandUI {
       } else if (this.bribeTip) this.bribeTip.hidden = true;
     }
     this.bar.refresh();
+    this.tacticalDesk?.update();
+    if (this.tacticalUtility) {
+      this.tacticalUtility.hidden = g.over || g.menus.open || g.cine?.on;
+      const w = this.world;
+      const label = w.pickup ? 'Cancel pickup' : 'Plan transport pickup';
+      if (this.pickupButton.textContent !== label) this.pickupButton.textContent = label;
+      this.pickupButton.disabled = !w.pickup && !pickupPair(g, sel);
+      const aim = g.firePreviewAim ? 'Clear aim point' : 'Mark aim point';
+      if (this.firePreviewButton.textContent !== aim) this.firePreviewButton.textContent = aim;
+    }
+    if (this.doctrine) this.doctrine.hidden = g.over || g.menus.open || !!g.cine?.on;
+    if (this.repairButton) {
+      const used = this.world.fieldRepairSpent;
+      this.repairButton.textContent = used ? 'Field repair used' : 'Field repair · 1 charge';
+      this.repairButton.disabled = used || !engineerTarget(this.world, this.me, sel);
+      this.repairButton.hidden = g.over || g.menus.open || g.cine?.on;
+    }
     if (this.world.beacons) {
       const w = this.world;
       this.beaconView ||= new BeaconView(this.game.scene, 'Land_Model_Name', { colorOf: s => w.colors?.[s] });
@@ -768,7 +846,7 @@ export class LandUI {
     const symbolRadius = 3 * prefs.radarScale * (W / (cv.clientWidth || W));
     const draw = (t, x, y, heading, s, native = false) => {
       const c = tone(s);
-      if (prefs.radarShapes) {
+      if (useContactShapes()) {
         const neutral = s == null || s < 0 || (s === w.wild && !native);
         contactSymbol(g, X(x), Y(y), symbolRadius, !neutral && w.ally(s, me), neutral, c.rgb);
         return;
@@ -823,7 +901,8 @@ export class LandUI {
         tone
       );
     if (S) R.drawEvents(g, X, Y, W, H, w.time);
-    R.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
+    if (this.tacticalDesk?.layers.objectives !== false) R.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
+    drawTacticalLayers(g, X, Y, this, true);
     if (!prefs.radarView) return;
     const v = game.view,
       r = Math.max(8, ((v.dist * 0.55) / spanX) * W);

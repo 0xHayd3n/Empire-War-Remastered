@@ -1,5 +1,6 @@
-import { markPortrait, portraitClassLabel } from './portraitbadge.js';
+import { fallbackPortraitUrl, markPortrait, portraitClassLabel } from './portraitbadge.js';
 import { CommandDeck } from './commanddeck.js';
+import { TacticalPortraits } from './tactical-portrait.js';
 import { reserveCards, reserveSignature, wireReserveCard } from './reservecards.js';
 import { FAST_FORWARD } from './galacticspeed.js';
 import { db, loadFileList } from '../gamedata.js';
@@ -9,7 +10,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, warmIcons, iconAdditiveUrl } from '../icons.js';
+import { iconUrl, iconCanvasRect, visibleIconRect, warmIcons, iconAdditiveUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { parseAbilities } from './abilities.js';
@@ -65,6 +66,14 @@ export function iconNameFor(type) {
   }
   if (!name) name = memberIcons().get(type.name.toUpperCase()) || '';
   return name;
+}
+
+export function battlePortraitUrl(type, alternate = null) {
+  for (const candidate of alternate && alternate !== type ? [type, alternate] : [type]) {
+    const name = iconNameFor(candidate);
+    if (visibleIconRect(name)) return iconUrl(name);
+  }
+  return fallbackPortraitUrl(type);
 }
 
 const memberIconCache = new WeakMap();
@@ -506,6 +515,7 @@ export class CommandBar {
   }
 
   destroy() {
+    this.portraits?.dispose();
     this.unmountGeometry?.();
     this.disposeFaceplateLayout?.();
     this.commandDeck?.restore();
@@ -1210,6 +1220,22 @@ export class CommandBar {
     return { el: s, hp, sh, item: null };
   }
 
+  paintPortrait(node, type, unit, models = true) {
+    markPortrait(node, type);
+    const land = this.game.land === true,
+      members = unit?.members || unit?.fighters,
+      bodies = !type || !models ? [] : members?.length ? members.filter(u => u?.type && !u.dead).map(u => u.type) :
+        land ? [] : [...companySpaceUnits(type), ...type.list('Squadron_Units').map(n => db.type(n)).filter(Boolean)];
+    const name = type ? iconNameFor(type) : '';
+    let atlas = '';
+    for (const source of [name, ...bodies.filter(t => t !== type).map(iconNameFor)]) {
+      if (visibleIconRect(source)) { atlas = iconUrl(source); break; }
+    }
+    (this.portraits ||= new TacticalPortraits()).bind(node, {
+      type, atlas, name, fallback: type && !atlas ? fallbackPortraitUrl(type) : '', land, bodies, models
+    });
+  }
+
   layout() {
     const ui = this.ui,
       p = this.player,
@@ -1648,8 +1674,7 @@ export class CommandBar {
         b.type = t;
         b.el.classList.toggle('on', !!t);
         const icon = b.el.querySelector('.ic');
-        icon.style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
-        markPortrait(icon, t);
+        this.paintPortrait(icon, t);
         b.el.querySelector('.cost').textContent = t ? buildCost(t) : '';
       });
     }
@@ -1733,17 +1758,15 @@ export class CommandBar {
         s.el.classList.toggle('on', !!it);
         s.el.classList.toggle('build', !!(it && it.build));
         const ic = s.el.querySelector('.ic');
-        ic.style.backgroundImage = type ? css(iconUrl(iconNameFor(type))) : 'none';
-        markPortrait(ic, type);
+        this.paintPortrait(ic, type, it?.unit);
         let tint = s.el.querySelector('.tint');
         if (it && it.held) {
           if (!tint) {
             tint = document.createElement('i');
             tint.className = 'tint';
-            tint.style.cssText = 'background:rgb(230,230,40);mix-blend-mode:multiply;pointer-events:none;mask-size:100% 100%;-webkit-mask-size:100% 100%';
+            tint.style.cssText = 'background:rgb(230,230,40);mix-blend-mode:multiply;pointer-events:none;mask:var(--slot-portrait,none) center/contain no-repeat';
             ic.after(tint);
           }
-          tint.style.maskImage = tint.style.webkitMaskImage = ic.style.backgroundImage;
           tint.hidden = false;
         } else if (tint) tint.hidden = true;
         s.el.querySelector('.cost').textContent = it && it.build ? buildCost(it.build) : '';
@@ -1922,12 +1945,7 @@ export class CommandBar {
         if (this.queueHovered === i && this.tipTarget?.id?.startsWith('queue' + i + '|')) this.hideInfo();
         return;
       }
-      const url = iconUrl(iconNameFor(x.it.type));
-      markPortrait(q.firstElementChild, x.it.type);
-      if (q._url !== url) {
-        q._url = url;
-        q.querySelector('.ic').style.backgroundImage = css(url);
-      }
+      this.paintPortrait(q.firstElementChild, x.it.type, null, false);
       const first = x.u.buildQueues.get(x.name)[0] === x.it;
       q.querySelector('.prog').style.height = 100 * (x.it.left / x.it.total) + '%';
       q.lastChild.textContent = first ? Math.round(100 * (1 - x.it.left / x.it.total)) + '%' : '';
@@ -2112,7 +2130,7 @@ export class CommandBar {
         d.innerHTML = '<i class="ring"></i><i class="face"></i><i class="over"></i><i class="hp"><b></b></i>';
         const [ring, face, over, hp] = d.children;
         const inset = ((1 - scale) / 2) * 100;
-        face.style.cssText = `inset:${inset}%;background-image:${css(iconUrl(iconNameFor(h.type)))}`;
+        face.style.cssText = `inset:${inset}%;background-image:${css(battlePortraitUrl(h.type, h.e.type))}`;
         markPortrait(face, h.type);
         ring.style.backgroundImage = css(this.tex(id, 'Blank_Texture_Name'));
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));

@@ -50,6 +50,7 @@ export function cameraOptions(parent) {
   option(g, 'invertWheel', 'Reverse strategy camera wheel');
   option(g, 'cursorZoom', 'Zoom toward cursor on space and galaxy maps');
   option(g, 'multiClick', 'Tactical same-type double-click window', n => (n ? rate(n) : 'Off'));
+  option(g, 'landCommandCues', 'Land skirmish movement and capture cues');
   restore(g, 'Restore camera defaults');
 }
 export function spaceOrderOptions(parent) {
@@ -61,6 +62,8 @@ export function spaceOrderOptions(parent) {
     v => ({ selected: 'When already selected', always: 'Always', never: 'Never' })[v]
   );
   option(g, 'showWaypoints', 'Always show paths for selected ships');
+  option(g, 'spaceCommandAids', 'Remastered command aids in Universal solo space skirmish');
+  option(g, 'lastKnownContacts', 'Show last-known contacts in tactical overview');
   option(g, 'hazardShortcut', 'Allow double right-click to cross hazard fields');
   restore(g, 'Restore space order defaults');
 }
@@ -116,15 +119,22 @@ export function touchOptions(parent) {
   option(g, 'touchRing', 'Show ring on long press');
   restore(g, 'Restore touch defaults');
 }
+export function smartPauseOptions(parent) {
+  const g = group(parent, 'Galactic Smart Pause');
+  option(g, 'pauseFleetArrival', 'Pause when my fleet reaches its destination');
+  option(g, 'pauseFleetApproach', 'Pause when an enemy approaches a defended system');
+  g.append(el('p', 'us-help', 'Solo galaxy only. Centres the map on the event. Battle prompts and mission pauses take priority.'));
+}
 export function checkpointOptions(parent) {
   const g = group(parent, 'Galactic Conquest autosaves');
   option(g, 'saveBeforeBattle', 'Save before entering a tactical battle');
   option(g, 'saveCycles', 'Periodic campaign checkpoint', n => (n ? `Every ${n === 1 ? 'cycle' : n + ' cycles'}` : 'Off'));
+  option(g, 'checkpointHistory', 'Keep three recent checkpoints per campaign branch');
   g.append(
     el(
       'p',
       'us-help',
-      'Solo Galactic Conquest only. The periodic checkpoint replaces its own save slot, not manual, opening or pre-battle saves.'
+      'Solo Galactic Conquest only. Enable periodic checkpoints to use history. Checkpoints do not replace manual, opening or pre-battle saves.'
     )
   );
 }
@@ -204,6 +214,8 @@ export function advisorOptions(parent) {
 }
 export function contactOptions(parent) {
   const g = group(parent, 'Tactical radar contacts');
+  option(g, 'combatReadability', 'Combat readability preset', undefined, () => configureMessageReader());
+  g.append(el('p', 'us-help', 'Larger high-contrast battle messages, visible alert labels and shaped radar contacts. Does not change fog.'));
   option(g, 'radarShapes', 'Distinguish contacts by shape');
   g.append(el('p', '', 'Friendly units are circles, enemies are triangles and neutral contacts are squares.'));
 }

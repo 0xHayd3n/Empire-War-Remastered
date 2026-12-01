@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
+import { readLibrary } from './workshop-library.mjs';
 
 const mod = process.argv.indexOf('--mod');
-const archive = openGame(process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
+const game = process.env.SWR_GAME || readLibrary(undefined, null).game || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
+const archive = openGame(game, mod < 0 ? [] : [process.argv[mod + 1]]);
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('api/find?q=')) {
@@ -133,10 +135,12 @@ const openDialog = async (id, options) => {
   });
 };
 const settingsModule = await import('../public/js/game/campaignsettings.js');
-globalThis.__campaignMenuTest = { db, loadCampaignData, openDialog, loadTextureCanvas: async () => null, loadFileList: async () => [], fetchText: async () => '', iconAtlas: () => null, iconCanvasRect: () => null, ...settingsModule };
+const { campaignCapOptions } = await import('../public/js/game/campaigncaps.js');
+const { campaignCapsLayout, bindCampaignCaps } = await import('../public/js/game/campaigncapsdialog.js');
+globalThis.__campaignMenuTest = { db, loadCampaignData, openDialog, loadTextureCanvas: async () => null, loadFileList: async () => [], fetchText: async () => '', iconAtlas: () => null, iconCanvasRect: () => null, campaignCapOptions, campaignCapsLayout, bindCampaignCaps, ...settingsModule };
 const source = (await readFile(new URL('../public/js/game/campaignmenu.js', import.meta.url), 'utf8'))
   .replace(/^import\s+[^;]+;\r?\n/gm, '')
-  .replace(/^/, 'const { db, loadFileList, fetchText, iconAtlas, iconCanvasRect, loadCampaignData, openDialog, loadTextureCanvas, campaignLimits, campaignDefaults, creditSteps, creditsAt, techRange, optionBoxes, offersRandomEvents } = globalThis.__campaignMenuTest;\n');
+  .replace(/^/, `const { ${Object.keys(globalThis.__campaignMenuTest).join(', ')} } = globalThis.__campaignMenuTest;\n`);
 const { openCampaignMenu } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 let result,
   cancelled = 0;

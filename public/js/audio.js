@@ -1,6 +1,7 @@
 import { diag } from './diag.js';
 import { playableWave } from './wavadpcm.js';
 import { viewOptions as prefs } from './game/viewpreferences.js';
+import { postCombatCaption } from './game/combat-captions.js';
 import { db } from './gamedata.js';
 import { fetchBinary, fetchText, mediaUrl } from './vfs.js';
 import { SpeechPlayer } from './speech.js';
@@ -436,6 +437,7 @@ export class Audio {
       far = h.gain;
       pan = h.pan;
       if (gain * far < 0.02) return true;
+      if (!voice) postCombatCaption(key, pan);
     }
     // Apply the quietest matching channel when a mounted event has overlapping voice flags.
     const channel = Math.min(/^GUI_/i.test(key) ? prefs.guiGain : 1, reply ? prefs.replyGain : 1, hud ? prefs.hudGain : 1,

@@ -307,7 +307,7 @@ function bindStaging(dlg, model, { factions, start, audio, cancel, matchOnly }) 
   return true;
 }
 
-export async function advancedOptions(st, matchOnly = false) {
+export async function advancedOptions(st, matchOnly = false, offerCoop = false) {
   const dlg = await openDialog('IDD_INTERNET_STAGING_DIALOG_ADVANCED_SKIRMISH_OPTIONS');
   if (!dlg) return;
   if (typeof st.shooter !== 'boolean') st.shooter = !!globalThis.shooterMode;
@@ -373,6 +373,26 @@ export async function advancedOptions(st, matchOnly = false) {
     st.shooter = !st.shooter;
     gun.classList.toggle('on', st.shooter);
   };
+  if (offerCoop) {
+    gun.lastChild.textContent = 'Co-op reserve handoff (experimental)';
+    gun.tabIndex = 0;
+    gun.setAttribute('role', 'checkbox');
+    const paintCoop = () => {
+      gun.classList.toggle('on', !!st.reserveHandoff);
+      gun.setAttribute('aria-checked', String(!!st.reserveHandoff));
+    };
+    paintCoop();
+    gun.onclick = () => {
+      st.reserveHandoff = !st.reserveHandoff;
+      paintCoop();
+    };
+    gun.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) gun.click();
+    };
+  }
   dlg.el.appendChild(gun);
   show();
   return new Promise(done => {
@@ -392,7 +412,9 @@ export async function advancedOptions(st, matchOnly = false) {
       st.popCap = 0;
       st.fog = true;
       st.shooter = false;
+      st.reserveHandoff = false;
       gun.classList.toggle('on', false);
+      if (offerCoop) gun.setAttribute('aria-checked', 'false');
       show();
     });
   });

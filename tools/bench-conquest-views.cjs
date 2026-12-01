@@ -1,8 +1,14 @@
 // Run on a mounted Universal stock game. Each invocation uses disposable browser storage.
 // Default: map -> orbit (with its real terrain exposure) -> land -> orbit -> map -> revisit.
 // GC_DIRECT_LAND=1 requests placement during the cold approach instead. GC_PROFILE=1 samples JS.
+// GC_REPORT=<file> saves the pinned report for `compare-conquest-baselines.cjs`.
+// GC_SHOTS=<dir> adds map/ground/orbit stills to that report, so both sides of a pair capture.
+// GC_FIBER=1 serves the checkout renderer and requires real Fiber draws.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { chromium } = require('playwright-core');
+const relative = file => path.relative(process.cwd(), file).split(path.sep).join('/');
 (async () => {
   const browser = await chromium.launch({
     channel: 'chrome',
@@ -29,7 +35,11 @@ const { chromium } = require('playwright-core');
       if (/shader error|validation error|failed to compile/i.test(m.text())) errors.push(m.text().slice(0, 180));
     });
     if (process.env.SURFACE_GL) await page.addInitScript(() => sessionStorage.setItem('swr-webgpu-dropped', '1'));
-    await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');
+    const url = new URL(process.env.BASE_URL || 'http://127.0.0.1:8590/');
+    if (process.env.GC_FIBER && !process.env.BASE_URL) await require('./use-checkout-universal.cjs').useCheckout(page, { fiber: true });
+    if (process.env.SURFACE_GL) url.hash = 'webgl';
+    else if (process.env.GC_NATIVE) url.hash = 'native';
+    await page.goto(url.href);
     const ui = page.frameLocator('#game');
     for (const id of ['TITLE_PLAY', 'IDC_MAIN_MENU_SINGLE_PLAYER_GAMES', 'IDC_CUSTOM_CAMPAIGN_BUTTON'])
       await ui.locator(`.title-menu [data-id="${id}"]`).click();
@@ -43,23 +53,53 @@ const { chromium } = require('playwright-core');
     await page.locator('.battle-plate').waitFor({ state: 'hidden' });
     const photo = !!process.env.GC_SURVEY_PHOTO;
     if (photo) await f.evaluate(async () => (await import('/js/game/viewpreferences.js')).setViewOption('surveyPrint', 'photo'));
-    const world = await f.evaluate(() => {
+    const world = await f.evaluate(async () => {
       game.storyDialog?.close();
       const p = game.galaxy.planets.find(
         p => p.owner === game.me && p.garrison.length && p.groundStructures.length && p.type.str('Land_Tactical_Map')
       );
+      const { viewOptions } = await import('/js/game/viewpreferences.js');
       return {
         index: p.index,
         planet: p.name,
         worlds: game.galaxy.planets.length,
-        renderer: game.renderer.constructor.name
+        renderer: game.renderer.isFiberRenderer && game.renderer.fiberFrames > 0 ? 'fiber' : game.renderer.constructor.name,
+        prefs: { ...viewOptions },
+        devicePixelRatio: devicePixelRatio,
+        reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        userAgent: navigator.userAgent,
+        hardwareConcurrency: navigator.hardwareConcurrency
       };
     });
-    console.log(world);
+    if (process.env.GC_FIBER) assert.equal(world.renderer, 'fiber', 'Expected the Fiber renderer to draw the galaxy');
+    console.log({ index: world.index, planet: world.planet, worlds: world.worlds, renderer: world.renderer });
+    // Pin the machine too: a report from another GPU or browser cannot be a speedup for this one.
+    const gpu = await page.evaluate(async () => {
+      try {
+        const info = (await navigator.gpu?.requestAdapter?.())?.info;
+        const named = info && [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' ');
+        if (named) return named;
+      } catch {}
+      try {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+        return (ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    });
+    const shotsDir = process.env.GC_SHOTS && path.resolve(process.env.GC_SHOTS);
+    if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
+    const shots = {};
+    const shotStages = shotsDir ? ['map', 'ground', 'orbit'] : [];
+    const viewport = page.viewportSize();
     const profile = process.env.GC_PROFILE && (await page.context().newCDPSession(page));
     if (profile) await profile.send('Profiler.enable');
     const results = {};
     const stages = ['map', 'entry', ...(direct ? [] : ['exposure', 'landing']), 'ground', 'orbit', 'exit', 'revisit'];
+    // These stages run a fixed 120-frame sample; the others end on a condition, so a single
+    // pair of reports cannot give them a stable p95.
+    const fixedStages = ['map', 'ground', 'orbit'];
     for (const stage of stages) {
       if (profile) await profile.send('Profiler.start');
       const sample = (results[stage] = await f.evaluate(
@@ -148,7 +188,15 @@ const { chromium } = require('playwright-core');
           function stats(list) {
             list.sort((a, b) => a - b);
             const q = p => Number(list[Math.max(0, Math.ceil(p * list.length) - 1)]?.toFixed(1));
-            return { p50: q(0.5), p95: q(0.95), max: q(1) };
+            return {
+              p50: q(0.5),
+              p95: q(0.95),
+              max: q(1),
+              slowest: list
+                .slice(-5)
+                .reverse()
+                .map(x => Number(x.toFixed(1)))
+            };
           }
           return {
             done: !!done,
@@ -166,6 +214,7 @@ const { chromium } = require('playwright-core');
         },
         { stage, direct, index: world.index }
       ));
+      sample.fixed = fixedStages.includes(stage);
       console.log(stage, JSON.stringify(sample));
       assert(sample.done, `${stage} failed to finish`);
       if (stage === 'ground') {
@@ -176,6 +225,11 @@ const { chromium } = require('playwright-core');
       }
       assert.equal(sample.starBytes, 0, 'immutable stars must not be streamed through the per-frame arena');
       if (stage === 'ground' || stage === 'orbit') assert.equal(sample.matrixWalks, 0, 'isolated view walked the hidden galaxy');
+      if (shotStages.includes(stage)) {
+        const file = path.join(shotsDir, stage + '.png');
+        await page.screenshot({ path: file });
+        shots[stage] = relative(file);
+      }
       if (profile) {
         const { profile: data } = await profile.send('Profiler.stop');
         console.log(
@@ -193,6 +247,42 @@ const { chromium } = require('playwright-core');
       }
     }
     assert.deepEqual(errors, []);
+    if (process.env.GC_REPORT) {
+      const file = path.resolve(process.env.GC_REPORT);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        JSON.stringify(
+          {
+            tool: 'bench-conquest-views',
+            schema: 1,
+            label: process.env.GC_LABEL || 'unlabelled',
+            capturedAt: new Date().toISOString(),
+            pin: {
+              origin: process.env.BASE_URL || 'http://127.0.0.1:8590/',
+              userAgent: world.userAgent,
+              hardwareConcurrency: world.hardwareConcurrency,
+              gpu,
+              backend: /webgl/i.test(world.renderer) ? 'webgl' : 'webgpu',
+              renderer: world.renderer,
+              viewport: [viewport.width, viewport.height],
+              devicePixelRatio: world.devicePixelRatio,
+              reducedMotion: world.reducedMotion,
+              prefs: world.prefs,
+              route: { stages, direct, photo, ground: !!process.env.GC_GROUND_SHOT, fixed: fixedStages },
+              planet: { name: world.planet, index: world.index, worlds: world.worlds },
+              shots: !!shotsDir,
+              profile: !!process.env.GC_PROFILE
+            },
+            stages: results,
+            shots
+          },
+          null,
+          2
+        ) + '\n'
+      );
+      console.log('Report ' + relative(file));
+    }
     if (process.env.MAX_ENTRY_MS) assert(results.entry.ms <= Number(process.env.MAX_ENTRY_MS), 'entry budget exceeded');
     if (process.env.MAX_FRAME_MS)
       assert(

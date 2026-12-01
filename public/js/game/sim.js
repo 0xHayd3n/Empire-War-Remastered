@@ -9,6 +9,9 @@ import { ProjectileMods } from './projectilemods.js';
 import { survivorPicks } from './survivors.js';
 import { unitTeamColor } from './teamcolor.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { recovering } from './tactical-support.js';
+import { screenProjectile } from './point-defense.js';
+import { towPace, launchSortie, interceptTarget } from './space-doctrine.js';
 import { db, spawnList, SPAWN_TIERS, particleFile, skirmishStation } from '../gamedata.js';
 import { Pathfinder, layerMask, ASTEROID_LAYERS } from './pathfind.js';
 import { prioritySet, priorityOf, setOf } from './priorities.js';
@@ -36,6 +39,7 @@ import { collisionOf, extentBoxOf, meshHit } from './collmesh.js';
 import {
   CAT,
   categoryOf,
+  projectileImpactCue,
   aimsOff,
   intercept,
   inaccuracy as offAim,
@@ -47,7 +51,7 @@ import {
   leadCircle
 } from './projflight.js';
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
-import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
+import { SPACE_ORDER_EDGE, leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort, orderGuard } from './orders.js';
 import { basisOf } from '../particlesim.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 export const spacePop = t =>
@@ -1601,7 +1605,6 @@ export class Unit {
   }
 }
 
-const MAP_EDGE = 100;
 // Hunt search moves (our own values): close enough to count as arrived, and how much closer a unit must have come
 // in the given time to count as still getting there.
 const HUNT_ARRIVED = 400,
@@ -1609,8 +1612,8 @@ const HUNT_ARRIVED = 400,
   HUNT_PROGRESS_MIN = 100;
 function onMap(w, o) {
   if (!w?.min || !w.max || (o.kind !== 'move' && o.kind !== 'attackmove') || !Number.isFinite(o.x) || !Number.isFinite(o.y)) return o;
-  const x = clamp(o.x, w.min.x + MAP_EDGE, w.max.x - MAP_EDGE),
-    y = clamp(o.y, w.min.y + MAP_EDGE, w.max.y - MAP_EDGE);
+  const x = clamp(o.x, w.min.x + SPACE_ORDER_EDGE, w.max.x - SPACE_ORDER_EDGE),
+    y = clamp(o.y, w.min.y + SPACE_ORDER_EDGE, w.max.y - SPACE_ORDER_EDGE);
   return x === o.x && y === o.y ? o : { ...o, x, y };
 }
 
@@ -2595,6 +2598,7 @@ export class World {
       this.onEvent('upgrade', { player: p, type });
       return;
     }
+    this.shipyardRace?.completed(type, p);
     if (p.human) {
       p.reinforcements.push(type);
       this.recountPop();
@@ -2621,6 +2625,7 @@ export class World {
     const jitter = () => rand(-160, 160);
     const e = this.spawn(type, p, sp.x + jitter(), sp.y + jitter(), sp.heading, { hyperspace: true });
     this.audio.playFor(p, type.str('SFXEvent_Build_Complete'));
+    this.shipyardRace?.deployed(e);
     this.onEvent('built', { player: p, type, entity: e });
     return e;
   }
@@ -2780,7 +2785,7 @@ export class World {
     return null;
   }
 
-  deployReinforcement(player, type, x, y, heading, vesselId) {
+  deployReinforcement(player, type, x, y, heading, vesselId, escort = null) {
     const i = reserveSlot(player, type, vesselId);
     if (i < 0) return 'Not available';
     if (this.popRoom(player) < reinforcePop(type)) return 'Population cap reached';
@@ -2790,8 +2795,11 @@ export class World {
     this.onReinforce?.(player.factionName, type?.name ?? type);
     const e = this.spawn(type, player, x, y, heading, { hyperspace: true });
     bind?.(e);
+    // Movement respects the native hyperspace clock. Send the initial guard order as part of the deployment.
+    if (e && escort) orderGuard([e], escort, escort.x, escort.y);
     this.bonusArrival(player, type, e);
     this.audio.playFor(player, (type?.str ? type.str('SFXEvent_Fleet_Move').trim() : '') || player.faction.str('Reinforcements_Enroute_SFXEvent'));
+    this.shipyardRace?.deployed(e);
     this.onEvent('built', { player, type, entity: e });
     return null;
   }
@@ -2897,10 +2905,12 @@ export class World {
   damage(target, amount, opts) {
     const hook = this.onUnitHit,
       from = opts && opts.from;
-    if (!hook || !from || target.dead || inJump(target) || target.invulnerable || target.limbo) return this.applyDamage(target, amount, opts);
-    const before = target.health + (target.shield || 0);
+    const traced = this.onLossDamage && this.viewer?.team === target.player?.team && !target.isFighter && !target.isStation;
+    if ((!traced && (!hook || !from)) || target.dead || inJump(target) || target.invulnerable || target.limbo) return this.applyDamage(target, amount, opts);
+    const beforeShield = target.shield || 0, beforeHull = traced ? target.healthFrac * target.maxHealth : target.health, before = target.health + beforeShield;
     this.applyDamage(target, amount, opts);
-    hook(target, from, before - target.health - (target.shield || 0));
+    if (hook && from) hook(target, from, before - target.health - (target.shield || 0));
+    if (traced) this.onLossDamage(target, from, beforeHull - (target.dead ? 0 : target.healthFrac * target.maxHealth), beforeShield - (target.shield || 0), beforeShield > 0 && !target.shield);
   }
 
   applyDamage(
@@ -2987,6 +2997,7 @@ export class World {
       if (target.shield <= 0) {
         target.shield = 0;
         target.shieldDownTimer = db.constants.num('Depleted_Shield_Disable_Time', 5);
+        this.onTurningPoint?.('shields', target, from);
         if (target.abilities?.some(s => s.def.kind === 'DEFEND' && s.active)) useAbility(this, target, 'DEFEND', false);
       }
       target.shieldFlash = SHIELD_FLASH + SHIELD_FADE;
@@ -3042,10 +3053,10 @@ export class World {
       if (!part.alive) return;
       part.health -= d;
       if (part.health <= 0) {
-        this.destroyHardpoint(target, part, attacker);
+        this.destroyHardpoint(target, part, attacker, from);
         if (target.hpDies && !target.hardpoints.some(h => h.destroyable && h.alive)) {
           target.health = 0;
-          this.kill(target, attacker);
+          this.kill(target, attacker, from);
           return;
         }
       }
@@ -3053,7 +3064,7 @@ export class World {
       this.healthVoice(target, before, attacker);
     } else {
       target.health -= d;
-      if (target.health <= 0) this.kill(target, attacker);
+      if (target.health <= 0) this.kill(target, attacker, from);
       else {
         this.damageProxies(target);
         this.healthVoice(target, before, attacker);
@@ -3153,11 +3164,22 @@ export class World {
     return best;
   }
 
-  destroyHardpoint(unit, hp, attacker) {
+  destroyHardpoint(unit, hp, attacker, source = null) {
     hp.alive = false;
     hp.health = 0;
+    if (this.onTurningPoint) {
+      const name = db.t(hp.def.str('Tooltip_Text')) || hp.kind.replace(/^HARD_POINT_/, '').replace(/_/g, ' ').toLowerCase();
+      this.onTurningPoint('hardpoint', unit, source, `${name} destroyed`);
+    }
     hp.worldPos(_p);
     if (this.viewerSees(unit)) {
+      if (this.spaceShowcase && this.viewer && unit.player.id >= 0 && hp.targetable) {
+        const friendly = unit.player.team === this.viewer.team;
+        if (friendly || (attacker?.player || attacker)?.team === this.viewer.team) {
+          const part = db.t(hp.def.str('Tooltip_Text')) || hp.kind.replace(/^HARD_POINT_/, '').replace(/_/g, ' ').toLowerCase();
+          this.onEvent('spaceShowcase', { kind: friendly ? 'lost' : 'disabled', unit: unit.name, part, x: _p.x, y: _p.y, z: _p.z });
+        }
+      }
       this.fx.explosion(_p.x, _p.y, _p.z, 45, false, particleFile(hp.def.str('Death_Explosion_Particles')));
       this.audio.play(hp.def.str('Death_Explosion_SFXEvent'), _p.x, _p.y);
     }
@@ -3272,7 +3294,7 @@ export class World {
     }
   }
 
-  kill(u, attacker) {
+  kill(u, attacker, source = null) {
     if (u.dead) return;
     if (u.cannotDie) {
       u.health = Math.max(1, u.health);
@@ -3335,6 +3357,7 @@ export class World {
       }
     }
     if (attacker && attacker.id >= 0) attacker.stats.killed++;
+    this.onTurningPoint?.('lost', u, source);
     this.onEvent('killed', { unit: u, killer: attacker || null });
     if (u.squad) {
       const s = u.squad;
@@ -3363,7 +3386,7 @@ export class World {
         this.onEvent('died', { entity: pad });
       } else pad.obj.visible = true;
     }
-    if (u.isStation && u.player.team.station === u && !this.campaign) this.checkVictory(u.player.team);
+    if (u.isStation && u.player.team.station === u && !this.campaign && !this.scenarioVictory) this.checkVictory(u.player.team);
     this.recountPop();
   }
 
@@ -3508,7 +3531,9 @@ export class World {
     times.squads += performance.now() - at;
     at = performance.now();
     this.ramImpacts?.end(units,(a,b,amount,at)=>{
-      for (const [target,from] of [[a,b],[b,a]]) this.damage(target,amount,{...at,damageType:'Damage_Normal',attacker:from,from});
+      for (const [target, from] of [[a, b], [b, a]]) {
+        this.damage(target, amount, { ...at, damageType: 'Damage_Normal', attacker: this.battlePhysicsRule >= 5 ? from.player : from, from });
+      }
     });
     if (this.bonusHolders.length) this.tickBonuses();
     this.projectileMods.tick(this.time, (u, pm) => {
@@ -3606,6 +3631,14 @@ export class World {
       h.shown = true;
       u.obj.scale.setScalar(u.scale);
       u.obj.updateMatrix();
+      if (this.spaceShowcase && this.viewer?.team === u.player.team && (u.sizeClass === 'CAPITAL' || u.sizeClass === 'SUPER')) {
+        // Anchor the streak where the hull exits the high-speed part of the authored arrival.
+        const approach = HYPER.far - HYPER.gone[45];
+        this.onEvent('spaceShowcase', {
+          kind: 'arrival', unit: u.name, x: h.tx - Math.cos(h.h) * approach, y: h.ty - Math.sin(h.h) * approach,
+          z: u.z + u.height * 0.4, heading: h.h, span: Math.max(350, u.visualRadius * 3)
+        });
+      }
       if ((!u.isFighter || u.squad.fighters[0] === u) && this.audible(h.tx, h.ty, u.player))
         this.audio.playAt(
           u.player,
@@ -3893,6 +3926,7 @@ export class World {
   }
 
   updateGarrison(u, dt, byHand = false) {
+    if (this.delayedLaunchTeam && u.player.team === this.delayedLaunchTeam && this.time < 20) return;
     if (!byHand && (u.handDeploy ??= u.abilities.some(a => a.def.kind === 'DEPLOY_SQUAD'))) return;
     if (!u.startingPlaced) {
       u.startingPlaced = true;
@@ -3952,7 +3986,8 @@ export class World {
             f.z = u.z;
             f.launchZ = 1;
           }
-        if (s.isSquad && u.isMobile) s.setOrder({ kind: 'guard', target: u });
+        if (u.sortieOrder && launchSortie(u,s)) { /* native launch, custom first order */ }
+        else if (s.isSquad && u.isMobile) s.setOrder({ kind: 'guard', target: u });
         else if (s.isSquad)
           s.setOrder({
             kind: 'move',
@@ -4001,6 +4036,7 @@ export class World {
         if (g.remaining > 0) g.remaining--;
         g.spawned = (g.spawned || 0) + 1;
         spawned.carrier = u;
+        if (u.sortieOrder) launchSortie(u,spawned);
         g.live.push(spawned);
       }
     }
@@ -4734,7 +4770,8 @@ export class World {
 
   updateShip(u, dt) {
     if (u.direct) return this.steerShip(u, dt);
-    this.updateHunt(u, dt);
+    const towing = u.emergencyTow ? towPace(u) : 0;
+    if (!towing) this.updateHunt(u, dt);
     const ord = u.order;
     let goal = null,
       stopAt = 12,
@@ -4826,7 +4863,7 @@ export class World {
 
     const engine = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
     const maxSpeed = Math.min(
-      u.maxSpeed * u.bonus.speed * u.mods.speed * engine * (ord.pace ?? 1) * this.pursuit(u),
+      (towing || u.maxSpeed * engine) * u.bonus.speed * u.mods.speed * (ord.pace ?? 1) * this.pursuit(u),
       ord.kind === 'guard' && u.guardFollow ? Math.max(2 * (u.guardFollow.speed || 0), 20) : Infinity
     );
     const turnRate = u.turnRate;
@@ -5198,7 +5235,7 @@ export class World {
 
   updateWeapons(u, dt) {
     if (u.turretAim) this.turnTurret(u, dt);
-    if (u.cloaked || u.holdFire) return;
+    if (u.cloaked || u.holdFire || u.playerHoldFire) return;
     for (const hp of u.hardpoints) {
       if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
       if (hp.pulsesLeft > 0) {
@@ -5788,6 +5825,7 @@ export class World {
     let victims = 0;
     for (const o of this.units.slice()) {
       if (o.dead || inJump(o) || !o.targetableUnit) continue;
+      if (this.battlePhysicsRule >= 5 && owner?.team != null && o.player.team === owner.team) continue;
       if (immune) {
         if (String(o.player.factionName || '').toUpperCase() === immune) continue;
       } else if (o.player.id < 0 || (owner && o.player.team === owner.team)) continue;
@@ -5851,7 +5889,7 @@ export class World {
     const shown = this.audible(x, y, owner);
     if (shown && healing) this.fx.made?.(detonationParticle, x, y, z);
     else if (shown) this.fx.explosion(x, y, z, Math.min(600, range * 0.8), big || range > 300, detonationParticle);
-    const sfx = proj.str('Projectile_SFXEvent_Detonate') || (healing ? '' : 'Unit_Star_Destroyer_Death_SFX');
+    const sfx = projectileImpactCue(proj) || (healing ? '' : 'Unit_Star_Destroyer_Death_SFX');
     if (sfx && shown) this.audio.play(sfx, x, y);
     this.areaDamage(x, y, range, dmg, proj.str('Damage_Type'), owner, {
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
@@ -6029,6 +6067,11 @@ export class World {
         ps[n++] = p;
         continue;
       }
+      if (this.pointDefense && screenProjectile(this, p)) {
+        this.shotEnded(p);
+        store.release(row);
+        continue;
+      }
       let keep = true;
       const step = p.speed * dt;
       p.age += dt;
@@ -6041,6 +6084,7 @@ export class World {
           const range = p.blastRange || 60;
           if (!this.viewFogged(p.point.x, p.point.y))
             this.fx.explosion(p.point.x, p.point.y, p.point.z, Math.min(160, range * 0.7), false, p.fx.hit);
+          this.playProjectileImpact(p, p.point.x, p.point.y);
           this.areaDamage(p.point.x, p.point.y, range, p.blastDamage ? p.blastDamage * p.mult : p.damage, p.damageType, p.owner, {
             shields: p.shields,
             hull: p.hull,
@@ -6221,6 +6265,11 @@ export class World {
     return hit;
   }
 
+  playProjectileImpact(p, x, y) {
+    const sfx = projectileImpactCue(p.def);
+    if (sfx && this.audible(x, y, p.owner)) this.audio.play(sfx, x, y);
+  }
+
   // Deals the hit shotStrike found for this shot, flown from (x0, y0, z0) to where it is now.
   shotStruck(p, struck, x0, y0, z0) {
     const hit = this._hitters[struck],
@@ -6243,6 +6292,8 @@ export class World {
       fx: p.fx,
       proj: p.def
     });
+    // One authored sound per impact, not once for every blast victim or shield/hull branch.
+    this.playProjectileImpact(p, hx, hy);
     if (p.def.bool('Projectile_Ion_Stun_On_Detonation')) this.ionHit(p, hit, hx, hy);
     if (p.blastRange > 0 && p.blastDamage > 0)
       this.areaDamage(hx, hy, p.blastRange, p.blastDamage * p.mult, p.damageType, p.owner, {
@@ -6269,6 +6320,7 @@ export class World {
       keep = false;
     if (!keep && p.reach !== undefined && !p.hitDone) {
       if (p.end && !p.hidden) this.fx.hit(p.x, p.y, p.z, 8, p.end);
+      if (p.end || (p.blastRange > 0 && p.blastDamage > 0)) this.playProjectileImpact(p, p.x, p.y);
       if (p.blastRange > 0 && p.blastDamage > 0)
         this.areaDamage(p.x, p.y, p.blastRange, p.blastDamage * p.mult, p.damageType, p.owner, {
           shields: p.shields,
@@ -6754,6 +6806,7 @@ export class World {
     const reach = lead.type.num('Targeting_Max_Attack_Distance', 0) || lead.maxRange || 400;
     const inWeapon = o => dist2(lead, o) <= (reach + o.hitRadius) ** 2;
     const respond = (o, start = true) => {
+      if (ord.interceptZone && !interceptTarget(s,o)) return false;
       if (range < 0) return false;
       // Idle squadrons take on what comes into weapon reach, parked ones too (ours: they used to shoot only from where they sat).
       if ((kind === 'idle' || kind === 'guard') && inWeapon(o)) return true;
@@ -6770,7 +6823,7 @@ export class World {
     if (keep && !respond(keep, false)) keep = null;
     const team = s.player.team,
       sight = s.player.bit,
-      valid = o => !(o.dead || o.player.team === team || o.player.id < 0 || !o.targetableUnit || inJump(o) || !(o.seenBy & sight));
+      valid = o => !(o.dead || o.player.team === team || o.player.id < 0 || !o.targetableUnit || inJump(o) || !(o.seenBy & sight)) && (!ord.interceptZone || interceptTarget(s,o));
     const was0 = s.fireTarget && !s.fireTarget.dead ? (s.fireTarget.isSquad ? s.fireTarget.fighters[0] : s.fireTarget) : null,
       was = was0 && valid(was0) ? was0 : null;
     const wp = !!lead.weapon;
@@ -6991,10 +7044,15 @@ export class World {
       this.centerSquad(s);
       return;
     }
-    this.updateHunt(s, dt);
+    const recoveringNow = recovering(this, s, dt);
+    if (!recoveringNow && !s.order.interceptZone) this.updateHunt(s, dt);
     let ord = s.order;
     s.scanTimer -= dt;
     let tgt = s.target && !s.target.dead ? s.target : null;
+    if (ord.interceptZone) {
+      if (!interceptTarget(s,tgt)) tgt = null;
+      if (!interceptTarget(s,s.fireTarget)) s.fireTarget=null;
+    }
     if (s.target && !tgt) {
       s.scanTimer = 0;
       s.homeOf = null;
@@ -7005,7 +7063,9 @@ export class World {
     const atkTarget = ord.kind === 'attack' && ord.target && !ord.target.dead && !this.befriended(s, ord.target) ? ord.target : null;
     // An escort keeps what it took on in defence of its ship (squadPick with the ship) until that is gone.
     if (ord.kind === 'attack') tgt = esc ? (tgt && tgt !== ord.target && !this.befriended(s, tgt) ? tgt : null) : atkTarget;
-    if (!esc && !tgt && s.dogKey >= 0 && (ord.kind === 'attack' || s.target)) {
+    if (recoveringNow) tgt = s.fireTarget = null;
+    if (ord.interceptZone && !tgt && s.dogKey >= 0) this.dogRemove(s);
+    if (!recoveringNow && !ord.interceptZone && !esc && !tgt && s.dogKey >= 0 && (ord.kind === 'attack' || s.target)) {
       const e = this.dogEnemy(s);
       if (e) {
         if (ord.kind === 'attack') s.setOrder({ ...ord, target: e }, true);
@@ -7026,7 +7086,7 @@ export class World {
         tgt = this.squadPick(s, lead, tgt, wing.escort);
       }
       if (!tgt && (!s.fireTarget || s.fireTarget.dead)) s.fireTarget = atkTarget;
-    } else if (s.scanTimer <= 0 && lead) {
+    } else if (!recoveringNow && s.scanTimer <= 0 && lead) {
       s.scanTimer = 1 + simRandom() * 0.5;
       if (ord.kind === 'idle' && s.homeOf !== ord) {
         s.homeOf = ord;
@@ -7693,7 +7753,7 @@ export class World {
   }
 
   updateFighterHardpoints(u, dt, target, st) {
-    if (u.holdFire) return;
+    if (u.holdFire || u.playerHoldFire || u.squad?.playerHoldFire) return;
     for (const hp of u.hardpoints) {
       if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, (u.squad || u).abilities)) continue;
       if (hp.pulsesLeft > 0) {

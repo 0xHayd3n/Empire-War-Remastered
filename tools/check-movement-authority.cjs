@@ -18,6 +18,9 @@
  *   space : a controlled low-throttle ship approaching a stationary solid ship
  *           stops at contact without damage, counts motionStops, and a free
  *           lane still lets it make progress.
+ *   both  : a full-speed pass through a mobile ally requires no stop and does no damage.
+ *   land  : a real vehicle order makes a stationary allied squad step aside.
+ *   space : a replacement move order reaches the new destination and parks.
  *   both  : stationary overlap is not treated as a stop or a ram; a normal
  *           arrival in open ground is not treated as a stop; game status
  *           (mode, time, living units, no page errors) stays normal.
@@ -75,6 +78,7 @@ async function launch() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  if (process.env.EW_FIBER === '1') await require('./use-checkout-universal.cjs').useCheckout(page, { fiber: true });
   return { browser, page, errors };
 }
 
@@ -110,17 +114,20 @@ function record(name, value) {
 // Rule scope guard: only a live solo session opts into the new authority.
 async function scope(frame) {
   return frame.evaluate(async () => {
-    const { motionRule, installBattlePhysics } = await import('/js/game/battle-physics.js');
+    const { BATTLE_PHYSICS_RULE, motionRule, installBattlePhysics } = await import('/js/game/battle-physics.js');
     const { TacticalMovement } = await import('/js/game/tactical-movement.js');
     const { RamImpacts } = await import('/js/game/ram-impacts.js');
     const fake = extra => ({ mode: 'space', ...extra });
     return {
+      current: BATTLE_PHYSICS_RULE,
       liveSolo: motionRule(fake({})),
       net: motionRule(fake({ net: {} })),
       replayOld: motionRule(fake({ replay: { version: 1 } })),
-      replayNew: motionRule(fake({ replay: { version: 1 }, ramRule: 1, battlePhysicsRule: 1 })),
+      replayV1: motionRule(fake({ replay: {}, ramRule: 1, battlePhysicsRule: 1 })),
+      replayNew: motionRule(fake({ replay: {}, ramRule: 1, battlePhysicsRule: BATTLE_PHYSICS_RULE })),
       restoreOld: motionRule(fake({ restore: { battle: { physicsRule: 0 } } })),
-      restoreNew: motionRule(fake({ restore: { battle: { physicsRule: 1 } } })),
+      restoreV1: motionRule(fake({ restore: { battle: { physicsRule: 1 } } })),
+      restoreNew: motionRule(fake({ restore: { battle: { physicsRule: BATTLE_PHYSICS_RULE } } })),
       attract: motionRule(fake({ attract: true })),
       headless: motionRule(fake({ headless: true })),
       subclass: new TacticalMovement({}, 'land') instanceof RamImpacts,
@@ -130,12 +137,14 @@ async function scope(frame) {
 }
 
 function assertScope(s) {
-  assert.equal(s.liveSolo, 1, 'a new live solo battle must install the movement authority');
+  assert.equal(s.liveSolo, s.current, 'a new live solo battle must install the movement authority');
   assert.equal(s.net, 0, 'network peers must not opt in before a rules handshake');
   assert.equal(s.replayOld, 0, 'old recordings must not gain new movement rules');
-  assert.equal(s.replayNew, 1, 'recordings made with the rule must keep it');
+  assert.equal(s.replayV1, 1, 'previous recordings must not pick up new movement behavior');
+  assert.equal(s.replayNew, s.current, 'recordings made with the rule must keep it');
   assert.equal(s.restoreOld, 0, 'old saves must not silently change');
-  assert.equal(s.restoreNew, 1, 'saves made with the rule must restore it');
+  assert.equal(s.restoreV1, 1, 'previous saves must not pick up new movement behavior');
+  assert.equal(s.restoreNew, s.current, 'saves made with the rule must restore it');
   assert.equal(s.attract, 0, 'attract mode must not opt in');
   assert.equal(s.headless, 0, 'headless runs must not opt in');
   assert.equal(s.subclass, true, 'TacticalMovement must be a RamImpacts subclass');
@@ -162,6 +171,15 @@ async function productionGate(frame) {
       ])
     );
   });
+}
+
+function assertSafeHardContact(result, damage, domain) {
+  assert(result.measuredSpeed > result.threshold, `${domain}: allied hull must approach at ram speed`);
+  assert(result.netX > result.d0, `${domain}: the mover must get past the allied hull`);
+  assert.equal(result.stops, 0, `${domain}: allied mobile units must not stop the mover`);
+  assert.equal(result.impacts, 0, `${domain}: allied collision must not count as a damaging impact`);
+  assert.deepEqual(damage, [], `${domain}: allied collision must not call damage`);
+  assert(Object.values(result.hpDrop).every(n => n <= 0.001), `${domain}: both allied hulls and shields must be undamaged`);
 }
 
 function assertGate(gate) {
@@ -365,9 +383,10 @@ async function land() {
         tag(u, u.__k);
       };
       const step = (mover, structure, spot, opts) => {
+        const speed = opts.speed ?? SPEED;
         const rA = mover.hitRadius || mover.body || 8,
           rB = structure.hitRadius || structure.body || 20,
-          gap = rA + rB + 0.6;
+          gap = rA + rB + (opts.clearance ?? 0.6);
         const start = { x: spot.x - gap / 2, y: spot.y };
         const orig = { x: structure.x, y: structure.y, z: structure.z, h: structure.heading, hidden: !!structure.scriptHidden };
         const on = !!opts.block;
@@ -376,9 +395,11 @@ async function land() {
         structure.z = w.groundZ(structure.x,structure.y) + (structure.lift || 0);
         structure.heading = Math.PI;
         structure.scriptHidden = on ? orig.hidden : true;
-        place(mover, start.x, start.y, 0, SPEED);
+        place(mover, start.x, start.y, 0, speed);
         mover.z = w.groundZ(mover.x,mover.y) + (mover.lift || 0) + (mover.hoverZ || 0);
-        mover.path = [{ x: spot.x + 400, y: spot.y, free: true }];
+        // For the forced ram-speed trial, take an explicit short-lane leg so
+        // soft crowd steering does not go around the hull before it meets it.
+        mover.path = [{ x: spot.x + 400, y: spot.y, free: true, crowdDetour: !!opts.forceContact }];
         mover.mv = 0;
         const s0 = w.ramImpacts.motionStops,
           i0 = w.ramImpacts.impacts,
@@ -393,9 +414,10 @@ async function land() {
           mover.target = null;
           structure.target = null;
           if (!mover.path.length && opts.reissue) mover.path = [{ x: spot.x + 400, y: spot.y, free: true }];
-          // Hold the slow cruise speed (the same input the order mover consumes)
-          // so the check measures the stop, not each hull's acceleration ramp.
-          if (opts.drive) mover.mv = SPEED;
+          // Hold the requested cruise speed so the check measures the stop,
+          // not each hull's acceleration ramp.
+          if (opts.drive) mover.mv = speed;
+          if (opts.forceContact) mover.heading = 0;
           w.update(1 / 30);
           const d = Math.hypot(mover.x - prev.x, mover.y - prev.y);
           if (d > maxStep) maxStep = d;
@@ -412,7 +434,7 @@ async function land() {
         }
         const out = {
           ticks: opts.ticks,
-          speed: SPEED,
+          speed,
           threshold: Math.max(5, 0.3 * (mover.speed || 1)),
           measuredSpeed: +(maxStep * 30).toFixed(2),
           net: +Math.hypot(mover.x - p0.x, mover.y - p0.y).toFixed(2),
@@ -529,6 +551,58 @@ async function land() {
         final: { c: { x: +c.x.toFixed(2), y: +c.y.toFixed(2) }, d: { x: +d.x.toFixed(2), y: +d.y.toFixed(2) } }
       };
 
+      // Use fresh hulls; the map's unrelated fight can destroy its opening
+      // vehicles during the earlier, longer slow-contact trials.
+      c.scriptHidden = d.scriptHidden = true;
+      for (const u of w.units) u.weapon = u.guns = null;
+      w.shots.length = 0;
+      const alliedHard = [];
+      for (const side of [0, 1]) {
+        const spot = spots[2];
+        const mover = (await w.spawn('AT_ST_Walker', spot.x - 50, spot.y, 0, side))?.members[0];
+        const blocker = (await w.spawn('AT_ST_Walker', spot.x + 50, spot.y, Math.PI, side))?.members[0];
+        if (!mover || !blocker) throw Error('Missing AT-ST test pair');
+        tag(mover, 'M');
+        tag(blocker, 'B');
+        for (const u of [mover, blocker]) u.weapon = u.guns = null;
+        blocker.path = [];
+        blocker.speed = 0;
+        alliedHard.push({ side, player: side === g.me, ...step(mover, blocker, spot, {
+          block: true, ticks: 32, drive: true, speed: 40, clearance: 6, forceContact: true
+        }) });
+        mover.path = [];
+        mover.speed = mover.mv = 0;
+        mover.scriptHidden = blocker.scriptHidden = true;
+      }
+
+      const spot = spots[2], sx = spot.x - 100, goal = { x: spot.x + 120, y: spot.y };
+      const walker = await w.spawn('AT_ST_Walker', sx, spot.y, 0, g.me);
+      const company = await w.spawn('Imperial_Stormtrooper_Squad', spot.x, spot.y, 0, g.me);
+      if (!walker?.members[0] || !company?.members.length) throw Error('Missing walker or Stormtrooper company');
+      const squads = company.mates, infantry = squads.flatMap(q => q.members), mover = walker.members[0];
+      for (const u of [mover, ...infantry]) {
+        u.weapon = u.guns = null;
+        u.path = [];
+        u.mv = u.v = 0;
+        u.target = null;
+        u.__k = 'Y';
+      }
+      for (const q of squads) if (w.teamOf(q)) q.box.path = [];
+      const before = new Map(infantry.map(u => [u, { x: u.x, y: u.y }]));
+      const beforeHurt = hurtLog.length;
+      const startBehind = mover.x < Math.min(...infantry.map(u => u.x));
+      const order = g.command({ c: 'move', u: [walker.id], x: goal.x, y: goal.y });
+      let peakSide = 0, clipping = 0;
+      for (let i = 0; i < 430; i++) {
+        w.update(1 / 30);
+        for (const u of infantry) {
+          peakSide = Math.max(peakSide, Math.abs(u.y - before.get(u).y));
+          if (!w.isOpen(u.x, u.y, u.need)) clipping++;
+        }
+      }
+      const yieldTrial = { soldiers: infantry.length, startBehind, ordered: order?.at?.has(walker),
+        distance: Math.hypot(mover.x - goal.x, mover.y - goal.y), peakSide, clipping,
+        deaths: [mover, ...infantry].filter(u => u.dead).length, hits: hurtLog.slice(beforeHurt).filter(e => e.k === 'Y') };
       return {
         initialAlive,
         frozen: all.length,
@@ -536,6 +610,8 @@ async function land() {
         scenarios,
         overlap,
         arrival,
+        alliedHard,
+        yieldTrial,
         counters: { motionStops: w.ramImpacts.motionStops, impacts: w.ramImpacts.impacts },
         status: {
           mode: g.setup?.mode,
@@ -596,6 +672,14 @@ async function land() {
     assert.deepEqual(a.taggedHurt, [], 'a normal arrival must not damage the mover');
     assert.ok(a.hpDrop <= 0.001, 'a normal arrival must not lose HP');
 
+    assert(run.alliedHard.some(r => r.player) && run.alliedHard.some(r => !r.player), 'need allied pairs on both player and AI sides');
+    for (const r of run.alliedHard) assertSafeHardContact(r, r.taggedHurt, 'land');
+    const y = run.yieldTrial;
+    assert(y.startBehind && y.ordered && y.soldiers >= 9, 'verify a real move through a full allied company');
+    assert(y.distance < 10 && y.peakSide > 10, 'vehicle must reach its destination and infantry must visibly step aside');
+    assert.equal(y.clipping, 0);
+    assert.equal(y.deaths, 0);
+    assert.deepEqual(y.hits, []);
     assert.equal(run.status.mode, 'land', 'game mode must stay normal');
     assert.ok(run.status.time > 0, 'world time must advance');
     assert.ok(
@@ -607,7 +691,7 @@ async function land() {
 
     record('land.verdict', {
       pass: true,
-      land: 'slow foot + slow vehicle into a stationary structure: curtailed, motionStops counted, 0 impacts, 0 HP loss; free lane progresses; overlap/arrival preserved'
+      land: 'allied mobile units pass without damage; full infantry company yields to a walker; fixed structures still block'
     });
   } finally {
     await browser.close();
@@ -662,6 +746,7 @@ async function space() {
         chain.push(p.constructor?.name);
       return {
         mode: g.setup?.mode,
+        fiber: g.renderer.renderer.isFiberRenderer === true && g.renderer.renderer.fiberFrames > 0,
         worker: !!g.workerMode,
         ramRule: g.setup?.ramRule,
         physicsRule: g.setup?.battlePhysicsRule,
@@ -678,10 +763,10 @@ async function space() {
     });
     record('space.boot', boot);
     assert.equal(boot.mode, 'space');
+    if (process.env.EW_FIBER === '1') assert(boot.fiber, 'space must draw live Fiber frames');
     assert.equal(boot.worker, false, 'this leg needs the page-authoritative World (worker off)');
     assert.equal(boot.net, false, 'space fixture must be a live solo session');
     assert.equal(boot.replay, false, 'space fixture must be a live session, not a replay');
-    assert.equal(boot.physicsRule, 1, 'a new solo space battle must record battlePhysicsRule = 1');
     assert.ok(boot.ram, 'BLOCKER: mounted space world has no world.ramImpacts; the movement authority is not installed');
     assert.ok(
       boot.chain.includes('TacticalMovement'),
@@ -695,6 +780,7 @@ async function space() {
     const s = await scope(frame);
     record('space.scope', s);
     assertScope(s);
+    assert.equal(boot.physicsRule, s.current, 'a new solo space battle must record the current movement rule');
 
     const run = await frame.evaluate(async () => {
       const g = game,
@@ -784,12 +870,16 @@ async function space() {
       };
       const THROTTLE = 0.12; // well below the 0.3 * maxSpeed ram threshold
       const TICKS = 900;
-      const rA = ramRadius(a),
-        rB = ramRadius(b),
-        gap = rA + rB + 40;
-      const origB = { x: b.x, y: b.y, z: b.z, h: b.heading, hidden: !!b.scriptHidden };
+      const rA = ramRadius(a), rB = ramRadius(b), alliedBlocker = b;
+      const hostile = mob.find(u => u.player.team !== viewer.team);
+      if (!hostile) throw Error('Need a hostile hull for the solid contact control');
       const step = opts => {
-        place(a, ext.x - gap / 2, ext.y, 0, THROTTLE);
+        const b = opts.hostile ? hostile : alliedBlocker, gap = rA + ramRadius(b) + 40;
+        const origB = { x: b.x, y: b.y, z: b.z, h: b.heading, hidden: !!b.scriptHidden, tag: b.__k };
+        b.__k = 'B';
+        const throttle = opts.throttle ?? THROTTLE;
+        place(a, ext.x - gap / 2, ext.y, 0, throttle);
+        if (throttle === 1) a.speed = a.maxSpeed;
         b.x = ext.x + gap / 2;
         b.y = ext.y;
         // Compare the actual 3D hulls, not icons crossing on the tactical map.
@@ -813,7 +903,7 @@ async function space() {
         let maxStep = 0,
           prev = { x: a.x, y: a.y };
         for (let i = 0; i < opts.ticks; i++) {
-          a.direct.throttle = THROTTLE;
+          a.direct.throttle = throttle;
           b.direct.throttle = 0;
           a.target = null;
           b.target = null;
@@ -852,12 +942,14 @@ async function space() {
         b.z = origB.z;
         b.heading = origB.h;
         b.scriptHidden = origB.hidden;
+        b.__k = origB.tag;
         b.syncObj?.();
         return out;
       };
-      const block = step({ block: true, ticks: TICKS });
-      const free = step({ block: false, ticks: TICKS });
-      const overpass = step({ block: true, overhead: true, ticks: TICKS });
+      const block = step({ block: true, ticks: TICKS, hostile: true });
+      const free = step({ block: false, ticks: TICKS, hostile: true });
+      const overpass = step({ block: true, overhead: true, ticks: TICKS, hostile: true });
+      const alliedHard = step({ block: true, ticks: 120, throttle: 1 });
 
       // Park the approach pair far from the overlap point (the free run leaves
       // the mover at cruise), so only the two stationary hulls are involved.
@@ -894,19 +986,43 @@ async function space() {
         tagged: dmgLog.slice(oD).filter(x => x.k === 'C' || x.k === 'D')
       };
 
+      // Use the real command dispatcher and route follower for a replacement
+      // order in open space, not direct throttle or a forced arrival.
+      const sx = ext.x - 350, sy = ext.y - 750;
+      place(b, sx, sy, 0, 0);
+      b.direct = null;
+      g.command({ c: 'move', u: [b.id], x: sx + 160, y: sy });
+      for (let i = 0; i < 15; i++) w.update(1 / 30);
+      const first = b.order;
+      g.command({ c: 'move', u: [b.id], x: sx + 100, y: sy + 85 });
+      const next = b.order;
+      for (let i = 0; i < 600; i++) {
+        w.update(1 / 30);
+        if (b.order.kind === 'idle' && b.speed < 0.01) break;
+        if (i % 30 === 29) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      const replacement = {
+        accepted: first.kind === 'move' && next.kind === 'move' && first !== next,
+        distance: Math.hypot(b.x - next.x, b.y - next.y),
+        order: b.order.kind,
+        speed: b.speed
+      };
+
       return {
         throttle: THROTTLE,
+        replacement,
         ships: {
           mover: { type: a.type.name, r: rA, maxSpeed: a.maxSpeed },
           blocker: { type: b.type.name, r: rB, maxSpeed: b.maxSpeed },
           allied: a.player.team === b.player.team
         },
-        gap: +gap.toFixed(2),
+        gap: block.d0,
         eligibility,
         block,
         free,
         overlap,
         overpass,
+        alliedHard,
         stations: w.units.filter(u => u.isStation && !u.dead).length,
         counters: { motionStops: w.ramImpacts.motionStops, impacts: w.ramImpacts.impacts },
         status: {
@@ -958,6 +1074,10 @@ async function space() {
     assert.deepEqual(o.tagged, [], 'space stationary overlap must not damage either hull');
     assert.ok(o.hpDrop.c <= 0.001 && o.hpDrop.d <= 0.001, 'space stationary overlap must not lose HP');
 
+    assertSafeHardContact(run.alliedHard, run.alliedHard.tagged, 'space');
+    assert(run.replacement.accepted, 'the page must accept both real move orders');
+    assert.equal(run.replacement.order, 'idle', 'the replacement order must finish');
+    assert(run.replacement.distance <= 18 && run.replacement.speed < 0.01, `ship must park at its replacement destination: ${JSON.stringify(run.replacement)}`);
     assert.equal(run.status.mode, 'space', 'game mode must stay normal');
     assert.ok(run.status.time > 0, 'world time must advance');
     assert.ok(run.status.alive >= 4, `most units must stay alive (${run.status.alive})`);
@@ -967,7 +1087,7 @@ async function space() {
     record('space.verdict', {
       pass: true,
       space:
-        'low-throttle ship into a stationary solid ship: curtailed, motionStops counted, 0 impacts, 0 HP loss; free lane progresses; overlap preserved',
+        'mobile allies pass without damage; enemy hull contact still stops the mover; free lane and overpass preserved',
       stationsInFixture: run.stations
     });
   } finally {

@@ -1,0 +1,50 @@
+{
+  "kind": "clean-install-rehearsal-record",
+  "environment": {
+    "isolated": true,
+    "sandbox": "same desktop, new browser window",
+    "windowsVersion": "Windows 11 23H2 (22631.4169)",
+    "gameCopy": "existing install",
+    "notes": "Recorded after an hour of the normal setup."
+  },
+  "artifact": {
+    "file": "EmpireAtWarBrowserEdition-setup.exe",
+    "version": "9.9.9",
+    "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "observations": {
+    "installed.launch": {
+      "status": "pass",
+      "note": "Opened the page that was already running on the desktop.",
+      "evidence": ["http://localhost:8590/"]
+    },
+    "first-run.clean-profile": {
+      "status": "pass",
+      "note": "Everything looked the same as before, so nothing was lost."
+    },
+    "first-run.missing-game": {
+      "status": "pass",
+      "note": "The game opened straight away, so this was not seen.",
+      "evidence": ["http://127.0.0.1:8590/play.html"]
+    },
+    "discovery.gold-pack": {
+      "status": "pass",
+      "note": "The browser remembered the folder from the SWR_GAME setting.",
+      "evidence": ["no screenshot taken"]
+    },
+    "edition.expansion": {
+      "status": "pass",
+      "note": "The usual edition was already selected from the earlier session.",
+      "evidence": ["no screenshot taken"]
+    },
+    "skirmish.stock-playable": {
+      "status": "pass",
+      "note": "A skirmish was already playable from the development server.",
+      "evidence": ["http://localhost:8590/play.html"]
+    },
+    "isolation.no-personal-state": {
+      "status": "pass",
+      "note": "Nothing seemed to change."
+    }
+  }
+}

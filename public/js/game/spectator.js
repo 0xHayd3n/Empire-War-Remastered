@@ -1075,7 +1075,7 @@ export class SpectatorView {
     return this.teams.map((_, i) => (Math.max(0, b.v[i] - a.v[i]) / span) * 60);
   }
 
-  report({ losses, planet = '', onExit, rehost = null, me, won, exitLabel = 'Exit' }) {
+  report({ losses, planet = '', onExit, rehost = null, retry = null, me, won, exitLabel = 'Exit', timeline }) {
     const { t, m, totals, stats } = this.freeze(),
       mine = me === undefined ? -1 : this.indexOf(me),
       order = this.teams
@@ -1132,6 +1132,7 @@ export class SpectatorView {
       if (lost.length > 32) el('span', 'sp-rep-more', strip, `+${lost.length - 32} more`);
     }
     const watch = this.graphs(el('div', 'sp-rep-chart', panel));
+    timeline?.(panel);
     const foot = el('div', 'sp-rep-foot', panel);
     const close = () => {
       watch?.disconnect();
@@ -1143,6 +1144,14 @@ export class SpectatorView {
       b.onclick = () => {
         close();
         rehost();
+      };
+    }
+    if (retry) {
+      const b = el('button', 'sp-rep-btn', foot, 'Retry drill');
+      b.type = 'button';
+      b.onclick = () => {
+        close();
+        retry();
       };
     }
     const exit = el('button', 'sp-rep-btn main', foot, exitLabel);

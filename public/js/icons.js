@@ -48,6 +48,7 @@ const rects = new Map();
 let atlas = null,
   pixels = null;
 const urls = new Map();
+const visibleRects = new Map();
 
 export async function loadIcons() {
   const [mtd, tga] = await Promise.all([
@@ -55,6 +56,7 @@ export async function loadIcons() {
     fetchBinary('Data/Art/Textures/MT_CommandBar.tga', { keep: false })
   ]);
   if (!mtd || !tga) return;
+  visibleRects.clear();
   const d = new DataView(mtd),
     b = new Uint8Array(mtd);
   const n = d.getUint32(0, true);
@@ -196,6 +198,26 @@ export function derivedIconUrl(name, style, transform) {
 
 export function iconCanvasRect(name) {
   return name ? rects.get(name.trim().toUpperCase()) : null;
+}
+// Battle portraits must represent a real crop, not just a declared name.
+// Check the atlas's CPU pixels once per name; some blank atlas entries are
+// intentional UI textures, so leave the generic icon lookup unchanged.
+export function visibleIconRect(name) {
+  if (!name || !pixels) return null;
+  const key = name.trim().toUpperCase();
+  if (visibleRects.has(key)) return visibleRects.get(key);
+  const rect = rects.get(key), { width, height, data } = pixels;
+  let visible = null;
+  if (rect?.w && rect.h && rect.x + rect.w <= width && rect.y + rect.h <= height) {
+    scan: for (let y = rect.y; y < rect.y + rect.h; y++) {
+      const end = (y * width + rect.x + rect.w) * 4;
+      for (let i = (y * width + rect.x) * 4 + 3; i < end; i += 4) {
+        if (data[i]) { visible = rect; break scan; }
+      }
+    }
+  }
+  visibleRects.set(key, visible);
+  return visible;
 }
 export function iconAtlas() {
   return atlas;

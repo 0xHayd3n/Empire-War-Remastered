@@ -1,3 +1,4 @@
+import { productionFloorWarning } from './galacticproduction.js';
 import { db } from '../gamedata.js';
 import { slotIcon } from './surface-markers.js';
 import { iconUrl } from '../icons.js';
@@ -182,8 +183,17 @@ export class SurfaceConstruction {
     const s = this.surface,
       type = this.selected;
     if (!s.canOrder() || !this.mode || !type) return;
-    const current = this.options().find(o => o.type === type),
-      err = !current ? 'Unavailable here' : current.why || s.game.queueBuild(s.planet.index, type);
+    const current = this.options().find(o => o.type === type), planet = s.planet;
+    if (current && !current.why && productionFloorWarning(s.game.galaxy,planet.index,s.game.me,type)) {
+      return s.game.menus.confirm('Queue this build below the treasury reserve floor?', () => {
+        if (s.planet === planet && this.selected === type && s.canOrder()) this.commitOrder(planet,type,true);
+      }, false);
+    }
+    if (current?.why || !current) { this.notice.textContent = reason(current?.why || 'Unavailable here'); return; }
+    this.commitOrder(planet,type,false);
+  }
+  commitOrder(planet,type,confirmed) {
+    const s=this.surface, err = s.game.queueBuild(planet.index,type,confirmed);
     this.notice.textContent = reason(err) || `${nameOf(type)} queued.`;
     if (!err) {
       s.game.audio?.play(type.str('SFXEvent_Build_Started'));

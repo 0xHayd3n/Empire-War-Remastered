@@ -9,6 +9,8 @@ const mag = v => Math.hypot(v.x, v.y, v.z);
 const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
 const rotate = (r, v) => ({ x: v.x * r.cos - v.y * r.sin, y: v.x * r.sin + v.y * r.cos, z: v.z });
 const earlier = (a, b) => a.t - b.t || a.p.id - b.p.id;
+const groundMobile = u => !u.structure && !(u.footprint?.length) && (u.foot || u.kind === 'VEHICLE' || u.flies);
+const spaceMobile = u => u.isMobile && !u.isStructure && !u.isStation && !u.isPad;
 function push(heap, e) {
   let i = heap.length;
   heap.push(e);
@@ -84,10 +86,13 @@ function schedule(p, now, heap) {
 }
 
 export class TacticalMovement extends RamImpacts {
-  constructor(R, domain, allied = null, groundZ = null) {
+  constructor(R, domain, allied = null, groundZ = null, { fighterFlightOwnsPairs = false, hostileRamsOnly = false, softAllies = false } = {}) {
     super(R, domain);
     this.allied = allied;
     this.groundZ = groundZ;
+    this.fighterFlightOwnsPairs = fighterFlightOwnsPairs;
+    this.hostileRamsOnly = hostileRamsOnly;
+    this.softAllies = softAllies;
     this.motionStops = 0;
   }
   begin(units, dt) {
@@ -96,13 +101,18 @@ export class TacticalMovement extends RamImpacts {
     // A mover may pop the waypoint based on the proposed end before we resolve
     // contacts. Remember one head, not a copy of every path or the order queue.
     for (const u of units) {
-      const r = this.rows.get(u);
-      if (r?.epoch !== this.epoch) continue;
-      r.path = u.path;
-      r.head = u.path?.[0];
-      r.second = u.path?.[1];
-      r.pathLength = u.path?.length;
+      this.groundLeg(u, u.path?.[0]);
     }
+  }
+  // Routing can revise the head after begin(). Track the leg the mover
+  // actually used, not the one it had at the start of the tick.
+  groundLeg(u, head) {
+    const r = this.rows.get(u);
+    if (r?.epoch !== this.epoch) return;
+    r.path = u.path;
+    r.head = head;
+    r.second = u.path?.[1];
+    r.pathLength = u.path?.length;
   }
   eligible(u) {
     if (super.eligible(u)) return true;
@@ -125,13 +135,27 @@ export class TacticalMovement extends RamImpacts {
       return !u.spot && !u.untargetable && (u.foot || u.flies || ((u.structure || u.kind === 'STRUCTURE') && !!u.footprint?.length));
     return u.isStation || (!u.isPad && u.type?.behaviors?.().has('SPACE_OBSTACLE') && !u.isField);
   }
+  teammates(a, b) {
+    if (this.land) return this.allied ? this.allied(a.side, b.side) : a.side === b.side;
+    const team = a.player?.team;
+    return team != null && team === b.player?.team;
+  }
   passThrough(a, b) {
-    if (!this.land) return a.carrier === b || b.carrier === a;
+    // Mobile allies use steering to make room, not a physics stop. If the
+    // lane is too narrow to yield, let them pass without damage.
+    const mobile = this.land ? groundMobile : spaceMobile;
+    if (this.softAllies && mobile(a) && mobile(b) && this.teammates(a, b)) return true;
+    if (!this.land) {
+      // Fighters bank, weave and orbit at a minimum speed. Treating two of
+      // them as stopping hulls makes them retry the same contact indefinitely.
+      // Fighter-to-ship and ship-to-ship contacts are still solid.
+      return a.carrier === b || b.carrier === a || (this.fighterFlightOwnsPairs && a.isFighter && b.isFighter);
+    }
     if (a.squad?.entering === b || b.squad?.entering === a) return true;
     return (
       ((a.crusher && (b.squashable || (a.supercrusher && b.squashableBig))) ||
         (b.crusher && (a.squashable || (b.supercrusher && a.squashableBig)))) &&
-      !(this.allied ? this.allied(a.side, b.side) : a.side === b.side)
+      !this.teammates(a, b)
     );
   }
   end(units, onImpact) {
@@ -225,7 +249,8 @@ export class TacticalMovement extends RamImpacts {
           changed.push(r);
           this.motionStops++;
         }
-      if (ram && this.latch(a, b))
+      // Keep the same stops and queue propagation; allies only skip damage.
+      if (ram && (!this.hostileRamsOnly || !this.teammates(a.u, b.u)) && this.latch(a, b))
         damage.push([a.u, b.u, Math.min(a.u.maxHealth, b.u.maxHealth) * Math.min(0.4, Math.max(0.025, 0.14 * (closing / rate) ** 2)), at]);
       for (const r of changed) for (const p of r.neighbors) if (p !== e.p) schedule(p, e.t, heap);
     }

@@ -2,6 +2,7 @@
 const { chromium } = require('playwright-core'),
   assert = require('node:assert/strict'),
   { join } = require('node:path'),
+  { existsSync, readFileSync } = require('node:fs'),
   { tmpdir } = require('node:os');
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
@@ -12,8 +13,37 @@ const { chromium } = require('playwright-core'),
     const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     p.setDefaultTimeout(45000);
     const errors = [];
-    p.on('pageerror', e => errors.push(e.message));
-    await p.goto('http://127.0.0.1:8590/');
+    p.on('pageerror', e => {
+      errors.push(e.message);
+      console.error(e.message);
+    });
+    if (process.argv.includes('--checkout')) {
+      await p.route(
+        url =>
+          url.hostname === '127.0.0.1' &&
+          (/^\/js\/[\w./-]+\.js$/.test(url.pathname) || url.pathname === '/play.html' || /^\/[\w-]+\.css$/.test(url.pathname)),
+        async route => {
+          const pathname = new URL(route.request().url()).pathname;
+          const file = join(__dirname, '../public', pathname);
+          if (!existsSync(file)) return route.continue();
+          if (pathname === '/play.html') {
+            const response = await route.fetch();
+            const glue = (await response.text()).match(/<meta name="swr-universal"[\s\S]*?(?=<\/head>)/)?.[0];
+            assert(glue, 'Expected mounted play metadata');
+            return route.fulfill({ response, body: readFileSync(file, 'utf8').replace('</head>', `${glue}</head>`) });
+          }
+          await route.fulfill({
+            path: file,
+            headers: {
+              'cross-origin-resource-policy': 'same-origin',
+              'cross-origin-opener-policy': 'same-origin',
+              'cross-origin-embedder-policy': 'require-corp'
+            }
+          });
+        }
+      );
+    }
+    await p.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');
     const f = p.frameLocator('#game');
     for (const id of [
       'TITLE_PLAY',
@@ -57,6 +87,79 @@ const { chromium } = require('playwright-core'),
       assert.equal(await edge.count(), 0);
       await close.click();
       await frame.waitForFunction(() => !game.paused && !game.controlsLocked && !game.galacticPauseCount);
+    }
+    if (galaxy && process.argv.includes('--smart')) {
+      const fixture = async () =>
+        frame.evaluate(async () => {
+          const g = game.galaxy;
+          const { db } = await import('/js/gamedata.js');
+          const ship = db.type(game.me === 'Rebel' ? 'Corellian_Corvette' : 'Tartan_Patrol_Cruiser');
+          const a = g.planets.find(
+            p =>
+              p.selectable &&
+              !p.restricted &&
+              p.owner === game.me &&
+              g.links[p.index].some(({ to }) => g.planets[to].selectable && !g.planets[to].restricted && g.planets[to].owner === game.me)
+          );
+          if (!ship || !a) throw Error('Expected two linked friendly planets for the fixture');
+          const b = g.links[a.index].find(
+            ({ to }) => g.planets[to].selectable && !g.planets[to].restricted && g.planets[to].owner === game.me
+          ).to;
+          const fleet = { planet: a.index, owner: game.me, units: [{ type: ship }], path: [], dest: -1, leg: null, pos: null, slot: 0 };
+          g.fleets.push(fleet);
+          if (!game.moveFleet(fleet, b)) throw Error('Fleet order refused');
+          fleet.leg.t = 1e7; // Use the native arrival callback without waiting for the whole trip.
+          game.simulate(1 / 30);
+          return { paused: game.userPaused, selected: game.selected, target: b, pending: game.busy, name: g.planets[b].name };
+        });
+      const settings = async () => {
+        await p.keyboard.press('Escape');
+        await f.locator('[data-id="IDC_INGAME_OPTIONS"]:visible').click();
+        const s = f.getByRole('dialog', { name: 'Settings', exact: true });
+        await s.getByRole('tab', { name: 'Gameplay', exact: true }).click();
+        await require('./gameplay-test-fields.cjs').topic(s, 'pace');
+        const control = s.getByRole('checkbox', { name: 'Pause when my fleet reaches its destination' });
+        assert.equal(await control.isChecked(), false);
+        await control.check();
+        const approach = s.getByRole('checkbox', { name: 'Pause when an enemy approaches a defended system' });
+        assert.equal(await approach.isChecked(), false);
+        await approach.check();
+        await s.getByRole('button', { name: 'Back', exact: true }).click();
+        await f.locator('[data-id="IDC_GAME_OPTIONS_RESUME"]:visible').click();
+        await frame.waitForFunction(() => !game.paused && !game.menus.open);
+      };
+      assert.notEqual((await fixture()).paused, true, 'A fresh profile does not pause on arrival');
+      await settings();
+      const hit = await fixture();
+      assert(hit.paused && !hit.pending && hit.selected === hit.target, JSON.stringify(hit));
+      await play.waitFor();
+      await p.setViewportSize({ width: 390, height: 844 });
+      const note = f.locator('.game-pause-event .game-pause-status');
+      assert.match(await note.innerText(), /^Fleet arrived · /);
+      const bounds = await note.boundingBox();
+      assert(bounds.width > 50 && bounds.width <= 390 - 24);
+      await play.press('Enter');
+      await frame.waitForFunction(() => !game.paused && !game.smartPauseReason);
+      const approach = await frame.evaluate(async target => {
+        const { db } = await import('/js/gamedata.js');
+        const { orderMove } = await import('/js/game/fleets.js');
+        const g = game.galaxy;
+        const enemy = game.me === 'Rebel' ? 'Empire' : 'Rebel';
+        const a = g.links[target].find(({ to }) => !g.planets[to].restricted).to;
+        const ship = db.type(enemy === 'Rebel' ? 'Corellian_Corvette' : 'Tartan_Patrol_Cruiser');
+        const fleet = { planet: a, owner: enemy, units: [{ type: ship }], path: [], dest: -1, leg: null, pos: null, slot: 0 };
+        g.fleets.push(fleet);
+        if (!orderMove(g, fleet, target, null, null, { free: true, path: [target] })) throw Error('Could not order the hostile test fleet');
+        game.simulate(1 / 30);
+        return { paused: game.userPaused, selected: game.selected, stillApproaching: !!fleet.leg };
+      }, hit.target);
+      assert.deepEqual(approach, { paused: true, selected: hit.target, stillApproaching: true });
+      assert.match(await note.innerText(), /^Enemy fleet approaching · /);
+      await play.press('Enter');
+      await frame.waitForFunction(() => !game.paused && !game.smartPauseReason);
+      assert.deepEqual(errors, []);
+      console.log('PASS Smart Pause: both options off by default, native arrival and hostile approach, camera focus and keyboard resume.');
+      return;
     }
     const modern = f.locator('body > .game-pause-ui > button');
     await modern.waitFor();

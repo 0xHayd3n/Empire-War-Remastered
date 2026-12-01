@@ -84,9 +84,9 @@ export function universalModeNavigation({ setup, current, host }) {
     for (const [mode, name] of Object.entries(names)) button(d.querySelector('.era-choices'), name, () => pick(mode, localModes));
     button(d.querySelector('footer'), 'Main menu', () => home());
   };
-  const pick = async (mode, back = localModes) => {
+  const pick = async (mode, back = localModes, presentation) => {
     if (!eraMode(mode)) return;
-    if (mode === 'conquest' || operation(mode)) return run(mode, back);
+    if (mode === 'conquest' || operation(mode)) return run(mode, back, null, presentation);
     close();
     let selected,
       closed = false,
@@ -162,7 +162,7 @@ export function universalModeNavigation({ setup, current, host }) {
       if (!closed) sheet.info(e.message);
     }
   };
-  const run = async (mode, back = () => home(mode === 'continue' ? 'title' : 'modes'), selection = null) => {
+  const run = async (mode, back = () => home(mode === 'continue' ? 'title' : 'modes'), selection = null, presentation) => {
     close();
     const again = () => pick(mode, back);
     const returnTo = mode === 'conquest' || operation(mode) ? back : again;
@@ -170,7 +170,7 @@ export function universalModeNavigation({ setup, current, host }) {
     // inside the host's newly mounted frame, never a native staging redirect.
     const profiles = operation(mode) ? ui => operationProfiles(ui, { current, mode, host, selection }) : undefined;
     try {
-      const ok = await setup(mode, returnTo, profiles);
+      const ok = await setup(mode, returnTo, profiles, presentation);
       if (ok !== false) return true;
     } catch (e) {
       console.warn('Universal mode setup', e);

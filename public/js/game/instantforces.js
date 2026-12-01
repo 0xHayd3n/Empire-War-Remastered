@@ -25,6 +25,13 @@ export function instantForces(catalog, current, native) {
   return {
     get,
     resolve,
+    // A local faction can have a compiled land roster but no native opening.
+    // Keep its source and revision; never pick another profile as a default.
+    localGround: faction => {
+      const nativePick = get('land', faction);
+      const scoped = factionKey(current, faction);
+      return nativePick?.home ? faction : get('land', scoped) ? scoped : null;
+    },
     load,
     options: d => [...choices[d]].map(([k, c]) => [k, c.label]),
     guest: (d, v) => !!get(d, v) && !get(d, v).home,

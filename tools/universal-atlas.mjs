@@ -15,6 +15,7 @@ import { fallCustomRevision } from './universal-fall-layouts.mjs';
 import { appearances, appearanceEligible, validPaint } from '../public/js/game/appearancechoices.js';
 import { campaignCaps, validCap, campaignCapOptions } from '../public/js/game/campaigncaps.js';
 import { canonEligible, fractalEligible, envoyStart, equalFootingStart } from '../public/js/game/universaleligibility.js';
+import { frontierEligible } from '../public/js/game/frontiermission.js';
 import { validValue, validLoss, rescueCampaign } from '../public/js/game/universalrules.js';
 const digest = s => createHash('sha256').update(s).digest('hex');
 function stockStamp(game, fieldsOnly = false) {
@@ -66,6 +67,11 @@ export function launchPlan(atlas, q) {
     v = r?.variants.find(v => v.id === q.target);
   if (!v || !['easy', 'medium', 'hard'].includes(q.difficulty)) throw Error('Invalid campaign selection.');
   const options = {};
+  if (Object.hasOwn(q, 'frontier')) {
+    if (q.frontier !== true || !frontierEligible(p, r, v) || [q.envoy, q.expedition, q.heroRescue, q.convoy, q.recovery, q.relief].some(Boolean))
+      throw Error('Hold the Frontier is available only as the stock Rebel Equal Footing objective.');
+    options.frontier = true;
+  }
   for (const k of ['treasury', 'politics'])
     if (q[k] != null) {
       if (!validValue(k, q[k]) || !atlas.profiles.some(p => p.donor?.values[k] === q[k])) throw Error('Unknown rule value.');
@@ -105,6 +111,11 @@ export function launchPlan(atlas, q) {
       throw Error('Hero rescue unavailable.');
     options.heroRescue = true;
   }
+  if (Object.hasOwn(q, 'relief')) {
+    if (q.relief !== true || [q.frontier, q.recovery, q.convoy, q.envoy, q.heroRescue, q.expedition].some(Boolean) || !equalFootingStart(p, r, v))
+      throw Error('Relief Line unavailable.');
+    options.relief = true;
+  }
   if (Object.hasOwn(q, 'recovery')) {
     if (q.recovery !== true || q.convoy || q.envoy || q.heroRescue || q.expedition || !equalFootingStart(p, r, v))
       throw Error('Derelict recovery unavailable.');
@@ -115,7 +126,7 @@ export function launchPlan(atlas, q) {
       throw Error('Freight charter unavailable.');
     options.convoy = true;
   }
-  for (const key of ['mercenaries', 'fighterSupport'])
+  for (const key of ['mercenaries', 'fighterSupport', 'supplyLanes', 'orbitalRecon', 'rebuild', 'raids', 'veteranCrews', 'fightingRetreat', 'blockades', 'frontTruce'])
     if (Object.hasOwn(q, key)) {
       if (q[key] !== true || !equalFootingStart(p, r, v)) throw Error('Station services unavailable.');
       options[key] = true;

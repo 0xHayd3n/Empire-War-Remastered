@@ -118,8 +118,11 @@ export function mountPauseView(game) {
         lastIcon = paused;
         paintButton(button, paused);
         button.hidden = !!readOnly();
-        status.textContent = paused ? label('TEXT_GAME_PAUSED', 'Game paused') : '';
       }
+      const reason = paused && game.smartPauseReason;
+      const text = paused ? reason || label('TEXT_GAME_PAUSED', 'Game paused') : '';
+      if (text !== status.textContent) status.textContent = text;
+      root.classList.toggle('game-pause-event', !!reason);
       const frost = paused && !traditional;
       if (frost !== frosted) {
         root.classList.toggle('game-pause-edge', frost);

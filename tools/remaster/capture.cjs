@@ -24,14 +24,18 @@ async function capture(job, { world, backend, trial, focus = null, inventory = f
       )
         report.errors.push(m.text().slice(0, 1000));
     });
+    // This fresh browser context is the explicit stock control even when the
+    // real game starts a released map with its remaster enabled by default.
+    const { landRecipes } = await import('../../public/js/landscape-recipes.js');
     await page.addInitScript(
-      ({ gl, eaw }) => {
+      ({ gl, eaw, originals }) => {
         if (gl) sessionStorage.setItem('swr-webgpu-dropped', '1');
         if (eaw) localStorage.setItem('swr.game', 'eaw');
+        localStorage.setItem('swr-gfx', JSON.stringify({ landscapeOverrides: originals }));
       },
-      { gl: backend === 'webgl', eaw: job.scope.edition === 'eaw' }
+      { gl: backend === 'webgl', eaw: job.scope.edition === 'eaw', originals: Object.fromEntries(landRecipes.map(r => [r.option, false])) }
     );
-    await page.goto('http://127.0.0.1:8590/');
+    await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');
     const f = page.frameLocator('#game'),
       board = f.locator('.op-setup');
     for (const id of ['TITLE_PLAY', 'IDC_INSTANT_BATTLE_BUTTON']) await f.locator(`[data-id="${id}"]:visible`).click();
@@ -40,7 +44,7 @@ async function capture(job, { world, backend, trial, focus = null, inventory = f
       world ||
         [
           job.planet || job.file.replace(/\.ted$/i, ''),
-          profile === 'stock' ? 'Forces of Corruption' : job.scope.name.match(/^[\p{L}\d]+/u)?.[0] || '',
+          profile === 'stock' ? (job.identity.edition === 'eaw' ? '' : 'Forces of Corruption') : job.scope.name.match(/^[\p{L}\d]+/u)?.[0] || '',
           'land'
         ]
           .join(' ')

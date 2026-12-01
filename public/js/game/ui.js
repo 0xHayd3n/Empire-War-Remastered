@@ -5,12 +5,12 @@ import { db, selectionBoxColors } from '../gamedata.js';
 import {mountElementGeometry} from './elementgeometry.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
-import { iconUrl, iconCanvasRect, iconAtlas, iconOpaque } from '../icons.js';
+import { iconUrl, iconCanvasRect, visibleIconRect, iconAtlas, iconOpaque } from '../icons.js';
 import { nativeAbilityIcon } from './nativeabilityicons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
 import { ids } from './commands.js';
-import { CommandBar } from './hud.js';
+import { CommandBar, battlePortraitUrl } from './hud.js';
 import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
 import { viewOptions as prefs, tacticalWheel, showUnitVitals } from './viewpreferences.js';
 import { edgeCursor, panAxis } from './edge-scroll.js';
@@ -31,12 +31,25 @@ import { ChaseView } from './chaseview.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
 import { spaceBarWidth } from './healthbars.js';
+import { SpaceShowcase } from './space-showcase.js';
+import { recoveryCarrier } from './tactical-support.js';
+import { priorities } from './hardpoint-priority.js';
+import { ReserveBudget } from './reserve-budget.js';
+import { TacticalDesk, localTactical } from './tactical-desk.js';
+import { towingPair, carrier, interceptor, damageControlTarget, zoneRadius } from './space-doctrine.js';
+import { SpaceOrders } from './space-orders.js';
+import { SpaceCommandFeedback, SpaceFleetPanel } from './space-fleet-commands.js';
+import { FleetStances } from './fleet-stances.js';
+import { AbilityGroupPanel } from './group-abilities.js';
+import { TacticalPlan } from './tactical-plan.js';
+import { LastKnownContacts } from './last-known-contacts.js';
+import { SpaceOverview, SpaceFormation, SpaceProduction, formationOrders, drawFormationPlan } from './space-command-view.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const $ = id => document.getElementById(id);
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-import { markPortrait, paintPortraitBadge } from './portraitbadge.js';
+import { fallbackPortrait, markPortrait, paintPortraitBadge } from './portraitbadge.js';
 
 const NO_ARCS = [];
 const TURN_DRAG = 0.005;
@@ -228,10 +241,103 @@ export class UI {
     this.lastAlert = -100;
     this.placing = null;
     this.reinSig = null;
+    this.syncCommandAids();
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
     if(!this.bar)this.releaseElementLayout=mountElementGeometry('space');
     document.body.classList.toggle('original-hud', !!this.bar);
     this.bind();
+  }
+
+  syncCommandAids() {
+    const show = !!this.world.spaceShowcase && prefs.spaceCommandAids;
+    if (show === !!this.showcase) return;
+    if (show) {
+      this.showcase = new SpaceShowcase($('hud'));
+      this.spaceOrders = new SpaceOrders(this.showcase.node);
+      this.commandFeedback = new SpaceCommandFeedback(this.showcase.node);
+      this.fleetPanel = new SpaceFleetPanel(this.showcase.node, this);
+      this.spaceOverview = new SpaceOverview(this.showcase.node);
+      this.contactMemory = new LastKnownContacts();
+      this.spaceFormation = new SpaceFormation(this.showcase.node);
+      this.spaceProduction = new SpaceProduction(this.showcase.node);
+      this.fleetStances = new FleetStances(this.showcase.node, this);
+      this.abilityGroup = new AbilityGroupPanel(this.showcase.node, this);
+      if (!this.game.setup.net && !this.game.setup.replay && !this.game.observer) {
+        const label = document.createElement('label');
+        label.className = 'space-hardpoint-priority';
+        label.textContent = 'Right-click attack: ';
+        const choice = document.createElement('select');
+        choice.setAttribute('aria-label', 'Hardpoint priority');
+        for (const mode of priorities) {
+          const item = document.createElement('option');
+          item.value = mode;
+          item.textContent = mode === 'native' ? 'Native targeting' : mode[0].toUpperCase() + mode.slice(1);
+          choice.append(item);
+        }
+        label.append(choice);
+        this.showcase.node.append(label);
+        this.hardpointPriority = choice;
+      }
+      this.supportButtons = [];
+      const add = (c, label, ready, status = () => label) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'space-support-order';
+        button.textContent = label;
+        button.onkeydown = e => {
+          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+        };
+        button.onclick = () => this.game.command({ c, u: ids(this.mine()) });
+        this.showcase.node.append(button);
+        this.supportButtons.push({ button, ready, status });
+      };
+      if (!this.game.setup.net && !this.game.setup.replay && !this.game.observer) {
+        this.reserveBudget = new ReserveBudget(this, this.showcase.node);
+        for (const [on, text] of [[true, 'Hold fire'], [false, 'Resume fire']]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'space-support-order';
+          button.textContent = text;
+          button.onclick = () => this.game.command({ c: 'hold-fire', u: ids(this.mine()), on });
+          this.showcase.node.append(button);
+          this.supportButtons.push({ button, ready: list => list.some(u => u.isSquad || u.hasWeapons), status: () => text });
+        }
+      }
+      if (this.world.tacticalDoctrine) {
+        const panel=document.createElement('details'); panel.className='space-stance-panel doctrine-panel';
+        const summary=document.createElement('summary'); summary.textContent='Space field orders'; panel.append(summary);
+        const field=(label,kind,mode,ready,point=false)=>{
+          const b=document.createElement('button'); b.type='button'; b.className='space-support-order'; b.textContent=label;
+          b.onclick=()=>{
+            if(point){this.arm(`doctrine:${kind}:${mode}`);this.game.message(`${label} · choose a point on the map`);}
+            else this.game.command({c:'doctrine',kind,mode,u:ids(this.mine())});
+          };
+          panel.append(b); this.supportButtons.push({button:b,ready,status:()=>label});
+        };
+        const hasCarrier = units => units.some(carrier);
+        const repairReady = mode => units => units.length === 1 && !!damageControlTarget(units[0], mode);
+        field('Tow disabled ship','tow','',units=>!!towingPair(units),true);
+        field('Set intercept zone','intercept','',units=>units.some(interceptor),true);
+        field('Sorties: Defend carrier','sortie','defend',hasCarrier);
+        field('Sorties: Screen selected ally','sortie','screen',units=>hasCarrier(units)&&units.length===2);
+        field('Sorties: Assemble here','sortie','assemble',hasCarrier,true);
+        field('Damage control: Hull', 'repair', 'hull', repairReady('hull'));
+        field('Damage control: Engine', 'repair', 'engine', repairReady('engine'));
+        field('Damage control: Weapon', 'repair', 'weapon', repairReady('weapon'));
+        this.showcase.node.append(panel);
+      }
+      if (this.world.pointDefense) add('point-defense', 'Screen capital ship', list => list.some(u => ['CAPITAL','SUPER'].includes(u.sizeClass)) && list.some(u => /^(TARTAN_PATROL_CRUISER|CORELLIAN_CORVETTE)$/i.test(u.type.name)));
+      if (this.world.carrierRecovery) add('carrier-recovery', 'Recover at carrier', list => list.some(s => recoveryCarrier(s) && s.fighters.some(f => f.health < f.maxHealth)));
+      if (this.world.sensorDecoys) add('sensor-decoy', 'Drop sensor decoy', list => !this.world.decoy && list.some(s => s.isSquad && !s.hyper && !s.direct),
+        () => !this.world.decoy ? 'Drop sensor decoy' : this.world.decoy.until > this.world.time ? 'Decoy transmitting' : 'Decoy expired');
+      if (!this.game.setup.replay && !this.game.setup.net) this.tacticalPlan = new TacticalPlan(this.game, this.showcase.node);
+      if (localTactical(this.game)) this.tacticalDesk = new TacticalDesk(this, this.showcase.node);
+    } else {
+      if (this.groupTargeting) this.arm(null);
+      this.abilityGroup = this.tacticalPlan = this.supportButtons = this.hardpointPriority = this.reserveBudget = this.tacticalDesk = null;
+      this.showcase.destroy();
+      this.showcase = this.spaceOrders = this.commandFeedback = this.fleetPanel = this.spaceOverview = this.spaceFormation = this.spaceProduction = this.fleetStances = this.contactMemory = null;
+    }
   }
 
   bind() {
@@ -277,6 +383,7 @@ export class UI {
   }
 
   destroy() {
+    this.showcase?.destroy();
     for (const off of this.handlers) off();
     this.endTrack();
     this.track?.destroy();
@@ -343,6 +450,7 @@ export class UI {
 
   mouseDown(e) {
     if (this.game.controlsLocked) return;
+    if (!this.placing && !this.game.cine?.on && this.game.coopPlan?.mapClick(e)) return;
     this.game.audio.unlock();
     if (this.game.cine.on) {
       if (!this.game.cine.sequence) this.game.cine.stop();
@@ -710,23 +818,27 @@ export class UI {
         e.preventDefault();
         this.groups.set(n, this.selection.slice());
         this.game.message(`Group ${n} set`);
-      } else {
-        const g = (this.groups.get(n) || []).filter(s => !s.dead);
-        if (g.length) {
-          const same = g.length === this.selection.length && g.every(s => this.selection.includes(s));
-          this.select(g, false);
-          if (prefs.groupCenter === 'always' || (prefs.groupCenter === 'selected' && same)) {
-            let x = 0,
-              y = 0;
-            for (const s of g) {
-              x += s.x;
-              y += s.y;
-            }
-            this.r.rig.x = x / g.length;
-            this.r.rig.y = y / g.length;
-          }
-        }
+      } else this.recallGroup(n);
+    }
+  }
+
+  groupMembers(n) {
+    return this.groups.get(n)?.filter(s => !s.dead) || [];
+  }
+
+  recallGroup(n) {
+    const members = this.groupMembers(n);
+    if (!members.length) return;
+    const same = members.length === this.selection.length && members.every(s => this.selection.includes(s));
+    this.select(members, false);
+    if (prefs.groupCenter === 'always' || (prefs.groupCenter === 'selected' && same)) {
+      let x = 0, y = 0;
+      for (const s of members) {
+        x += s.x;
+        y += s.y;
       }
+      this.r.rig.x = x / members.length;
+      this.r.rig.y = y / members.length;
     }
   }
 
@@ -813,6 +925,7 @@ export class UI {
   }
 
   toggleDirect() {
+    if (this.game.setup.replay?.review) return;
     if (this.direct) return this.releaseDirect();
     if (!globalThis.directControl) return;
     if (this.game.lock) {
@@ -990,26 +1103,39 @@ export class UI {
       this.game.command({ c: 'face', u: ids(md.movers), h: md.face });
       return;
     }
-    const w = this.world,
-      clampP = p => ({ x: Math.max(w.min.x, Math.min(w.max.x, p.x)), y: Math.max(w.min.y, Math.min(w.max.y, p.y)) });
-    const p = md.movers.map((s, i) => {
-      const q = clampP(md.at[i]);
-      return [s.id, q.x, q.y];
-    });
-    this.game.command({ c: 'formmove', p, h: md.face, attack: !!attackMove });
+    const p = formationOrders(md, this.world);
+    this.game.command({ c: 'formmove', p, h: md.face, attack: !!attackMove, ...this.formationPace() });
     for (const [, x, y] of p) this.pings.push({ x, y, t: 0, color: attackMove ? '#ffb347' : '#6be675', r: 30 });
     this.sayMove(md.movers, p[0][1], p[0][2], attackMove);
   }
 
   startPlacing(type, dragging, vesselId = null) {
+    if (this.placing?.receipt) return;
     this.cancelPlacing();
     this.placing = { list: [], vessels: [], ghosts: [], slots: [], dragging, ok: false, x: 0, y: 0, heading: 0, turned: false, why: '' };
     this.addPlacing(type, vesselId);
     if (this.placing && !this.placing.list.length) this.cancelPlacing();
+    const pl = this.placing;
+    const escort = this.selection.find(u => !u.dead && u.isMobile && !u.hyper && u.player === this.player);
+    const arrivalHud = this.showcase?.node || (this.game.setup.net?.me === this.game.reserveSupport ? this.game.coopHud : null);
+    if (pl && arrivalHud && !dragging && escort) {
+      const b = (pl.escortButton = document.createElement('button'));
+      b.type = 'button';
+      b.className = 'space-arrival-order';
+      b.textContent = `Guard ${db.t(escort.type.str('Text_ID')) || escort.type.name} on arrival`;
+      b.setAttribute('aria-pressed', 'false');
+      b.onclick = () => {
+        if (this.placing !== pl || pl.receipt) return;
+        pl.escort = pl.escort ? null : escort.id;
+        b.setAttribute('aria-pressed', String(!!pl.escort));
+      };
+      arrivalHud.append(b);
+    }
   }
 
   addPlacing(type, vesselId = null) {
     const pl = this.placing;
+    if (pl?.receipt) return;
     if (!pl || pl.dragging) {
       if (!pl || pl.list.length) return this.startPlacing(type, false, vesselId);
     }
@@ -1033,7 +1159,9 @@ export class UI {
 
   cancelPlacing() {
     if (!this.placing) return;
+    this.commandFeedback?.clear('drop');
     for (const g of this.placing.ghosts) g.remove();
+    this.placing.escortButton?.remove();
     this.placing = null;
     showHand(null);
   }
@@ -1043,6 +1171,7 @@ export class UI {
     const g = this.r.pickGround(this.mouse.x, this.mouse.y);
     if (!g) {
       pl.ok = false;
+      if (this.commandFeedback) pl.why = 'Outside the battle area';
       showHand(pl.dragging ? null : pl.list, this.mouse.x, this.mouse.y);
       return;
     }
@@ -1101,13 +1230,25 @@ export class UI {
 
   finishPlacing(x, y) {
     const pl = this.placing;
-    if (!pl) return;
+    if (!pl || pl.receipt) return;
     this.mouse.x = x;
     this.mouse.y = y;
     this.updatePlacing();
     if (!pl.ok) {
-      this.game.message(pl.why || 'Cannot call reinforcements there', 'bad');
+      const reason = pl.why || 'Cannot call reinforcements there';
+      if (this.commandFeedback) this.commandFeedback.reject('drop', reason);
+      else this.game.message(reason, 'bad');
       this.game.audio.play('GUI_Bad_Sound');
+      return;
+    }
+    // For a single drop, keep the reserve hand until the authoritative worker
+    // confirms it. Group deployments retain their existing batch behavior.
+    if (this.commandFeedback && this.game.mirror && pl.list.length === 1) {
+      const id = this.dropReceipt = (this.dropReceipt || 0) + 1;
+      const type = pl.list[0], vesselId = pl.vessels[0];
+      const count = reserveCards(this.player).find(c => c.type === type && c.id === vesselId)?.count || 0;
+      pl.receipt = { id, more: count > 1 && this.keys.has('ShiftLeft'), x: pl.x, y: pl.y };
+      this.game.command({ c: 'reinforce', type: type.name, ...pl.at[0], h: pl.face, ...(vesselId ? { vesselId } : {}), ...(pl.escortButton?.isConnected && pl.escort ? { escort: pl.escort } : {}), receipt: id });
       return;
     }
     let r = null;
@@ -1119,6 +1260,7 @@ export class UI {
         x: p.x,
         y: p.y,
         h: pl.face,
+        ...(pl.escortButton?.isConnected && pl.escort ? { escort: pl.escort } : {}),
         ...(pl.vessels[i] ? { vesselId: pl.vessels[i] } : {})
       });
       if (r && r.why) {
@@ -1137,6 +1279,21 @@ export class UI {
     const more = left > 0 && this.keys.has('ShiftLeft');
     if (!more) this.cancelPlacing();
     this.hudTimer = 0;
+  }
+
+  dropResult(id, why) {
+    const receipt = this.placing?.receipt;
+    if (!id || receipt?.id !== id) return false;
+    this.placing.receipt = null;
+    if (why) {
+      if (this.commandFeedback) {
+        this.commandFeedback.reject('drop', why, receipt);
+        this.game.audio.play('GUI_Bad_Sound');
+      } else return false;
+    } else if (!receipt.more) this.cancelPlacing();
+    else this.commandFeedback?.clear('drop');
+    this.hudTimer = 0;
+    return true;
   }
 
   refreshReinforcements() {
@@ -1393,7 +1550,7 @@ export class UI {
     const p = {},
       all = this.world.selectablesInto((this.picking ||= []));
     for (const s of all) {
-      if (s._iconFrame !== this.overlayFrame || s.dead) continue;
+      if (s._iconFrame !== this.overlayFrame || s.dead || (s.player.team !== this.player.team && !this.sees(s)) || hiddenInJump(s)) continue;
       const h = s._iconSize / 2 + 2;
       if (Math.abs(x - s._iconX) > h || Math.abs(y - s._iconY) > h) continue;
       const d = Math.hypot(x - s._iconX, y - s._iconY);
@@ -1404,7 +1561,7 @@ export class UI {
     }
     if (best) return best;
     for (const s of all) {
-      if (!this.sees(s)) continue;
+      if (!this.sees(s) || hiddenInJump(s)) continue;
       this.screenOf(s, p);
       if (p.behind) continue;
       const r = this.screenRadius(s);
@@ -1432,8 +1589,14 @@ export class UI {
     return this.armedUsers ? this.armedUsers.filter(unit => !unit.dead) : this.mine();
   }
 
+  formationPace() {
+    const value = this.tacticalDesk?.paceValue();
+    return value && value !== 'default' ? { formationPace: value } : {};
+  }
+
   arm(mode) {
     this.armedUsers = null;
+    this.groupTargeting = false;
     if (
       mode &&
       mode !== 'special' &&
@@ -1442,11 +1605,19 @@ export class UI {
       !this.mine().some(s => s.isSquad || s.isMobile || s.hasWeapons)
     )
       mode = null;
+    if (mode !== this.armed) this.commandFeedback?.clear('attack');
     this.armed = mode;
     this.hudTimer = 0;
   }
 
   runArmed(x, y, fast = false) {
+    if (this.armed.startsWith('doctrine:')) {
+      const at=this.r.pickGround(x,y), [,kind,mode]=this.armed.split(':');
+      if (!at) return false;
+      this.game.command({c:'doctrine',kind,mode,u:ids(this.mine()),x:at.x,y:at.y});
+      return true;
+    }
+    if (this.armed === 'relocate-waypoint') return this.tacticalDesk?.relocateAt(x, y) ?? true;
     if (this.armed.startsWith('ability:')) return this.runAbility(this.armed.slice(8), x, y);
     if (this.armed === 'beacon') {
       const g = this.r.pickGround(x, y);
@@ -1474,9 +1645,14 @@ export class UI {
     const hostile = hit && hit.player.id >= 0 && hit.player.team !== this.player.team && !hit.isPad;
     if (this.armed === 'attack') {
       if (!hostile) {
-        this.game.message('Select an enemy to attack', 'bad');
+        if (this.commandFeedback) {
+          const reason = hit?.player.team === this.player.team ? 'That unit is friendly.' : 'No visible enemy at that point.';
+          this.commandFeedback.reject('attack', reason);
+          this.game.audio.play('GUI_Bad_Sound');
+        } else this.game.message('Select an enemy to attack', 'bad');
         return false;
       }
+      this.commandFeedback?.clear('attack');
       const hp = this.hardpointAt(hit, x, y);
       this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1 });
       this.pingTarget(hit, hp, '#ff5a4d');
@@ -1500,7 +1676,7 @@ export class UI {
     g.y = Math.max(w.min.y, Math.min(w.max.y, g.y));
     const am = this.armed === 'attackmove',
       way = this.armed === 'waypoint';
-    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: am, waypoint: way, fast: fast && !way });
+    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: am, waypoint: way, fast: fast && !way, ...this.formationPace() });
     this.pings.push({ x: g.x, y: g.y, t: 0, color: am ? '#ffb347' : way ? '#7fd4ff' : '#6be675', r: 40 });
     this.sayMove(mine, g.x, g.y, am);
     return true;
@@ -1522,11 +1698,10 @@ export class UI {
       target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : this.r.pickGround(x, y);
       if (!target) return false;
     }
-    const r = this.game.command(
-      def.target === 'unit'
-        ? { c: 'ability', u: ids(users), kind, on: true, t: target.id }
-        : { c: 'ability', u: ids(users), kind, on: true, x: target.x, y: target.y, z: target.z || 0 }
-    );
+    const order = { c: 'ability', u: ids(users), kind, on: true, ...(this.groupTargeting ? { one: true } : {}) };
+    const r = this.game.command(def.target === 'unit'
+      ? { ...order, t: target.id }
+      : { ...order, x: target.x, y: target.y, z: target.z || 0 });
     if (r && !r.ok) return false;
     if (def.target === 'unit') this.pingTarget(target, null, '#ffd76a');
     else {
@@ -1661,11 +1836,14 @@ export class UI {
   commandAt(x, y, attackMove, waypoint = false, fast = false) {
     const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
     if (!mine.length) return;
-    const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.hover && !this.hover.dead ? this.hover : null);
+    const last = this.hover;
+    const hit = this.systemUnder(last, x, y) || this.pick(x, y) || (last && !last.dead && this.sees(last) && !hiddenInJump(last) ? last : null);
     const voice = this.voiceOf(mine);
     if (hit && hit.player.team !== this.player.team && hit.player.id >= 0 && !hit.isPad) {
       const hp = this.hardpointAt(hit, x, y);
-      this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1 });
+      const priority = this.hardpointPriority?.value;
+      this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1,
+        ...(!hp && priority && priority !== 'native' ? { priority } : {}) });
       this.pingTarget(hit, hp, '#ff5a4d');
       this.sayAttack(mine, hp);
       return;
@@ -1675,7 +1853,7 @@ export class UI {
     const w = this.world;
     g.x = Math.max(w.min.x, Math.min(w.max.x, g.x));
     g.y = Math.max(w.min.y, Math.min(w.max.y, g.y));
-    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: !!attackMove, waypoint: !!waypoint, fast: !!fast });
+    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: !!attackMove, waypoint: !!waypoint, fast: !!fast, ...this.formationPace() });
     this.pings.push({ x: g.x, y: g.y, t: 0, color: attackMove ? '#ffb347' : waypoint ? '#7fd4ff' : '#6be675', r: 40 });
     this.radarClick(g.x, g.y, attackMove);
     this.sayMove(mine, g.x, g.y, attackMove);
@@ -1705,7 +1883,7 @@ export class UI {
       if (mine.length) {
         const attack = armed ? armed === 'attackmove' : e.ctrlKey;
         if (armed === 'guard') this.game.command({ c: 'guard', u: ids(mine), t: 0, x, y });
-        else this.game.command({ c: 'move', u: ids(mine), x, y, attack: !!attack, waypoint: armed === 'waypoint', fast: e.detail >= 2 && armed !== 'waypoint' });
+        else this.game.command({ c: 'move', u: ids(mine), x, y, attack: !!attack, waypoint: armed === 'waypoint', fast: e.detail >= 2 && armed !== 'waypoint', ...this.formationPace() });
         this.pings.push({ x, y, t: 0, color: attack ? '#ffb347' : '#6be675', r: 40 });
         this.radarClick(x, y, attack);
         if (armed === 'guard') this.say(this.voiceOf(mine), 'SFXEvent_Guard', 'SFXEvent_Move');
@@ -1730,7 +1908,7 @@ export class UI {
     if (!this.waypointsUp()) return out;
     for (const u of this.selection) {
       const o = u.order;
-      if (u.dead || u.player !== this.player || !o || (o.kind !== 'move' && o.kind !== 'attackmove') || o.x === undefined) continue;
+      if (u === this.spaceOrders?.ship || u.dead || u.player !== this.player || !o || (o.kind !== 'move' && o.kind !== 'attackmove') || o.x === undefined) continue;
       const z = u.isSquad ? this.iconAt(u).z : u.z || 0,
         pts = [
           { x: u.x, y: u.y, z, start: true },
@@ -1791,6 +1969,8 @@ export class UI {
   update(dt) {
     const rig = this.r.rig,
       k = this.keys;
+    this.syncCommandAids();
+    this.spaceOrders?.update(this);
     this.updateWaypointBeacons();
     const w = this.world;
     if (w.beacons) {
@@ -1802,6 +1982,7 @@ export class UI {
     }
     const pan = rig.dist * 0.9 * dt * scrollScale() * prefs.pan;
     const g = this.game, m = this.mouse;
+    this.showcase?.update(dt, !g.endScreen && !g.cine?.on && !g.controlsLocked && !g.tacticalMovies?.active && !g.menus?.open);
     const edge = !this.drag && !this.panDrag && !this.turnDrag && !this.direct && !this.track?.on && !this.r.chase?.on && !g.menus?.open && !g.chatDlg &&
       !g.controlsLocked && !g.cine?.on && !g.tacticalCinematics?.on && !g.tacticalMovies?.active && !g.setup.attract && !g.over && this.edgeCursor();
     let px = panAxis(k, 'SCROLL_RIGHT', 'SCROLL_LEFT', edge?.right),
@@ -1868,7 +2049,22 @@ export class UI {
       );
     }
     if (this.placing) this.updatePlacing();
+    if (this.fleetPanel) this.showcase.avoidReserveTray(this.bar?.reinforceOpen);
+    this.commandFeedback?.update(this);
+    this.fleetPanel?.update();
     if (this.moveDrag) this.updateMoveDrag();
+    this.spaceFormation?.update(this);
+    this.spaceProduction?.update(this, dt);
+    this.fleetStances?.update();
+    this.abilityGroup?.update();
+    this.tacticalPlan?.update();
+    this.tacticalDesk?.update();
+    this.reserveBudget?.update();
+    for (const { button, ready, status } of this.supportButtons || []) {
+      button.disabled = !ready(this.mine()) || this.game.over || this.game.controlsLocked || this.game.menus?.open;
+      const label = status();
+      if (button.textContent !== label) button.textContent = label;
+    }
     this.r.updateSelection(this.game.endScreen || this.track?.on ? [] : this.selection, this.player);
     this.r.fogPlacing = !!this.placing;
     this.hudTimer -= dt;
@@ -1928,9 +2124,46 @@ export class UI {
 
   drawOverlay(g) {
     if (this.game.endScreen) return;
+    this.showcase?.draw(g, this.r);
+    this.game.convoy?.draw(g, this.r);
+    this.game.warGame?.draw(g, this.r);
+    this.game.relays?.draw(g, this.r);
+    this.game.race?.draw(g, this.r);
+    this.game.coopPlan?.draw(g, this.r);
+    this.tacticalPlan?.draw(g, this.r);
+    this.tacticalDesk?.draw(g, this.r);
+    if (this.world.tacticalDoctrine) {
+      const mark=this.mine().find(s=>s.order?.interceptZone)?.order;
+      if(mark) {
+        g.save();g.strokeStyle='#9ee8fe';g.setLineDash([6,6]);g.beginPath();let pen=false;
+        for(let i=0;i<=32;i++){
+          const a=i*Math.PI/16,p=this.r.project(mark.x+zoneRadius*Math.cos(a),mark.y+zoneRadius*Math.sin(a),0,{});
+          if(p.behind){pen=false;continue;} if(pen)g.lineTo(p.x,p.y);else g.moveTo(p.x,p.y);pen=true;
+        }
+        g.stroke();g.restore();
+      }
+    }
+    this.spaceOverview?.update(this);
     this.layoutDogfights();
     const p = {},
       me = this.player;
+    const decoy = this.world.decoy;
+    if (this.showcase && decoy?.owner === me.id && decoy.until > this.world.time) {
+      this.r.project(decoy.x, decoy.y, 0, p);
+      if (!p.behind && p.x >= 0 && p.x <= this.r.width && p.y >= 18 && p.y <= this.r.height) {
+        g.save();
+        g.strokeStyle = '#a0e8ff';
+        g.fillStyle = '#e5f9ff';
+        g.setLineDash([3, 3]);
+        g.beginPath();
+        g.arc(p.x, p.y, 11, 0, Math.PI * 2);
+        g.stroke();
+        g.font = '12px system-ui';
+        g.textAlign = 'center';
+        g.fillText('Sensor decoy', p.x, p.y - 15);
+        g.restore();
+      }
+    }
     const unit = Math.min(this.r.height / 768, this.r.width / 1024);
     const iconSize = Math.max(22, Math.round(28 * unit));
     const gb = this.grabBar(),
@@ -1938,7 +2171,12 @@ export class UI {
     const grabHealth = gb && gb.health ? Math.max(10, Math.round(gb.health.w * gb.healthScale * unit)) : 0;
     this.overlayFrame = (this.overlayFrame || 0) + 1;
     this.logicFramesShown = this.logicFramesSince();
-    for (const s of this.world.selectablesInto((this.shown ||= []))) {
+    const shown = this.world.selectablesInto((this.shown ||= []));
+    if (this.contactMemory && (prefs.lastKnownContacts || this.tacticalDesk?.layers.contacts)) {
+      this.contactMemory.update(this, shown);
+      if (prefs.lastKnownContacts && this.spaceOverview.active) this.contactMemory.draw(g, this);
+    } else this.contactMemory?.clear();
+    for (const s of shown) {
       // A capture point shows the owner the viewer last saw, not one it changed to out of sight.
       const owner = s.capture && this.world.shownOwner ? this.world.shownOwner(s) : s.player.id >= 0 ? s.player : null,
         enemy = !!owner && owner.team !== me.team;
@@ -1946,15 +2184,24 @@ export class UI {
       if (hiddenInJump(s)) continue;
       this.screenOf(s, p);
       if (p.behind || p.x < -100 || p.x > this.r.width + 100 || p.y < -100 || p.y > this.r.height + 100) continue;
+      if (owner && this.spaceOverview?.paint(g, s, p.x, p.y, enemy, s === this.hover)) {
+        // Same icon picking, hover and box-selection paths as the tactical view.
+        s._iconFrame = this.overlayFrame;
+        s._iconSize = 26;
+        s._iconX = p.x;
+        s._iconY = p.y;
+        continue;
+      }
       const size = grab ? grab : s.isSquad || s.isFighter ? Math.round(iconSize * 0.9) : iconSize;
       const hasIcon = (unitIcon(s) || !!this.world.flagshipRiders?.has(s)) && this.drawUnitIcon(g, s, p.x, p.y, enemy, size);
       // the size on screen only matters without an icon, or for the corners drawn around a selected or hovered unit
-      const cornered = !this.r.rings && (s.selected || s === this.hover);
-      const r = !hasIcon || cornered ? Math.min(this.screenRadius(s), 260) : 0;
+      const contrast = prefs.combatReadability && s.selected;
+      const cornered = contrast || !this.r.rings && (s.selected || s === this.hover);
+      const r = !hasIcon || cornered ? Math.min(Math.max(contrast ? 16 : 0, this.screenRadius(s)), 260) : 0;
       const col = !owner ? '#b9c4cf' : enemy ? '#ff5a4d' : owner === me ? '#6be675' : (owner._hex ||= '#' + owner.color.getHexString());
       if (cornered) {
-        g.strokeStyle = col;
-        g.lineWidth = s.selected ? 1.6 : 1;
+        g.strokeStyle = contrast ? '#fff2bd' : col;
+        g.lineWidth = contrast ? 3 : s.selected ? 1.6 : 1;
         g.globalAlpha = s.selected ? 0.95 : 0.6;
         const c = Math.max(5, r * 0.3);
         g.beginPath();
@@ -2061,6 +2308,10 @@ export class UI {
     }
     this.pings.length = n;
     g.globalAlpha = 1;
+    this.spaceOrders?.draw(g, this.r);
+    if (this.showcase && this.moveDrag?.on && this.moveDrag.at && this.moveDrag.movers.length) {
+      drawFormationPlan(g, this.r, this.moveDrag, this.world, this.keys.has('ControlLeft') || this.keys.has('ControlRight'));
+    }
     if (this.drag && this.drag.box) {
       const d = this.drag;
       const tone = (this.boxTone ||= selectionBoxColors(this.player?.faction));
@@ -2135,7 +2386,7 @@ export class UI {
       g.strokeText(msg, this.r.width / 2, 64);
       g.fillText(msg, this.r.width / 2, 64);
     }
-    if (this.placing && this.placing.why && this.mouse.inside) {
+    if (this.placing && this.placing.why && this.mouse.inside && this.commandFeedback?.kind !== 'drop') {
       g.font = '12px "Segoe UI", sans-serif';
       g.textAlign = 'left';
       g.fillStyle = '#ff8a7a';
@@ -2177,8 +2428,7 @@ export class UI {
 
   drawUnitIcon(g, s, x, y, enemy, size) {
     const own = unitIcon(s),
-      rect = own ? iconCanvasRect((s._iconName ??= iconNameFor(s.type) || '')) : null;
-    if (own && !rect) return false;
+      rect = own ? visibleIconRect((s._iconName ??= iconNameFor(s.type) || '')) : null;
     const ix = Math.round(x - size / 2),
       iy = Math.round(y - size / 2);
     s._iconX = x;
@@ -2204,9 +2454,19 @@ export class UI {
         ? seen.stamp
         : null;
     if (own) {
-      if (!stamp) stamp = this.iconStamp(s._iconName, rect, color, size, mode, alpha, selected, pad, s);
-      g.drawImage(stamp, ix - pad, iy - pad, size + pad * 2, size + pad * 2);
-      paintPortraitBadge(g, s.type, ix, iy, size);
+      if (rect) {
+        if (!stamp) stamp = this.iconStamp(s._iconName, rect, color, size, mode, alpha, selected, pad, s);
+        g.drawImage(stamp, ix - pad, iy - pad, size + pad * 2, size + pad * 2);
+        paintPortraitBadge(g, s.type, ix, iy, size);
+      } else {
+        g.save();
+        g.globalAlpha = alpha;
+        g.drawImage(fallbackPortrait(s.type), ix, iy, size, size);
+        g.strokeStyle = color;
+        g.lineWidth = selected ? 2 : 1;
+        g.strokeRect(ix, iy, size, size);
+        g.restore();
+      }
     }
     const riders = this.world.flagshipRiders?.get(s),
       first = own ? 1 : 0;
@@ -2361,7 +2621,7 @@ export class UI {
       for (const s of sel.slice(0, 36)) {
         const d = document.createElement('div');
         d.className = 'u';
-        const url = iconFor(s.type);
+        const url = battlePortraitUrl(s.type);
         if (url) d.style.backgroundImage = `url(${url})`;
         d.title = s.name;
         d.innerHTML = '<b></b><i></i>';

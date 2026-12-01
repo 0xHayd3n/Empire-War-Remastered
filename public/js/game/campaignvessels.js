@@ -2,6 +2,13 @@
 // records, never reconstructed by matching an owner/type or a previous fleet slot.
 import { adjustCredits, creditCap } from './galacticeconomy.js';
 import { equalFooting } from './universaleligibility.js';
+import { refreshMods } from './abilities.js';
+export const crewBonus = v => v?.service >= 3 ? 10 : v?.service >= 1 ? 5 : 0;
+export function assignCrewBonus(entity, v) {
+  if (entity.dead || !entity.mods) return;
+  entity.crewShieldRegen = 1 + crewBonus(v) / 100;
+  refreshMods(entity);
+}
 const pilot = g => g?.universalPath === 1 && !g.humans && g.campaign?.name === equalFooting && g.active === 'Rebel';
 const uuid = s => typeof s === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(s);
 const integer = n => Number.isSafeInteger(n) && n >= 0 && n < Number.MAX_SAFE_INTEGER;
@@ -59,6 +66,7 @@ export function restoreVessels(g, registry) {
           !uuid(v.id) ||
           seen.has(v.id) ||
           !integer(v.rev) ||
+          (v.service !== undefined && (!integer(v.service) || v.service > 999)) ||
           (v.condition !== undefined && !validCondition(v.condition))
         )
           ok = false;
@@ -77,7 +85,7 @@ export function restoreVessels(g, registry) {
         delete u.battleSlot;
       }
 }
-export function openVesselBattle(g, planet, sides) {
+export function openVesselBattle(g, planet, sides, relief = false) {
   const cargoHere =
     g.convoy?.id &&
     g.fleets.some(f => f.owner === g.active && !f.leg && f.planet === planet && f.units.some(u => !u.dead && u.charter === g.convoy.id));
@@ -89,9 +97,9 @@ export function openVesselBattle(g, planet, sides) {
   const hireHere =
     g.hire?.id &&
     g.fleets.some(f => f.owner === g.active && !f.leg && f.planet === planet && f.units.some(u => !u.dead && u.hireId === g.hire.id));
-  const s = g.vessels || (cargoHere && g.convoy) || (salvageHere && g.recovery) || (hireHere && g.hire);
+  const s = g.vessels || (cargoHere && g.convoy) || (salvageHere && g.recovery) || (hireHere && g.hire) || (relief && g.universalRules?.relief);
   if (!s || !pilot(g) || !sides.includes(g.active)) return null;
-  let any = !!(cargoHere || salvageHere || hireHere);
+  let any = !!(cargoHere || salvageHere || hireHere || relief);
   for (const f of g.fleets)
     if (f.planet === planet && !f.leg)
       for (const u of f.units)
@@ -129,6 +137,7 @@ export function placeVessel(e, r) {
   // its previous condition with a snapshot of an incompatible template.
   if (c && (!validCondition(c) || hp.length !== c.parts.length || hp.some((h, i) => h.def.name !== c.parts[i][0]))) return;
   e.vesselId = v.id;
+  if (v.service) assignCrewBonus(e, v);
   if (!c) return;
   e.health = e.maxHealth * c.hull;
   hp.forEach((h, i) => {
@@ -159,7 +168,7 @@ export function vesselResult(cb, book, alive) {
 // Translate the entire survivor list to current roster slots
 // before the native casualty/victory code runs. A repeated result has no effects.
 export function acceptVesselResult(g, r) {
-  const s = [g.vessels, g.convoy, g.recovery, g.hire].find(s => s?.open);
+  const s = [g.vessels, g.convoy, g.recovery, g.hire, g.universalRules?.relief].find(s => s?.open);
   if (!r.vesselBattle) return !s?.open;
   if (!s?.open || s.open !== r.vesselBattle || !Array.isArray(r.vesselOutcomes)) return false;
   if (!Array.isArray(r.battleSlots) || !Array.isArray(r.alive) || !Array.isArray(r.sides) || r.vesselOutcomes.some(o => !o || !uuid(o.id)))
@@ -203,6 +212,7 @@ export function acceptVesselResult(g, r) {
       const c = o.condition;
       if (c.hull === 1 && c.parts.every(p => p[1] === 1)) delete v.condition;
       else v.condition = structuredClone(c);
+      if (g.universalRules?.veteranCrews === true && g.vessels?.flagship === v.id) v.service = Math.min(999, (v.service || 0) + 1);
       v.rev++;
     }
   }

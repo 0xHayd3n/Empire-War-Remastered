@@ -98,7 +98,9 @@ export class SpaceMirror {
         this.saves.delete('r' + m.id);
         s?.res(m);
       } else if (m.k === 'replayed') game.replayFinished?.(m);
-      else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
+      else if (m.k === 'result') {
+        if (!game.ui?.dropResult?.(m.cmd.receipt, m.why)) game.commandResult(m.cmd, { why: m.why });
+      }
       else if (m.k === 'vfs') SpaceMirror.answerFile(this.worker, m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
@@ -126,6 +128,7 @@ export class SpaceMirror {
       battlePhysicsRule: game.setup.battlePhysicsRule,
       // Forward visual impact coordinates only if the page has a consumer.
       presentArmorHits: !!w.presentArmorHits,
+      spaceShowcase: !!w.spaceShowcase,
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs'),
       pageroutes: new URLSearchParams(location.search).has('pageroutes')
@@ -262,7 +265,7 @@ export class SpaceMirror {
     if (!this.ready) return;
     if (g.lock) this.lockFrame(real);
     else {
-      const pace = (g.paused || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
+      const pace = (g.paused || g.replayTakeoverWaiting || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
       if (pace !== this.pace) {
         this.pace = pace;
         this.worker.postMessage({ k: 'pace', speed: g.speed, paused: pace[0] === 'p' });

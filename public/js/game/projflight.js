@@ -15,6 +15,10 @@ export const CAT = {
 
 export const categoryOf = P => (P._cat ??= CAT[P.str('Projectile_Category').trim().toUpperCase()] ?? 0);
 
+export function projectileImpactCue(projectile) {
+  return projectile.str('Projectile_SFXEvent_Detonate').trim() || projectile.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor').trim();
+}
+
 export const aimsOff = cat => cat < 8 && ((0xd9 >> cat) & 1) === 1;
 
 const rand = (lo, hi) => lo + (hi - lo) * simRandom();

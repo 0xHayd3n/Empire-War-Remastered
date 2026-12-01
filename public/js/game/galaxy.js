@@ -15,6 +15,12 @@ import { setDiplomacy } from './galacticrelation.js';
 import { overrideState } from './abilityoverride.js';
 import { unlockBelowTech } from './galacticproduction.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { readPatrol } from './fleet-patrol.js';
+import { readLedger } from './economy-ledger.js';
+import { readDeal } from './neutral-deals.js';
+import { restoreOperations } from './campaign-operations.js';
+import { restoreGalaxyDesk } from './galaxy-desk.js';
+import { localQuartermaster, readQuartermaster, readRecon, safeCallsign } from './quartermaster-rules.js';
 
 let orbitListener = null;
 export function onOrbit(fn) {
@@ -312,7 +318,8 @@ const visibilitySnapshot = v => ({
     discovered: p?.discovered,
     revealFrames: p?.revealFrames,
     rememberedOwner: p?.rememberedOwner,
-    mask: p?.mask || 0
+    mask: p?.mask || 0,
+    ...(Number.isFinite(p?.surveyed) && p.surveyed >= 0 ? { surveyed: p.surveyed } : {})
   }))
 });
 const visibilityState = v => ({ viewer: v.viewer, clock: v.clock || 0, planets: (v.planets || []).map(p => ({ ...p })) });
@@ -378,6 +385,15 @@ export function snapshotGalaxy(g) {
     retreatDisabled: retreatDisabledList(),
     victory: g.victorySnapshot?.() ?? g.victorySaved ?? null,
     log: g.log ? structuredClone(g.log) : null,
+    ...(g.ledger?.length ? { ledger: readLedger(g.ledger) } : {}),
+    ...(g.neutralDeal ? { neutralDeal: { ...g.neutralDeal } } : {}),
+    ...(g.dockRepair ? { dockRepair: { ...g.dockRepair } } : {}),
+    ...(g.blockade != null ? { blockade: g.blockade } : {}),
+    ...(g.warChronicle?.length ? { warChronicle: g.warChronicle.map(e => ({ ...e })) } : {}),
+    ...(g.worldPins?.length ? { worldPins: [...g.worldPins] } : {}),
+    ...(g.yardRallies ? { yardRallies: { ...g.yardRallies } } : {}),
+    ...(g.frontTruce ? { frontTruce: { ...g.frontTruce } } : {}),
+    ...(g.quartermaster && localQuartermaster(g) ? { quartermaster: readQuartermaster(g,g.quartermaster) } : {}),
     displayFilters: g.displayFilters || 0,
     autoReveal: g.autoReveal,
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
@@ -503,6 +519,10 @@ export function snapshotGalaxy(g) {
       ...(f.raid !== undefined ? { raid: f.raid } : {}),
       ...(f.landOn !== undefined ? { landOn: f.landOn } : {}),
       ...(f.departSlot !== undefined ? { departSlot: f.departSlot } : {}),
+      ...(f.patrol ? { patrol: f.patrol.slice(), patrolAfter: f.patrolAfter || 0 } : {}),
+      ...(f.callsign ? { callsign: safeCallsign(f.callsign) } : {}),
+      ...(f.recon ? { recon: { ...f.recon } } : {}),
+      ...(f.lift ? { lift: { ...f.lift } } : {}),
       units: f.units.map(u => [
         u.type.name,
         n(u.carries),
@@ -513,7 +533,9 @@ export function snapshotGalaxy(g) {
           ...(g.convoy?.id && u.charter === g.convoy.id ? { charter: u.charter } : {}),
           ...(g.recovery?.id && u.salvageId === g.recovery.id ? { salvageId: u.salvageId } : {}),
           ...(g.hire?.id && u.hireId === g.hire.id ? { hireId: u.hireId } : {}),
-          ...((g.vessels?.open || g.convoy?.open || g.recovery?.open || g.hire?.open) && u.battleSlot ? { battleSlot: u.battleSlot } : {}),
+          ...((g.vessels?.open || g.convoy?.open || g.recovery?.open || g.hire?.open || g.universalRules?.relief?.open) && u.battleSlot
+            ? { battleSlot: u.battleSlot }
+            : {}),
           ...(u.nid ? { nid: u.nid } : {}),
           ...(u.raiding ? { raiding: true } : {}),
           ...(u.pathfinder ? { pathfinder: true } : {}),
@@ -561,6 +583,8 @@ export function applyGalaxy(g, s) {
   g.victorySaved = s.victory || null;
   g.fiscal = s.fiscal ? { ...s.fiscal } : null;
   g.log = s.log ? structuredClone(s.log) : null;
+  if (g.universalPath === 1 && !s.humans && Array.isArray(s.ledger)) g.ledger = readLedger(s.ledger);
+  else delete g.ledger;
   g.displayFilters = s.displayFilters || 0;
   if (Object.hasOwn(s, 'autoReveal')) g.autoReveal = s.autoReveal;
   if (Object.hasOwn(s, 'campaignAutoResolve')) g.campaignAutoResolve = s.campaignAutoResolve;
@@ -684,6 +708,12 @@ export function applyGalaxy(g, s) {
       ...(f.raid !== undefined ? { raid: f.raid } : {}),
       ...(f.landOn !== undefined ? { landOn: f.landOn } : {}),
       ...(f.departSlot !== undefined ? { departSlot: f.departSlot } : {}),
+      ...(localQuartermaster(g) && f.owner===g.active ? {
+        callsign:safeCallsign(f.callsign), recon:readRecon(g,f.recon),
+        ...(Number.isInteger(f.lift?.to) && g.planets[f.lift.to] ? { lift:{to:f.lift.to,evacuation:f.lift.evacuation===true} } : {})
+      } : {}),
+      ...(g.universalPath && !g.humans && f.owner === g.active && readPatrol(f.patrol, g.planets.length)
+        ? { patrol: f.patrol.slice(), patrolAfter: Number.isFinite(f.patrolAfter) ? Math.max(0, f.patrolAfter) : 0 } : {}),
       units: f.units
         .map(([a, b, markerId = -1, flags = {}]) => ({ type: t(a), carries: t(b) || undefined, markerId, ...flags }))
         .filter(u => u.type),
@@ -696,8 +726,12 @@ export function applyGalaxy(g, s) {
   restoreConvoy(g, s.convoy);
   restoreRecovery(g, s.recovery);
   restoreHire(g, s.hire);
+  g.neutralDeal = readDeal(g, s.neutralDeal);
   if (s.paintPolicy || g.paintKeys) restorePaint(g, s.paintPolicy);
   if (localRebels(g) && s.fighterSupport === true) g.fighterSupport = true;
   else delete g.fighterSupport;
   if (s.vessels || g.vessels) restoreVessels(g, s.vessels);
+  restoreOperations(g, s);
+  restoreGalaxyDesk(g, s);
+  g.quartermaster = readQuartermaster(g,s.quartermaster);
 }

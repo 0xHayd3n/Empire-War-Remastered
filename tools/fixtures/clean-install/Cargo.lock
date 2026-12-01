@@ -1,0 +1,12 @@
+version = 4
+
+[[package]]
+name = "empire-at-war-browser-edition"
+version = "9.9.9"
+dependencies = [
+ "tauri",
+]
+
+[[package]]
+name = "tauri"
+version = "2.0.0"

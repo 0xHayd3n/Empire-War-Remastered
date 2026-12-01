@@ -842,6 +842,7 @@ function pickAgain(mods, stuck = false) {
 
 export let openStep = '';
 export async function openOverlay() {
+  if (globalThis.document?.querySelector('meta[name="swr-clean-stock"]')) return null;
   if (!foldersSupported() && !archivesSupported()) return null;
   openStep = 'reading the saved game folder';
   const game = foldersSupported() ? await getGame() : null;

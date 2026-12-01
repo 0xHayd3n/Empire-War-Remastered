@@ -1,0 +1,13 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "annotations": [
+    { "kind": "landmark", "label": "Ruin crossing · signature", "at": [2280, 2170], "evidence": "The registered ruin-crossing view frames the isolated stock ruin, slope and pasture shoulder." },
+    { "kind": "keep-clear", "label": "Southern muster · intentionally bare", "rect": [1200, 1030, 1660, 1490], "evidence": "Draft review area around the stock command control: leave bare deployment readable. This box is not a spawn or pathing boundary." },
+    { "kind": "route", "label": "Ruin approach · propose a two-way review", "points": [[2318, 2145], [2360, 2185]], "evidence": "Between approach-near and ruin-squad inspection targets; walk in both directions before claiming the route reads. These are camera targets, not a verified movement path." },
+    { "kind": "transition", "label": "Worn track beside the pasture shoulder", "at": [2360, 2185], "evidence": "Compare the registered low shot and crop: inspect how the turf edge meets the bare track; don't derive a material role from the slot name." },
+    { "kind": "weakest-view", "label": "Ruin slope · rock and repeated ground cues", "at": [2380, 2190], "evidence": "Recheck the landmark angle after any relief or blend work; the stock ridge shape and ruin contact are controls." }
+  ],
+  "risks": [
+    { "tag": "grass", "action": "add", "evidence": "The Dantooine scene plan pins a continuous pasture shoulder. Audit visible repeats and bare-lane readability separately." }
+  ]
+}

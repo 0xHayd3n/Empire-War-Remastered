@@ -1,5 +1,6 @@
-import { viewOptions as prefs } from './viewpreferences.js';
+import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { contactSymbol } from './radarcontacts.js';
+import { drawTacticalLayers } from './tactical-map-layers.js';
 import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { loadTextureCanvas } from '../dds.js';
@@ -452,10 +453,13 @@ export class Radar {
   }
 
   drawIcons(g, w, player, X, Y, W, H, dpr, radar, sel, bit) {
+    // A friendly ship can already be on screen during the visible part of
+    // its arrival. Keep enemy jumps off radar until they are complete.
+    const hiddenArrival = u => u.hyper && (!u.hyper.shown || u.player.team !== player.team);
     let fill = null;
     for (let pass = 0; pass < 2; pass++)
       for (const u of w.units) {
-        if (u.dead || u.hyper) continue;
+        if (u.dead || hiddenArrival(u)) continue;
         const t = this.of(u.type);
         if (!t.show) continue;
         const own = u.player.team === player.team,
@@ -486,19 +490,18 @@ export class Radar {
         g.globalAlpha = hit ? 0.5 : 1;
         const x = X(u.x),
           y = Y(u.y);
-        if (prefs.radarShapes) {
+        if (useContactShapes()) {
           contactSymbol(g, x, y, 3 * dpr * prefs.radarScale, owner?.team === player.team, !owner, c.rgb);
           continue;
         }
-        if (!t.icon) {
+        let img = c.icons.get(t.icon);
+        if (t.icon && !img && (img = this.icon(t.icon, c.c))) c.icons.set(t.icon, img);
+        if (!img) {
           const b = t.blip * dpr * prefs.radarScale;
           if (fill !== c.rgb) g.fillStyle = fill = c.rgb;
           g.fillRect(Math.round(x - b / 2), Math.round(y - b / 2), b, b);
           continue;
         }
-        let img = c.icons.get(t.icon);
-        if (!img && (img = this.icon(t.icon, c.c))) c.icons.set(t.icon, img);
-        if (!img) continue;
         const hw = (t.sx * W * prefs.radarScale) / 2,
           hh = (t.sy * H * prefs.radarScale) / 2;
         const a = (t.facing ? -(u.heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0);
@@ -522,7 +525,7 @@ export class Radar {
           seen = false,
           hidden = true;
         for (const f of q.fighters) {
-          if (f.dead || f.hyper) continue;
+          if (f.dead || hiddenArrival(f)) continue;
           lead ||= f;
           cx += f.x;
           cy += f.y;
@@ -539,19 +542,18 @@ export class Radar {
         g.globalAlpha = 1;
         const x = X(cx / n),
           y = Y(cy / n);
-        if (prefs.radarShapes) {
+        if (useContactShapes()) {
           contactSymbol(g, x, y, 3 * dpr * prefs.radarScale, own, q.player.id < 0, c.rgb);
           continue;
         }
-        if (!t.icon) {
+        let img = c.icons.get(t.icon);
+        if (t.icon && !img && (img = this.icon(t.icon, c.c))) c.icons.set(t.icon, img);
+        if (!img) {
           const b = t.blip * dpr * prefs.radarScale;
           g.fillStyle = c.rgb;
           g.fillRect(Math.round(x - b / 2), Math.round(y - b / 2), b, b);
           continue;
         }
-        let img = c.icons.get(t.icon);
-        if (!img && (img = this.icon(t.icon, c.c))) c.icons.set(t.icon, img);
-        if (!img) continue;
         const hw = (t.sx * W * prefs.radarScale) / 2,
           hh = (t.sy * H * prefs.radarScale) / 2,
           a = (t.facing ? -(lead.heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0);
@@ -604,8 +606,8 @@ export class Radar {
     const layer = this.iconLayer(W, H),
       key = this.iconKey;
     const selection = sel ? ui.selection : null;
-    if (key.shapes !== prefs.radarShapes || key.scale !== prefs.radarScale || key.time !== w.time || key.w !== W || key.h !== H || key.player !== player || key.radar !== radar || key.selection !== selection || key.selected !== (selection ? selection.length : 0) || key.fog !== (w.fog && !this.seeAll)) {
-      Object.assign(key, { shapes: prefs.radarShapes, scale: prefs.radarScale, time: w.time, w: W, h: H, player, radar, selection, selected: selection ? selection.length : 0, fog: w.fog && !this.seeAll });
+    if (key.shapes !== useContactShapes() || key.scale !== prefs.radarScale || key.time !== w.time || key.w !== W || key.h !== H || key.player !== player || key.radar !== radar || key.selection !== selection || key.selected !== (selection ? selection.length : 0) || key.fog !== (w.fog && !this.seeAll)) {
+      Object.assign(key, { shapes: useContactShapes(), scale: prefs.radarScale, time: w.time, w: W, h: H, player, radar, selection, selected: selection ? selection.length : 0, fog: w.fog && !this.seeAll });
       const lg = layer.getContext('2d');
       lg.setTransform(1, 0, 0, 1, 0, 0);
       lg.globalAlpha = 1;
@@ -625,7 +627,8 @@ export class Radar {
         p => this.colorOf(p)
       );
     this.drawEvents(g, X, Y, W, H, w.time);
-    this.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
+    if (ui.tacticalDesk?.layers.objectives !== false) this.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
+    drawTacticalLayers(g, X, Y, ui);
     if (!prefs.radarView) return;
     const corners = [
       [0, 0],

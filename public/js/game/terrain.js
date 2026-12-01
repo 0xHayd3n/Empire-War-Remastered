@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {dayWater} from '../daywater.js';
 import {orbitShader} from '../orbitcolor.js';
 import { groundFillShader, nearGroundShader, terrainSurfaceShader } from '../landlight.js';
+import { terrainRelief } from '../tacticalmaterial.js';
 import { airShader, footprintShader, lowland } from '../battlefield.js';
 import { wetSurface, wetLayerShader } from '../groundrain.js';
 import { waterShader } from '../fieldreceivers.js';
@@ -16,12 +17,7 @@ import { landscapeBlend, applyLandscapeBlend } from './endor-blend.js';
 import { endorFloor } from './endorfloor.js';
 import { endorLandscape } from './endor-landscape.js';
 import { reviewedLandscape } from './reviewed-landscape.js';
-import { yavinRecipe } from '../yavin-recipe.js';
-import { tatooineRecipe } from '../tatooine-recipe.js';
-import { hothRecipe } from '../hoth-recipe.js';
-import { geonosisRecipe } from '../geonosis-recipe.js';
-import { nabooRecipe } from '../naboo-recipe.js';
-import { utapauRecipe } from '../utapau-recipe.js';
+import { selectStockLandscape } from '../landscape-recipes.js';
 import { edition } from '../edition.js';
 import { lighting } from '../model.js';
 import { gfx } from '../gfx.js';
@@ -92,10 +88,11 @@ const terrainFragment = (mixed, survey = false) => `
   ${woodFunctions(false)}
   ${scanSamplers(false,mixed)}
   ${landscapeBlend(false,mixed)}
-  uniform float textureCubic;
+  uniform float textureCubic, materialResponse;
   ${cubicShader('glsl', true)}
   uniform vec4 fieldLook;
-  ${survey ? '#define fieldLook vec4(0.0)' : ''}
+  uniform float fieldAtmosphere;
+  ${survey ? '#define fieldLook vec4(0.0)\n#define fieldAtmosphere 0.0' : ''}
   ${airShader(false)}
   ${footprintShader(false)}
   vec3 layer(float slot) {
@@ -112,6 +109,7 @@ const terrainFragment = (mixed, survey = false) => `
       if (span < 1.0) t.rgb=mix(t.rgb,cubicRGB(at.xy,size,slot),1.0-smoothstep(0.55,1.0,span));
     }
     vec3 b = textureGrad(bump, at, gx, gy).xyz * 2.0 - 1.0;
+    ${mixed || survey ? '' : terrainRelief(false)}
     const vec3 Y = vec3(0.299, 0.587, 0.114);
     float mean = 0.0;
     if (terrainLayers > 0.0 || nearK > 0.0) mean = dot(textureLod(map,at,9.0).rgb,Y);
@@ -523,6 +521,7 @@ export async function buildTerrain(t, map, render, signal) {
       side: { value: (n - 1) * CELL },
       detail: { value: 0 },
       textureCubic: lighting.textureCubic,
+      materialResponse: lighting.materialResponse,
       groundWet: { value: 0 },
       waterLine: { value: t.water?.mode ? t.water.level : -1e20 },
       terrainLayers: {
@@ -545,6 +544,7 @@ export async function buildTerrain(t, map, render, signal) {
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       fieldLook: lighting.fieldLook,
+      fieldAtmosphere: lighting.fieldAtmosphere,
       landGround: lighting.landGround, receiverMap:lighting.receiverMap,
       landProbeOn:lighting.landProbeOn, orbitPos:lighting.orbitPos, orbitNeg:lighting.orbitNeg, wideShadow:lighting.wideShadow,
       hullShadowMatrix: lighting.hullShadowMatrix,
@@ -572,8 +572,7 @@ export async function buildTerrain(t, map, render, signal) {
   if (profile==='stock' && map?.file?.toUpperCase()==='_MP_LAND_ENDOR.TED' && signal)
     mesh.userData.landscape=endorLandscape(mesh,t,used,map,render,signal);
   else if(signal && profile==='stock'){
-    const key=map?.sourcePath?.toUpperCase().replaceAll('\\','/');
-    const recipe=[yavinRecipe,tatooineRecipe,hothRecipe,geonosisRecipe,nabooRecipe,utapauRecipe].find(r=>edition()===r.edition&&key===r.path);
+    const recipe=selectStockLandscape(profile,edition(),map?.sourcePath);
     if(recipe){t.paint.trackConstruction=true;mesh.userData.landscape=reviewedLandscape(mesh,t,used,map,render,signal,recipe,palette,()=>terrainFragment(true));}
   }
   return mesh;
@@ -618,6 +617,7 @@ const WATER_VERT = `
   void main() { vWorld = position; vDepth = depth; vMirror = mirror * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const HAZE = `
   uniform vec4 fieldLook;
+  uniform float fieldAtmosphere;
   ${airShader(false)}
   uniform vec3 fogTint; uniform vec2 fogRange;
   float haze(vec3 at) { return (1.0-airDepth(at))*(fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, at)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0); }`;
@@ -785,7 +785,7 @@ export function buildWater(t) {
       new THREE.ShaderMaterial({
         vertexShader: WATER_VERT,
         fragmentShader,
-        uniforms: { time, fog, side: sideU, shore, fogTint, fogRange, fieldLook:lighting.fieldLook, ...uniforms },
+        uniforms: { time, fog, side: sideU, shore, fogTint, fogRange, fieldLook:lighting.fieldLook, fieldAtmosphere:lighting.fieldAtmosphere, ...uniforms },
         ...more
       })
     );
@@ -842,10 +842,28 @@ export function buildWater(t) {
   }
   const frustum = new THREE.Frustum(),
     pv = new THREE.Matrix4();
-  // Usually the last visible region is still on screen. This is only a culling
-  // aid; both optical layers continue to share the original single sheet.
+  // Reviewed shore continuations share the existing optical passes and mirror.
+  // Parenting under the sheet also hides them during reflections and water-off.
+  let exterior = null;
+  if (w.mode === 1) group.userData.attachExterior = geometry => {
+    if (exterior) throw Error('Water already has a scenic continuation');
+    const extension = new THREE.Group();
+    extension.name = 'Exterior shallows';
+    extension.visible = false;
+    for (const original of group.children) {
+      const mesh = new THREE.Mesh(geometry, original.material);
+      mesh.renderOrder = original.renderOrder;
+      mesh.raycast = () => {};
+      extension.add(mesh);
+    }
+    group.add(extension);
+    exterior = { group: extension, bounds: geometry.boundingBox };
+    return { group: extension, detach: () => { extension.removeFromParent(); exterior = null; } };
+  };
+  // Usually the last visible region is still on screen.
   let lastRegion = 0;
   function inView() {
+    if (exterior?.group.visible && frustum.intersectsBox(exterior.bounds)) return true;
     if (!frustum.intersectsBox(geo.boundingBox)) return false;
     if (regions.length === 1 || frustum.intersectsBox(regions[lastRegion])) return true;
     for (let i = 0; i < regions.length; i++) {

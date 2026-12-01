@@ -16,11 +16,13 @@ import { animKinds } from './animkinds.js';
 import { tacticalCost, padCost, tacticalRules } from './tacticalrules.js';
 import { postTransitionSeconds } from './battlefrontrules.js';
 import { LandPaths } from './landpath.js';
+import { trafficSections, columnTargets, crowdDetour } from './land-formation-traffic.js';
 import { POSE_MARGIN } from './landinstances.js';
 import { cachedPose, settlePose } from './posecache.js';
 import { tickCraterGait, clearCraterGait } from './crater-gait.js';
 
 import { equip, tickBase, shieldStops, ungarrison, hostOf, specialAttack, looks, canExit, addCapturable } from './landbase.js';
+import { doctrineHit, emergencyExit, tickLandDoctrine } from './land-doctrine.js';
 import { landAbilities, useAbility, abilityBlocked, refreshMods, tickAbilities, blastFactor } from './landabilities.js';
 import { tickClashes } from './landclash.js';
 import { BountyBook, bountyValue } from './bounty.js';
@@ -1353,7 +1355,8 @@ export class LandWorld {
       k = this.kind;
     this.roomOf.set(mask, room);
     byNeed[need] = room;
-    for (let i = 0; i < n * n; i++) room[i] = o[i] && k[i] && !(k[i] & ~mask) ? 3 : 0;
+    const gate = this.gateBlocked;
+    for (let i = 0; i < n * n; i++) room[i] = o[i] && !gate?.[i] && k[i] && !(k[i] & ~mask) ? 3 : 0;
     for (let level = 1; level <= 2; level++)
       for (let y = 0; y < n; y++)
         for (let x = 0; x < n; x++) {
@@ -1399,6 +1402,7 @@ export class LandWorld {
   }
   blastReaches(o, side, proj) {
     if (!o.type.bool('Collidable_By_Projectile_Living', false)) return false;
+    if (this.battlePhysicsRule >= 5 && side >= 0 && this.ally(side, o.side)) return false;
     const immune = (proj._blastImmune ??= proj.str('Projectile_Blast_Area_Immune_Faction').trim().toUpperCase());
     if (immune) return (this.factions[o.side] || '').toUpperCase() !== immune;
     return side >= 0 && o.side >= 0 && !this.ally(side, o.side) && (o.side !== this.wild || !!o.squad?.native);
@@ -1513,7 +1517,8 @@ export class LandWorld {
     if (!this.shooter) return true;
     const ix = Math.round(x / CELL),
       iy = Math.round(y / CELL);
-    return ix >= 0 && iy >= 0 && ix < this.n && iy < this.n && !!this.open[iy * this.n + ix];
+    const i = iy * this.n + ix;
+    return ix >= 0 && iy >= 0 && ix < this.n && iy < this.n && !!this.open[i] && !this.gateBlocked?.[i];
   }
   canExit(host, q = null) {
     return canExit(this, host, q);
@@ -2059,7 +2064,7 @@ export class LandWorld {
       for (let y = ay; y <= by; y++)
         for (let x = ax; x <= bx; x++) {
           const i = y * n + x;
-          room[i] = o[i] && kind[i] && !(kind[i] & ~mask) ? 3 : 0;
+          room[i] = o[i] && !this.gateBlocked?.[i] && kind[i] && !(kind[i] & ~mask) ? 3 : 0;
         }
       for (let level = 1; level <= 2; level++)
         for (let y = ay; y <= by; y++)
@@ -5777,7 +5782,9 @@ export class LandWorld {
         this.addCombatMod(x, pm.type, pm.key, pm, pm.value);
         if (fresh && pm.landFx) this.onAttachFx?.(x, pm.landFx, pm.dur);
       });
+    if (this.tacticalDoctrine && shot && amount > 0) amount = doctrineHit(this, u, from, shot, amount, !!shot.w?.proj && lobOf(shot.w) > 0);
     const soak = Math.min(u.shield, amount);
+    if (u.emergencyDismount) emergencyExit(this, u, amount - soak);
     u.shield -= soak;
     u.health -= amount - soak;
     if (contact && amount > soak && u.health > 0) this.onArmorHit?.(u,contact,amount-soak);
@@ -7365,7 +7372,11 @@ export class LandWorld {
     }
     u.v = dt > 0 ? go / dt : 0;
     if (s.v <= 0 || d - go < 0.5) {
-      u.path = [];
+      if (this.battlePhysicsRule >= 2 && u.path.length === 1 && u.path[0] === next) {
+        // Leave the consumed leg recoverable if contact rejects this step.
+        u.legTo = next;
+        u.path.shift();
+      } else u.path = [];
       u.stopping = null;
       u.walking = false;
       u.v = 0;
@@ -7399,6 +7410,7 @@ export class LandWorld {
   paceOf(u) {
     return (
       u.mod.speed *
+      (u.suppressedUntil > this.time ? 0.58 : 1) *
       this.combatFactor(u, MOD.SPEED) *
       this.pursuit(u) *
       this.wxOf(u).speed *
@@ -7998,7 +8010,10 @@ export class LandWorld {
 
   order(squad, x, y, facing = null, exact = false) {
     const m = squad.members;
-    for (const u of m) u.freeLeg = false;
+    for (const u of m) {
+      u.freeLeg = false;
+      u.vehicleLane = null;
+    }
     if (this.clutterAt === this.time) this.clutterSent.push(squad);
     const fp = squad.formPending;
     squad.formPending = null;
@@ -8038,6 +8053,14 @@ export class LandWorld {
         : this.freeRing(x, y, Math.max(...m.map(u => Math.hypot(hardExtent(u, 'X'), hardExtent(u, 'Y')))), need)
       : this.moveGoal(lead, x, y, need);
     if (!goal) return fliers ? false : this.moveFailed(squad, x, y, facing);
+    // These legs were checked against each vehicle's clearance and keep the
+    // formation's assigned slots and pace without following its gathering leg.
+    if (fp?.lane && squad.formMove === fp.F && goal.x === x && goal.y === y) {
+      squad.formMove = null;
+      lead.path = [goal];
+      lead.vehicleLane = { ...fp.lane, goal };
+      return true;
+    }
     if (squad.formSpeed && (squad.formSpeed.x - x) ** 2 + (squad.formSpeed.y - y) ** 2 > 25) squad.formSpeed = null;
     const box = this.teamOf(squad);
     if (box) {
@@ -8232,10 +8255,65 @@ export class LandWorld {
     return { s: S, v, free: wide };
   }
 
+  recoverCrowd(u) {
+    const goal = u.path.at(-1), next = u.path[0];
+    if (!goal || next.free || u.target || u.squad.formMove || u.flies || u.inside || u.rooted || u.squad.box || u.scriptZ !== undefined) {
+      u.trafficStall = null;
+      return;
+    }
+    const radius = Math.max(2, u.hitRadius || 0), s = u.trafficStall;
+    if (!s || s.goal !== goal) {
+      u.trafficStall = { goal, x: u.x, y: u.y, retry: this.time + 1.25 };
+      return;
+    }
+    if (Math.hypot(s.x - u.x, s.y - u.y) >= Math.min(6, radius)) {
+      s.x = u.x;
+      s.y = u.y;
+      s.retry = this.time + 1.25;
+      return;
+    }
+    if (this.time < s.retry) return;
+    if (this.trafficReplanAt !== this.time) {
+      this.trafficReplanAt = this.time;
+      this.trafficReplans = 0;
+    }
+    if (this.trafficReplans >= 4) return;
+    this.trafficReplans++;
+    s.retry = this.time + 1.25;
+    const d = Math.hypot(next.x - u.x, next.y - u.y);
+    if (d < 2) return;
+    const k = Math.min(1, 70 / d), aim = k === 1 ? next : { x: u.x + k * (next.x - u.x), y: u.y + k * (next.y - u.y) };
+    const blockers = [];
+    for (const v of this.units) {
+      if (v === u || v.dead || v.inside || v.flies || !this.ally(u.side, v.side)) continue;
+      const r = radius + Math.max(2, v.hitRadius || 0) + 1, dist = Math.hypot(v.x - u.x, v.y - u.y);
+      if (dist <= 65 + r) blockers.push({ x: v.x, y: v.y, r, dist, id: v.id });
+    }
+    if (!blockers.length) return;
+    blockers.sort((a, b) => a.dist - b.dist || a.id - b.id);
+    const path = crowdDetour(u, aim, blockers.slice(0, 6), (a, b) => this.clear(a.x, a.y, b.x, b.y, u.need));
+    if (path) {
+      for (const point of path) if (point !== next) point.crowdDetour = true;
+      u.path.splice(0, k === 1 ? 1 : 0, ...path);
+    }
+  }
+
   groupMove(f, place, face) {
     const from = this.isOpen(f.x, f.y, f.need) ? { x: f.x, y: f.y } : this.nearestOpen(f.x, f.y, f.need) || { x: f.x, y: f.y };
-    const way = this.route(from.x, from.y, place.x, place.y, f.need);
+    let way = this.route(from.x, from.y, place.x, place.y, f.need);
     if (!way || !way.length) return null;
+    const [turn, next] = way, end = way[way.length - 1];
+    // The wide path's entry can turn a foot column back through its own ranks
+    // even when the actual movement cells allow a direct approach. Keep
+    // danger-aware routes and require both planning and the movement sweep to
+    // accept the shortcut; an actual obstruction still needs the longer route.
+    if (this.formationAvoidance && next && !this.routeDanger &&
+        (turn.x - from.x) * (next.x - turn.x) + (turn.y - from.y) * (next.y - turn.y) < 0 &&
+        f.units.every(({ g }) => g.q.members.every(u => u.foot)) &&
+        this.clear(from.x, from.y, end.x, end.y, f.need) &&
+        this.ramImpacts?.terrain?.limit({ need: f.need }, from, { x: end.x - from.x, y: end.y - from.y }) === 1) {
+      way = [end];
+    }
     const pts = [from, ...way], cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
     const spacing = Math.max(0, ...f.units.map(u => u.g.q.type.num('FormationSpacing', 0)));
@@ -8251,6 +8329,7 @@ export class LandWorld {
       members: f.units.map(u => ({ q: u.g.q, g: u.g, dest: null, s: 0, seg: 0, dev: 0, side: 0, off: null }))
     };
     if (F.len < 1) return null;
+    if (this.formationAvoidance === 2 && f.units.every(({ g }) => !g.team)) F.traffic = trafficSections(F);
     // At a short initial switchback, the normal 40-unit lookahead can send
     // the front rank back through following ranks. Identify it once per route.
     if (this.formationAvoidance && pts.length > 2 && cum[1] < 40) {
@@ -8259,6 +8338,44 @@ export class LandWorld {
     }
     this.groups.push(F);
     return F;
+  }
+
+  vehicleLaneClear(u, x, y) {
+    return this.isOpen(x, y, u.need) && this.ramImpacts.terrain.limit(u, u, { x: x - u.x, y: y - u.y }, false, u.need) === 1;
+  }
+
+  vehicleLanes(F, slots, x, y) {
+    if (!(this.battlePhysicsRule >= 4 && F?.pts.length > 2) || this.routeDanger || !this.ramImpacts?.terrain) return null;
+    const start = F.pts[0], dx = x - start.x, dy = y - start.y, len = Math.hypot(dx, dy);
+    if (len < 1) return null;
+    // Don't split only part of a formation: if any slot requires a real
+    // detour, leave the existing formation and pathfinding in charge.
+    for (const { q, at } of slots) {
+      const u = q.members[0];
+      if (q.members.length !== 1 || u.kind !== 'VEHICLE' || u.flies || !this.isOpen(u.x, u.y, u.need) || !this.vehicleLaneClear(u, at.x, at.y)) return null;
+    }
+    const ux = dx / len, uy = dy / len, group = {};
+    const along = ({ q }) => (q.members[0].x - start.x) * ux + (q.members[0].y - start.y) * uy;
+    const first = slots.slice().sort((a, b) => along(b) - along(a) || a.q.id - b.q.id);
+    return new Map(first.map(({ q }, i) => {
+      if (!i) return [q, { group }];
+      const front = first[i - 1].q.members[0], u = q.members[0];
+      // Wait for accepted motion, not a fixed launch stagger: a lead hull
+      // may still be turning, or waiting for infantry. Bound the hold so a
+      // blocked leader cannot stop everyone behind it forever.
+      const gap = 2 * (u.hitRadius + front.hitRadius);
+      const wait = Math.min(6, Math.PI / Math.max(0.1, front.stopTurn || front.turn) + 2 * gap / Math.max(1, F.speed));
+      return [q, { group, front, ux, uy, x: front.x, y: front.y, gap, until: this.time + wait }];
+    }));
+  }
+
+  vehicleYield(lane) {
+    const front = lane?.front;
+    if (!front) return false;
+    if (this.time < lane.until && !front.dead && !front.inside && front.vehicleLane?.group === lane.group &&
+        ((front.lastX ?? front.x) - lane.x) * lane.ux + ((front.lastY ?? front.y) - lane.y) * lane.uy < lane.gap) return true;
+    lane.front = null;
+    return false;
   }
 
   groupAt(F, d) {
@@ -8359,6 +8476,11 @@ export class LandWorld {
         going.push(m);
       }
       if (going.length < 1) continue;
+      const column = new Map();
+      for (const zone of F.traffic || []) {
+        const near = going.filter(m => !m.fight && m.s >= zone.start - 35 && m.s <= zone.end + 12);
+        for (const [m, at] of columnTargets(zone, near)) if (m.s < zone.end && !column.has(m)) column.set(m, at);
+      }
       let most = 0,
         least = 0;
       for (const m of going) {
@@ -8418,7 +8540,24 @@ export class LandWorld {
           const o = u.off || { x: 0, y: 0 };
           let pt = { x: at.x + (c * o.x - s * o.y) * kk, y: at.y + (s * o.x + c * o.y) * kk };
           if (!this.isOpen(pt.x, pt.y, u.need)) pt = { x: Q.x, y: Q.y };
-          if (F.entryTurn && u.foot && m.s < F.cum[1] + 120) {
+          const inColumn = column.has(m);
+          if (inColumn) {
+            const advance = column.get(m);
+            if (advance - m.s < 2) {
+              u.path = [];
+              continue;
+            }
+            let p = this.groupAt(F, advance);
+            for (let i = m.seg; i > 0 && i < F.pts.length - 1 && F.cum[i] < advance; i++) {
+              const knot = F.pts[i];
+              if ((knot.x - u.x) ** 2 + (knot.y - u.y) ** 2 > 16 && !this.clear(u.x, u.y, p.x, p.y, u.need)) {
+                p = knot;
+                break;
+              }
+            }
+            pt = { x: p.x, y: p.y };
+          }
+          if (!inColumn && F.entryTurn && u.foot && m.s < F.cum[1] + 120) {
             // Aim beyond the turn only when both the lane and the soldier's
             // own offset slot are reachable. Fade back to 40 over 120 units;
             // snapping the target back can send ranks through one another again.
@@ -8433,12 +8572,12 @@ export class LandWorld {
             u.formRouteAt = this.time + 1;
             const r = this.route(u.x, u.y, pt.x, pt.y, u.need);
             if (r && r.length) {
-              r[r.length - 1] = pt;
+              if (!inColumn) r[r.length - 1] = pt;
               u.path = r;
               continue;
             }
           }
-          u.path = [pt];
+          u.path = inColumn && !this.isOpen(pt.x, pt.y, u.need) ? [] : [pt];
         }
       }
       this.groups[k++] = F;
@@ -8496,6 +8635,14 @@ export class LandWorld {
     const all = list.map(q => this.ground(q)),
       per = db.constants.num('Max_Formation_Area', 14) || 14;
     const k = Math.floor(all.reduce((a, g) => a + 4 * g.hx * g.hy, 0) / 400 / per) + 1;
+    // Dense formations need enough space for a late rank to pass a squad
+    // already parked in its slot. Small formations keep their authored spacing.
+    if (this.formationAvoidance === 2 && all.length >= 10) for (const g of all) {
+      if (g.team || g.flies) continue;
+      const gap = Math.min(1, Math.max(0.25, Math.min(g.hx, g.hy) / 10));
+      g.w += gap;
+      g.d += gap;
+    }
     let clusters = [all];
     if (k > 1 && k <= all.length) {
       all.forEach((g, i) => (g.c = i % k));
@@ -8664,7 +8811,8 @@ export class LandWorld {
     forms.sort((a, b) => (a.x - C.x) ** 2 + (a.y - C.y) ** 2 - (b.x - C.x) ** 2 - (b.y - C.y) ** 2);
     const P = forms[0],
       from = this.isOpen(P.x, P.y) ? P : P.units[0].g.q.members[0],
-      need = Math.max(...forms.map(f => f.need));
+      need = Math.max(...forms.map(f => f.need)),
+      mixed = this.battlePhysicsRule >= 4 && list.some(q => q.members.some(u => u.foot));
     const room = db.constants.num('BetweenFormationSpacing', 5);
     const found = this.placeAnchors(x, y, forms[0].need, (A, forced) => {
       const way = this.route(from.x, from.y, A.x, A.y, need);
@@ -8720,11 +8868,14 @@ export class LandWorld {
     for (const p of placed) {
       const pace = p.f.units.length > 1 ? p.f.speed : null;
       const F = p.f.units.length > 1 && !p.f.flies ? this.groupMove(p.f, p, face) : null;
-      for (const u of p.f.units) {
-        const at = { x: p.x + c * u.off.x - s * u.off.y, y: p.y + s * u.off.x + c * u.off.y, face };
-        out.set(u.g.q, at);
-        u.g.q.formSpeed = pace ? { v: pace, x: at.x, y: at.y } : null;
-        u.g.q.formPending = F ? { F, at } : null;
+      const slots = p.f.units.map(({ g, off }) => ({
+        q: g.q, at: { x: p.x + c * off.x - s * off.y, y: p.y + s * off.x + c * off.y, face }
+      }));
+      const lanes = mixed ? this.vehicleLanes(F, slots, p.x, p.y) : null;
+      for (const { q, at } of slots) {
+        out.set(q, at);
+        q.formSpeed = pace ? { v: pace, x: at.x, y: at.y } : null;
+        q.formPending = F ? { F, at, lane: lanes?.get(q) } : null;
       }
     }
     return out;
@@ -9248,6 +9399,7 @@ export class LandWorld {
     if (this.interp) this.snapPrev();
     this.settleRestored();
     this.time += dt;
+    if (this.tacticalDoctrine) tickLandDoctrine(this, dt);
     const sim = !this.puppet;
     // Consume the preceding tick's accepted travel before sampling this tick's
     // ground. Stamping after unit placement left feet one depression too high.
@@ -9259,6 +9411,7 @@ export class LandWorld {
       this.teamSight();
       if ((this.pointsDt = (this.pointsDt || 0) + dt) >= 0.2) {
         this.updatePoints(this.pointsDt);
+        if (this.signalGate?.pending) this.signalGate.sync();
         this.projectileMods.tick(this.time, (u, pm) => this.dropCombatMod(u, pm));
         this.pointsDt = 0;
       }
@@ -9560,14 +9713,19 @@ export class LandWorld {
         continue;
       }
       const led = u.squad.box && !u.squad.ext && u.slot ? this.teamWalk(u, u.squad.box, dt) : false;
-      const next = led || u.startAt > this.time ? null : u.path[0];
+      if (u.vehicleLane && u.vehicleLane.goal !== u.path.at(-1)) u.vehicleLane = null;
+      const lane = u.vehicleLane;
+      const waiting = this.vehicleYield(lane) || u.startAt > this.time;
+      if (this.formationAvoidance === 2 && !led && !waiting) this.recoverCrowd(u);
+      const next = led || waiting ? null : u.path[0];
       if (!led) u.v = 0;
       if (led) {
       } else if (next) {
+        if (this.battlePhysicsRule >= 2) this.ramImpacts.groundLeg(u, next);
         const dx = next.x - u.x,
           dy = next.y - u.y,
           d = Math.hypot(dx, dy);
-        const P = u.ccPush,
+        const P = next.crowdDetour ? null : u.ccPush,
           want = P && d > 0 ? Math.atan2(dy / d + P.y, dx / d + P.x) : Math.atan2(dy, dx);
         let da = want - u.heading;
         da = Math.atan2(Math.sin(da), Math.cos(da));
@@ -9642,7 +9800,8 @@ export class LandWorld {
           const fx = u.x + Math.cos(u.heading) * go,
             fy = u.y + Math.sin(u.heading) * go;
           const sh = this.shooter && u.foot && !u.flies ? this.shooter : null,
-            can = (x, y) => (sh ? sh.footOk(u, x, y, (u.need & ~3) | 1) : this.isOpen(x, y, (u.need & ~3) | 1)),
+            can = (x, y) => lane ? this.vehicleLaneClear(u, x, y)
+              : sh ? sh.footOk(u, x, y, (u.need & ~3) | 1) : this.isOpen(x, y, (u.need & ~3) | 1),
             gx = u.x + (dx / d) * go,
             gy = u.y + (dy / d) * go;
           if (u.flies || (!sh && next.free && this.freeOk(fx, fy)) || can(fx, fy)) {

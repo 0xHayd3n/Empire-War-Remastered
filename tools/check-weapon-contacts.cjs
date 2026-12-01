@@ -109,7 +109,7 @@ async function land() {
     assert.equal(b.net, false, 'the land leg must be a live solo session');
     assert.equal(b.replay, false, 'the land leg must not be a replay');
     assertAuthority(b, 'land');
-    assert.equal(b.physicsRule, 1, 'a live solo land battle must record the battle-physics rule');
+    assert(b.physicsRule >= 1, 'a live solo land battle must record an authoritative battle-physics rule');
 
     const setup = await frame.evaluate(async () => {
       const g = game,

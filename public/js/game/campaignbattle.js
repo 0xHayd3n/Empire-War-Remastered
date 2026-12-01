@@ -1,4 +1,5 @@
 import { createBoarding, recoveredPrize } from './derelicttactical.js';
+import { yardType } from './relief-operation.js';
 import { placeVessel, vesselResult } from './campaignvessels.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { isMarkerRole } from './markerrole.js';
@@ -581,13 +582,27 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       t.spawnPoints.push({ x: at.x, y: at.y, heading: Number.isFinite(at.heading) ? at.heading : Math.atan2(-at.y, -at.x) });
     }
   if (cb.recovery) createBoarding(cb, book);
+  if (cb.relief === 'supported') {
+    const t = db.type(yardType);
+    const a = Math.atan2(defend.y - entry.y, defend.x - entry.x);
+    const at = (v, lo, hi) => Math.max(lo + 200, Math.min(hi - 200, v));
+    if (t) {
+      const x = at(entry.x - 460 * Math.sin(a), w.min.x, w.max.x);
+      const y = at(entry.y + 460 * Math.cos(a), w.min.y, w.max.y);
+      const yard = w.spawn(t, owner(teams[cb.attacker.team]), x, y, a);
+      if (yard) {
+        yard.reliefSupport = true;
+        book.reliefYard = yard;
+      }
+    }
+  }
   w.recountPop();
   return book;
 }
 
 export function sideBeaten(w, team) {
   for (const u of w.units)
-    if (!u.dead && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
+    if (!u.dead && !u.reliefSupport && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
   for (const s of w.squads) if (!s.dead && s.player.team === team && s.player.id >= 0 && spaceVictoryRelevant(s.type)) return false;
   return true;
 }
@@ -664,6 +679,7 @@ export function battleResult(w, book, cb, winnerTeam) {
     planet: cb.planet,
     ...vesselResult(cb, book, alive),
     ...(cb.recovery ? recoveredPrize(cb, book, winnerTeam, alive) : {}),
+    ...(cb.relief ? { relief: cb.relief } : {}),
     alive,
     station: !!(book.station && !book.station.dead),
     stationLevel,

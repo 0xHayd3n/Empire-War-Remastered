@@ -1,0 +1,326 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "planet": "Dantooine",
+  "views": [
+    {
+      "page": "https://www.swtor.com/info/news/article/20190604",
+      "image": "https://cdn-www.swtor.com/sites/all/files/en/promos/6_04_2019/dantooine.JPG",
+      "sha256": "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+      "visible": "Olive-gold grass and isolated crowns frame dirt paths that bend around compact farm buildings.",
+      "subject": "settlement-edge",
+      "people": "none",
+      "settingCue": "Olive-gold grass and isolated crowns frame dirt paths that bend around compact farm buildings."
+    },
+    {
+      "page": "https://www.swtor.com/info/news/article/20190503",
+      "image": "https://cdn-www.swtor.com/sites/all/files/en/promos/5_01_2019/Dantooine_Screenshot_01.jpg",
+      "sha256": "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+      "visible": "At ground height, low amber flowering grass stops at worn soil as a path enters the homestead.",
+      "subject": "settlement-edge",
+      "people": "none",
+      "settingCue": "At ground height, low amber flowering grass stops at worn soil as a path enters the homestead."
+    },
+    {
+      "page": "https://starwars.fandom.com/wiki/File:Jedi_Enclave_Onslaught.jpg",
+      "image": "https://static.wikia.nocookie.net/starwars/images/d/db/Jedi_Enclave_Onslaught.jpg/revision/latest?cb=20250905200013",
+      "sha256": "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "visible": "Open grassy shelves end abruptly at broken ledges, with a low ruin breaking an otherwise open skyline.",
+      "subject": "landscape",
+      "people": "none",
+      "settingCue": "Open grassy shelves end abruptly at broken ledges, with a low ruin breaking an otherwise open skyline."
+    },
+    {
+      "page": "https://starwars.fandom.com/wiki/File:LotS-DantooineFarmstead.png",
+      "image": "https://static.wikia.nocookie.net/starwars/images/2/2c/LotS-DantooineFarmstead.png/revision/latest?cb=20251212081837",
+      "sha256": "0510998aaf8322a4beefd735c318de21798fb94766b8a4ced35c8cc0959742e7",
+      "visible": "A broken rock shelf carries a narrow grassy terrace under the tall walls of the farmstead.",
+      "subject": "settlement-edge",
+      "people": "none",
+      "settingCue": "A broken rock shelf carries a narrow grassy terrace under the tall walls of the farmstead."
+    },
+    {
+      "page": "https://starwars.fandom.com/wiki/File:Mataleestate.jpg",
+      "image": "https://static.wikia.nocookie.net/starwars/images/5/58/Mataleestate.jpg/revision/latest?cb=20070613034729",
+      "sha256": "54de48ae67be1d254b0fc0e22710415152db3bd17120e4b75f180d2dc4404090",
+      "visible": "Warm grass gives way to a discrete hard apron at the Matale estate; the apron does not cover the hillside.",
+      "subject": "building",
+      "people": "none",
+      "settingCue": "Warm grass gives way to a discrete hard apron at the Matale estate; the apron does not cover the hillside."
+    },
+    {
+      "page": "https://starwars.fandom.com/wiki/File:Khoonda.jpg",
+      "image": "https://static.wikia.nocookie.net/starwars/images/9/9b/Khoonda.jpg/revision/latest?cb=20080608085448",
+      "sha256": "c7d221b0549abf3677bcb89e2a2f06f8e24c49292213e01cc4bafd0a9ae974bd",
+      "visible": "The Khoonda compound occupies a distinct clearing below broad open slopes and a long low ridge.",
+      "subject": "settlement-edge",
+      "people": "none",
+      "settingCue": "The Khoonda compound occupies a distinct clearing below broad open slopes and a long low ridge."
+    },
+    {
+      "page": "https://commons.wikimedia.org/wiki/File:Dirt_track_to_Easter_Toberchurn_-_geograph.org.uk_-_1347016.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/d/d1/Dirt_track_to_Easter_Toberchurn_-_geograph.org.uk_-_1347016.jpg",
+      "sha256": "fb3a5ee80f7e6db76195823e6c68116d24bf86984ac084413cb8a297fc60870b",
+      "visible": "Physical analogue: two ochre dirt treads retain a thin middle seam of grass on the downhill approach.",
+      "subject": "landscape",
+      "people": "none",
+      "settingCue": "Physical analogue: two ochre dirt treads retain a thin middle seam of grass on the downhill approach."
+    },
+    {
+      "page": "https://commons.wikimedia.org/wiki/File:Rock_outcrop_in_an_area_of_pasture_land_-_geograph.org.uk_-_1240240.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/1/10/Rock_outcrop_in_an_area_of_pasture_land_-_geograph.org.uk_-_1240240.jpg",
+      "sha256": "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8",
+      "visible": "Physical analogue: scattered short outcrops interrupt open pasture below a shallow horizon.",
+      "subject": "landscape",
+      "people": "none",
+      "settingCue": "Physical analogue: scattered short outcrops interrupt open pasture below a shallow horizon."
+    },
+    {
+      "page": "https://commons.wikimedia.org/wiki/File:Reeds_along_the_river_bank_-_geograph.org.uk_-_2018201.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/d/d5/Reeds_along_the_river_bank_-_geograph.org.uk_-_2018201.jpg",
+      "sha256": "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61",
+      "visible": "Physical analogue: an uneven narrow band of upright reeds separates the river from short open grass.",
+      "subject": "landscape",
+      "people": "none",
+      "settingCue": "Physical analogue: an uneven narrow band of upright reeds separates the river from short open grass."
+    },
+    {
+      "page": "https://commons.wikimedia.org/wiki/File:Ruined_farmhouse%2C_Arderry_%28geograph_3610758%29.jpg",
+      "image": "https://upload.wikimedia.org/wikipedia/commons/7/75/Ruined_farmhouse%2C_Arderry_%28geograph_3610758%29.jpg",
+      "sha256": "dfa86beb89902124665dc2f605a68755e4d9488aa96dd39610a1fb091ca20305",
+      "visible": "Physical analogue: low masonry has a worn earthy approach that disappears into rough grass.",
+      "subject": "building",
+      "people": "none",
+      "settingCue": "Physical analogue: low masonry has a worn earthy approach that disappears into rough grass."
+    }
+  ],
+  "ground": {
+    "decision": "Keep olive-grass shelves, ochre worn ground and shallow river sediment. Follow the exposure of the actual ledges rather than spreading bare rock by paint alone.",
+    "reject": "Reject a red desert and uniformly lush turf; both erase the grass-to-earth contrast at the settlement edge.",
+    "evidence": [
+      "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+      "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+      "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "0510998aaf8322a4beefd735c318de21798fb94766b8a4ced35c8cc0959742e7",
+      "fb3a5ee80f7e6db76195823e6c68116d24bf86984ac084413cb8a297fc60870b",
+      "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8",
+      "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+    ]
+  },
+  "foliage": {
+    "decision": "Retain original plants. Dress the ruin shoulders with low, broken grass and add reeds in small wet margins, not in the muster or on the crossing.",
+    "reject": "Do not ring the playspace with trees or transplant the large SWTOR crowns into the battle.",
+    "evidence": [
+      "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+      "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+      "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8",
+      "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+    ],
+    "review": {
+      "status": "reviewed",
+      "disposition": "retain",
+      "basis": "The exterior views support a low sward, narrow river growth and isolated irregular crowns. Keep authored roots; supplement with bounded visual clumps on the ruin bench and a shallow bank.",
+      "forms": [
+        {
+          "id": "low-cover",
+          "form": "Short sward tufts with irregular groundcover clumps.",
+          "silhouette": "A broken knee-low fringe, not a tall hedge.",
+          "variation": "Keep original clusters and add small growth of different sizes and colors where the ruin bench meets worn ground.",
+          "disposition": "retain",
+          "reason": "Retain the original clumps. Extra blades belong on the shoulders, not across the route where they could make formations hard to read.",
+          "evidence": [
+            "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+            "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+            "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"
+          ]
+        },
+        {
+          "id": "shore-reeds",
+          "form": "Upright wet-edge reeds with grouped stems.",
+          "silhouette": "Narrow vertical stems mark water edges.",
+          "variation": "Keep existing stems; group some additional low narrow blades in the shallows, separated by gaps.",
+          "disposition": "retain",
+          "reason": "Retain existing cattails as a shore marker; no speculative reeds at dry terrain.",
+          "evidence": [
+            "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+          ]
+        },
+        {
+          "id": "scattered-trees",
+          "form": "Separated deciduous crowns with visible trunks.",
+          "silhouette": "Isolated rounded crowns leave sky visible between them.",
+          "variation": "Retain isolated mounted trees and their evident uneven spacing.",
+          "disposition": "retain",
+          "reason": "Existing sparse trees already frame clearings; do not bring other eras’ giant crowns into the battle.",
+          "evidence": [
+            "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+            "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+            "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8"
+          ]
+        }
+      ],
+      "zones": {
+        "place": [
+          {
+            "where": "Authored sparse clumps plus planted pockets near the rocky ruin shoulder and beyond the muster.",
+            "forms": [
+              "low-cover"
+            ],
+            "evidence": [
+              "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+              "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7"
+            ]
+          },
+          {
+            "where": "Authored clumps and small additional pockets where the shallow east inlet meets soft ground.",
+            "forms": [
+              "shore-reeds"
+            ],
+            "evidence": [
+              "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+            ]
+          },
+          {
+            "where": "Isolated crowns at the existing roots beyond open ground.",
+            "forms": [
+              "scattered-trees"
+            ],
+            "evidence": [
+              "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+              "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"
+            ]
+          }
+        ],
+        "exclude": [
+          {
+            "where": "Open muster strips and the cleared ruin approach.",
+            "reason": "The references preserve unplanted gaps and the map’s open combat silhouette.",
+            "forms": [
+              "scattered-trees",
+              "shore-reeds"
+            ],
+            "evidence": [
+              "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+              "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+              "fb3a5ee80f7e6db76195823e6c68116d24bf86984ac084413cb8a297fc60870b"
+            ]
+          }
+        ]
+      },
+      "variation": {
+        "decision": "Keep the same authored roots. Vary the supplemental grass and reeds in small seeded clumps where slope and wetness permit, with quieter travel strips between them.",
+        "limits": [
+          "Original roots remain; new reeds only follow the low wet margin. Dry grass and scree leave broad bare gaps in the deployment and crossing."
+        ],
+        "evidence": [
+          "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+          "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+          "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+        ]
+      }
+    }
+  },
+  "landmark": {
+    "decision": "Keep the low ruins and pirate installation as stock models. Keep their approach visually open, without a plaza or any rearrangement.",
+    "reject": "Reject copying any named SWTOR building or adding hardscape to the ruins clearing.",
+    "evidence": [
+      "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "0510998aaf8322a4beefd735c318de21798fb94766b8a4ced35c8cc0959742e7",
+      "54de48ae67be1d254b0fc0e22710415152db3bd17120e4b75f180d2dc4404090",
+      "c7d221b0549abf3677bcb89e2a2f06f8e24c49292213e01cc4bafd0a9ae974bd",
+      "dfa86beb89902124665dc2f605a68755e4d9488aa96dd39610a1fb091ca20305"
+    ]
+  },
+  "landUse": {
+    "natural": {
+      "decision": "Open short grass and loose gritty dirt make the general mantle; expose rock at genuine shelves.",
+      "evidence": [
+        "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+        "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+        "0510998aaf8322a4beefd735c318de21798fb94766b8a4ced35c8cc0959742e7",
+        "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8",
+        "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+      ]
+    },
+    "built": {
+      "decision": "Reserve concrete for an actual construction footprint; no general plaza or paved trail.",
+      "evidence": [
+        "54de48ae67be1d254b0fc0e22710415152db3bd17120e4b75f180d2dc4404090",
+        "c7d221b0549abf3677bcb89e2a2f06f8e24c49292213e01cc4bafd0a9ae974bd",
+        "dfa86beb89902124665dc2f605a68755e4d9488aa96dd39610a1fb091ca20305"
+      ]
+    },
+    "transition": {
+      "decision": "Feather worn earth into grass at the landmark and native crossing, retaining a little grass in sheltered patches.",
+      "evidence": [
+        "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+        "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+        "fb3a5ee80f7e6db76195823e6c68116d24bf86984ac084413cb8a297fc60870b",
+        "dfa86beb89902124665dc2f605a68755e4d9488aa96dd39610a1fb091ca20305"
+      ]
+    }
+  },
+  "outskirts": {
+    "treatment": "foothills",
+    "skyline": "Separated low rounded ridges with room between the crests; no distant city or solid forest wall.",
+    "join": "Join the exact height rim, carrying water optics over the shallow continuation and fading into dry slopes.",
+    "reject": "Do not seal the lake with a dry wall or treat the 400-unit camera margin as a terrain edge.",
+    "evidence": [
+      "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "c7d221b0549abf3677bcb89e2a2f06f8e24c49292213e01cc4bafd0a9ae974bd",
+      "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8",
+      "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+    ],
+    "foliage": []
+  },
+  "climate": {
+    "substrate": "Green and ochre within the same unpaved sward; the local mix is not a color correction for one sky.",
+    "lighting": "Keep the warm authored morning and the day-murk palette of the four alternate skies; keep time and weather selection authored.",
+    "exceptions": "Wet sediment and rock should darken naturally under rain; shoreline and bank shade do not imply a terrain paint defect.",
+    "evidence": [
+      "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+      "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+      "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"
+    ],
+    "skies": [
+      "Dantooine_Morning",
+      "Sunrise_Clear",
+      "Noon_Clear",
+      "Sunrise_Rain",
+      "Noon_Rain"
+    ],
+    "pairs": [
+      {
+        "view": "command",
+        "basis": "Two troop-free windows on the contiguous open muster soil.",
+        "points": [
+          [
+            695,
+            366
+          ],
+          [
+            795,
+            432
+          ]
+        ],
+        "limit": 0.27
+      },
+      {
+        "view": "ruin-crossing",
+        "basis": "Two windows on the grassy approach outside the masonry and rock face.",
+        "points": [
+          [
+            835,
+            435
+          ],
+          [
+            955,
+            425
+          ]
+        ],
+        "limit": 0.27
+      }
+    ]
+  },
+  "uncertain": "The other titles and physical analogues establish landscape structure, not species, exact architecture, a sky replacement or vegetation density in this later-era battlefield."
+}

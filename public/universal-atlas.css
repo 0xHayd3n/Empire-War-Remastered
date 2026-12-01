@@ -1038,3 +1038,51 @@ dialog.uc-atlas[open], .uc-opening-size[data-kind='conquest'] {
     font-size: 11px;
   }
 }
+
+/* Campaign-first pilot: keep the chart stationary and hand the sidebar
+   from map selection to setup. Stock staging and the default atlas are unchanged. */
+.uc-atlas[data-campaign-step] [hidden],
+.uc-atlas[data-campaign-step='survey'] .uc-fields,
+.uc-atlas[data-campaign-step='survey'] .uc-survey-brief:not([hidden]) ~ [role='status'] {
+  display: none !important;
+}
+.uc-atlas[data-campaign-step] .uc-panel {
+  background: #10151b;
+  border-color: #526472;
+}
+.uc-atlas[data-campaign-step] .uc-map-back,
+.uc-atlas[data-campaign-step] footer button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.uc-atlas[data-campaign-step] footer .uc-configure {
+  flex: 1;
+  background: #e8eef2;
+  color: #121820;
+  border-color: transparent;
+}
+.uc-atlas[data-campaign-step] footer .uc-configure:disabled {
+  background: transparent;
+  border-color: #ffffff40;
+  color: #d5dde3;
+  opacity: 1;
+}
+.uc-survey-brief {
+  flex: 1 0 100%;
+  padding-top: 9px;
+  border-top: 1px solid #70818c;
+  color: #f2f6f8;
+  overflow-wrap: anywhere;
+}
+.uc-survey-brief strong { font-size: 1.14em; }
+.uc-survey-brief p { margin: 2px 0 0; color: #c6d2db; }
+@media (max-width: 650px) {
+  dialog.uc-atlas[data-campaign-step][open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(145px, 34dvh, 290px) minmax(0, 1fr);
+  }
+  .uc-atlas[data-campaign-step] .uc-panel {
+    border-left: 0;
+    border-top: 1px solid #526472;
+  }
+}

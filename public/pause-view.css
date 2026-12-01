@@ -60,6 +60,24 @@ body:is(.hud-hidden, .cinematic, .shooter-on, .chase-view) > .game-pause-ui:not(
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.game-pause-event .game-pause-status {
+  left: 50%;
+  top: calc(max(10px, env(safe-area-inset-top)) + 52px);
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  height: auto;
+  padding: 6px 12px;
+  clip-path: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font: 600 14px/1.35 system-ui, sans-serif;
+  color: #f1f6f5;
+  background: #0b1b28;
+  border: 1px solid #c4dce5aa;
+}
 .game-pause-sample {
   position: absolute;
   z-index: 0;

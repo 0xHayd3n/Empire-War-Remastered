@@ -260,14 +260,15 @@ export class NetSession extends Emitter {
     this.tries = new Map();
   }
 
-  connect(gameId, { host, name, relay, gated = false }) {
+  connect(gameId, { host, name, relay, gated = false, resume = null }) {
     this.host = !!host;
     this.gated = this.host && !!gated;
     this.gameId = gameId;
-    this.relay = relay;
+    this.relay = relay || lobbyUrl();
     this.name = name || 'Player';
     this.outbox = [];
-    this.onHide = () => this.close();
+    this.resume = resume;
+    this.onHide = () => this.close({ preserve: !!this.keepSupport });
     addEventListener('pagehide', this.onHide);
     return new Promise((resolve, reject) => this.open(resolve, reject));
   }
@@ -275,7 +276,9 @@ export class NetSession extends Emitter {
   open(resolve = null, reject = null) {
     const base = (this.relay ?? lobbyUrl()).replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
     const url =
-      base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
+      base + (this.token || this.resume
+        ? '&resume=' + (this.id ?? this.resume.peer) + '&token=' + encodeURIComponent(this.token ?? this.resume.token)
+        : '&role=' + (this.host ? 'host' : 'join'));
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = e => {
       const msg = JSON.parse(e.data);
@@ -288,7 +291,12 @@ export class NetSession extends Emitter {
         this.ping = ticker(PING_EVERY, () => ws.readyState === 1 && ws.send('{"t":"ping"}'));
         for (const m of this.outbox.splice(0)) ws.send(JSON.stringify(m));
         if (first) {
-          if (!this.host) this.links.set(0, new Link(this, 0, true));
+          if (!this.host) {
+            const link = new Link(this, 0, !this.resume);
+            this.links.set(0, link);
+            if (this.resume) link.forceRelay();
+          }
+          this.resume = null;
           this.emit('open', this.id);
           resolve?.(this.id);
         } else this.emit('back');
@@ -340,9 +348,12 @@ export class NetSession extends Emitter {
           setTimeout(() => !this.admitted.has(msg.id) && this.kick(msg.id), ADMIT_WAIT)
         );
       this.emit('join', msg.id, msg.name);
+    } else if ((msg.t === 'peer-away' || msg.t === 'peer-back') && this.host && this.links.get(msg.id)?.mode === 'relay') {
+      this.emit(msg.t, msg.id);
     } else if (msg.t === 'leave' && this.host) {
       if (msg.bye || !this.links.get(msg.id)?.direct()) this.lost(msg.id);
     } else if (msg.t === 'closed') this.roomGone();
+    else if (msg.t === 'watch-config' && this.host) this.emit('watch-config', msg.ok === true);
     else if (msg.t === 'listing') this.emit('listing', !!msg.ok, String(msg.why || ''));
     else if (msg.t === 'from') {
       const link = this.links.get(msg.from),
@@ -446,9 +457,10 @@ export class NetSession extends Emitter {
     return this.links.get(peer)?.mode;
   }
 
-  close() {
+  close({ preserve = false } = {}) {
     if (this.disposed) return;
     this.disposed = true;
+    if (!preserve) this.forgetSupport?.();
     this.closing = true;
     this.ping?.stop();
     this.ping = null;
@@ -458,8 +470,8 @@ export class NetSession extends Emitter {
     for (const t of this.waits.values()) clearTimeout(t);
     this.waits.clear();
     try {
-      if (this.ws?.readyState === 1) this.ws.send('{"t":"bye"}');
-      this.ws?.close(1000, 'bye');
+      if (!preserve && this.ws?.readyState === 1) this.ws.send('{"t":"bye"}');
+      this.ws?.close(1000, preserve ? 'away' : 'bye');
     } catch {}
   }
 }

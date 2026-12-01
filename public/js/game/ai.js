@@ -3,6 +3,9 @@ import { orderMove, orderAttack, orderGuard } from './orders.js';
 import { aiUseAbilities } from './abilities.js';
 import { loadSpaceBrain, SpaceMind, target } from './spacebrain.js';
 import { simRandom } from './simrandom.js';
+import { scoutCounter } from './scout-response.js';
+import { commanderOrders } from './commander-style.js';
+import { decoyInvestigation } from './tactical-support.js';
 
 const DIFFICULTY = {
   easy: { think: 3.0, income: 0.8, waveBase: 7000, waveGrowth: 1.25, plans: new Set(['pad', 'destroy', 'defend']) },
@@ -115,7 +118,14 @@ export class SkirmishAI {
     this.think();
     this.economy();
     this.production();
-    this.military();
+    if (this.world.sensorDecoys) {
+      const d = decoyInvestigation(this.world, p, this.mine(), this.enemies);
+      if (d) orderMove([d.scout], d.x, d.y);
+    }
+    if (this.world.commanderStyle) {
+      this.personalityOrder = commanderOrders(this.world.commanderStyle, this.world, p, this.mine());
+      if (!this.personalityOrder) this.military();
+    } else this.military();
     this.lastCredits = p.credits;
   }
 
@@ -199,6 +209,7 @@ export class SkirmishAI {
     if (queued >= 3) return;
     const list = w.buildOptions(st, p);
     const options = list.filter(t => !w.cantBuild(st, t, p));
+    if (w.scoutCounters && scoutCounter(w, p, st, options, (this.scoutMemo ||= {}))) return;
     const raises = t =>
       isUpgradeType(t) &&
       (t.bool('Tactical_Build_Increments_Tech_Level') ||

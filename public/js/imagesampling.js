@@ -4,6 +4,7 @@ export const imageDefaults = Object.freeze({
   textureCubic: false,
   battleScale: 1,
   postAA: 'auto',
+  battleSteady: false,
   upscaleBlend: 0.85,
   upscaleMethod: 'fsr1',
   nativeSharpen: false
@@ -12,6 +13,13 @@ export const battleScale = prefs => ([0.9, 0.77, 0.67, 0.5].includes(prefs.battl
 export const upscaleMethod = prefs => (['fsr1', 'lanczos', 'bilinear'].includes(prefs.upscaleMethod) ? prefs.upscaleMethod : 'bicubic');
 export const nativeSharpen = prefs => prefs.nativeSharpen === true && battleScale(prefs) === 1 && prefs.upscaleBlend > 0;
 export const imagePostNeeded = prefs => battleScale(prefs) < 1 || nativeSharpen(prefs) || prefs.postAA === 'fxaa';
+
+// Current-frame coverage only. Don't undo a performance profile or stack on full SSAA.
+export function steadyBattleDensity(prefs, w, h, limit = 8192, webgl = false) {
+  if (prefs.battleSteady !== true || prefs.aa === false || prefs.supersample > 1 || prefs.scale < 1 || battleScale(prefs) !== 1 || !(w > 1 && h > 1)) return 1;
+  const ratio = Math.min(webgl ? 1.25 : 4 / 3, Math.sqrt((2560 * 1440) / (w * h)), limit / Math.max(w, h));
+  return ratio >= 1.125 ? ratio : 1;
+}
 
 // Separable Catmull–Rom: fold the two positive middle weights into one hardware bilinear read per axis.
 // Cache the taps so a local min/max limiter does not need additional fetches (also preserves extended HDR range).

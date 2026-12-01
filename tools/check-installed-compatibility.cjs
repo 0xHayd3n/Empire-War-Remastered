@@ -7,15 +7,16 @@ const { parseArgs } = require('node:util'),
 const { values: opt } = parseArgs({
   options: {
     order: { type: 'string' },
-    backend: { type: 'string', default: 'webgpu' },
+    backend: { type: 'string', default: 'fiber' },
     only: { type: 'string' },
     report: { type: 'string' }
   }
 });
 const { backend } = opt,
-  host = 'http://127.0.0.1:8590/',
+  base = process.env.COMPAT_BASE_URL,
+  host = base || 'http://127.0.0.1:8590/',
   timeout = 120000;
-assert(['webgl', 'webgpu'].includes(backend));
+assert(['webgl', 'webgpu', 'fiber'].includes(backend));
 function custom(s) {
   const ids = s.split(',');
   assert(
@@ -38,6 +39,9 @@ function persist(r) {
 function listen(page, errors) {
   page.setDefaultTimeout(25000);
   page.on('pageerror', e => errors.push(e.message));
+  if (backend === 'fiber') page.on('console', message => {
+    if (/Shader Error|GL_INVALID|WebGL: INVALID_|Takram draw failed/i.test(message.text())) errors.push(message.text().slice(0, 500));
+  });
   page.on('dialog', d => {
     if (d.type() === 'beforeunload') void d.accept();
     else {
@@ -50,8 +54,20 @@ const child = p => p.frames().find(f => f.parentFrame() === p.mainFrame());
 const title = (ui, id) => ui.locator(`[data-id="${id}"]:visible`).first().click({ timeout });
 async function launchParent(page, c) {
   const ui = page.frameLocator('#game');
-  await title(ui, 'TITLE_PLAY');
-  await title(ui, 'IDC_INSTANT_BATTLE_BUTTON');
+  if (c.ids.length) {
+    // Start in the selected era with its own native roster. Searching from
+    // stock carries a stock fleet draft across mounts, which can legitimately
+    // require picking ships again before it can launch.
+    await ui.locator('[data-id="TITLE_PLAY"]:visible').waitFor({ timeout });
+    await child(page).evaluate(id => {
+      const host = document.querySelector('meta[name="swr-universal"]').content;
+      parent.postMessage({ kind: 'universal-select', id, mode: 'instant' }, host);
+    }, c.ids[0]);
+    await ui.locator(`meta[name="swr-still-scope"][content^="${c.ids[0]}:"]`).waitFor({ state: 'attached', timeout });
+  } else {
+    await title(ui, 'TITLE_PLAY');
+    await title(ui, 'IDC_INSTANT_BATTLE_BUTTON');
+  }
   const board = ui.locator('.op-setup'),
     search = board.getByRole('searchbox', { name: 'Search battlefields' }),
     selector = `[data-source="${c.ids[0] || 'stock'}"][data-domain="space"][data-file]`;
@@ -92,7 +108,8 @@ async function launchWorkshop(page, c, errors) {
   assert.equal(await dock.count(), c.ids.length);
   await ui.getByRole('button', { name: 'Prepare playset', exact: true }).click();
   const link = ui.getByRole('link', { name: /Open playset game/ });
-  await link.waitFor({ timeout: 35000 }).catch(async () => {
+  // Preparing verifies every installed file; allow large ordered stacks to finish.
+  await link.waitFor({ timeout: 240000 }).catch(async () => {
     throw Error('Playset not prepared: ' + (await ui.locator('[role="status"]:visible').allTextContents()).join(' '));
   });
   const opened = page.context().waitForEvent('page');
@@ -148,7 +165,8 @@ async function battle(frame, c, map) {
       mode: snap.summary?.family,
       time: world.time,
       saveEntities: back.battle.entities.length,
-      backend: renderer.renderer.isWebGLRenderer ? 'webgl' : renderer.renderer === renderer.gpu ? 'webgpu' : 'unknown'
+      backend: renderer.renderer.isFiberRenderer && renderer.renderer.fiberFrames > 0 ? 'fiber' :
+        renderer.renderer.isWebGLRenderer ? 'webgl' : renderer.renderer === renderer.gpu ? 'webgpu' : 'unknown'
     };
   }, c.files.probes);
   const { checks, ...observed } = data;
@@ -198,7 +216,7 @@ async function main() {
         cases.push({ route: 'workshop', name: coll.name, ids: coll.order, collection: coll, problem: coll.problem });
       }
     } else cases.push({ route: 'workshop', name: 'Explicit order', ids: requested });
-    const rows = cases.filter(c => !opt.only || c.route === opt.only || c.ids.includes(opt.only));
+    const rows = cases.filter(c => !opt.only || c.route === opt.only || c.ids.includes(opt.only) || opt.only === 'stock' && !c.ids.length);
     assert(rows.length, 'No cases selected');
     const git = args => require('node:child_process').execFileSync('git', args, { cwd: __dirname, encoding: 'utf8' }).trim();
     const report = {
@@ -267,7 +285,10 @@ async function main() {
         if (backend === 'webgl') await context.addInitScript(() => sessionStorage.setItem('swr-webgpu-dropped', '1'));
         const p = await context.newPage();
         listen(p, errors);
-        await p.goto(host);
+        if (backend === 'fiber' && !base) await require('./use-checkout-universal.cjs').useCheckout(context, { fiber: true });
+        const launch = new URL(host);
+        if (backend !== 'fiber') launch.hash = backend === 'webgl' ? 'webgl' : 'native';
+        await p.goto(launch.href);
         const { frame, map } = await (c.route === 'era' ? launchParent(p, c) : launchWorkshop(p, c, errors));
         stage = 'battle';
         await battle(frame, c, map);

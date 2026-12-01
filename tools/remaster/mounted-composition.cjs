@@ -14,9 +14,10 @@ module.exports = async function previousLayout(_, previous) {
       { groundZones } = await import('/js/game/ground-zones.js'),
       r = window.reviewRecipe,
       z = groundZones(t, [...P.slot.keys()], r, g.props);
+    const code=U.groundMixB.value.w;
     window.restoreReviewLayout = () => {
       P.floorLayout = floor;
-      U.groundMixB.value.w = 1;
+      U.groundMixB.value.w = code;
       drawFloorSlots(t);
     };
     P.floorLayout = {
@@ -41,11 +42,12 @@ module.exports.readField = async function () {
     { width: actualW, height: h, data: bytes } = U.canopyMap.value.image,
     w = actualW / 2,
     rawOf = [...P.slot.keys()],
-    compact = [...U.groundMixA.value.toArray(), ...U.groundMixB.value.toArray().slice(0, 3)],
+    code=U.groundMixB.value.w,
+    compact = [...U.groundMixA.value.toArray(), ...U.groundMixB.value.toArray().slice(0, 3),...(code>=64?[code-64]:[])],
     idx = s => Math.round(U.texU.value[s].w - 2),
     palette = Object.fromEntries(compact.map(s => [idx(s), U.matSpecular.value[s].toArray()])),
     legacy = P.floorLayout;
-  if (U.groundMixB.value.w !== 1 || w !== t.width || h !== t.height || bytes.length !== w * h * 8)
+  if (!(code===1||code>=64&&code<128) || w !== t.width || h !== t.height || bytes.length !== w * h * 8)
     throw Error('No mounted spatial cover field');
   return recipe.composition.regions.map(r => {
     const [x, y, W, H] = r.grid,
@@ -68,7 +70,7 @@ module.exports.readField = async function () {
         prior.push(before);
         oldRGB.push(palette[before] ?? [0, 0, 0]);
         const o = 4 * (j * 2 * w + i),
-          q = Array.from({ length: 7 }, (_, c) => bytes[o + (c < 4 ? c : 4 * w + c - 4)]);
+          q = Array.from({ length: compact.length }, (_, c) => bytes[o + (c < 4 ? c : 4 * w + c - 4)]);
         if (q.reduce((a, b) => a + b, 0) !== 255) throw Error('Cover weights not normalized');
         // Measure one substrate, not the contrast between a road, a cliff and a field.
         if(pair){const a=q[pair[0]],b=q[pair[1]];substrate.push(mask.at(-1) && a+b>=.70*255 ? a/(a+b) : null);}

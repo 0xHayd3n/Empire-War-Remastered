@@ -1,15 +1,31 @@
 import { toLinear } from './orbitcolor.js';
 
 // The disk was rendered in display RGB against transparent black. Average radiance in linear light.
-export function diskRadiance(bytes) {
+export function diskRadiance(bytes, linear = false) {
   const rgb = [0, 0, 0];
   let weight = 0;
   for (let i = 0; i < bytes.length; i += 4) {
     const a = bytes[i + 3] / 255;
     weight += a;
-    for (let c = 0; c < 3; c++) rgb[c] += a * toLinear(bytes[i + c] / 255);
+    for (let c = 0; c < 3; c++) {
+      const channel = bytes[i + c] / 255;
+      rgb[c] += a * (linear ? channel : toLinear(channel));
+    }
   }
   return rgb.map(x => (weight ? x / weight : 0));
+}
+
+// Mean radiance of a Lambertian globe at the battlefield. The tactical shader
+// applies the disk's apparent area and the receiver normal separately.
+const isFiniteRGB = v => v?.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
+export function planetBounceRadiance(sun, center, color, albedo = [0.34, 0.34, 0.34]) {
+  if (![sun, center, color, albedo].every(isFiniteRGB)) return [0, 0, 0];
+  const dl = Math.hypot(...center), sl = Math.hypot(...sun);
+  if (!(dl > 0 && sl > 0 && Number.isFinite(dl) && Number.isFinite(sl))) return [0, 0, 0];
+  const cosine = Math.min(1, Math.max(-1, -(sun[0]/sl*(center[0]/dl) + sun[1]/sl*(center[1]/dl) + sun[2]/sl*(center[2]/dl))));
+  const phaseAngle = Math.acos(cosine);
+  const phase = cosine === -1 ? 0 : Math.max(0, (Math.sin(phaseAngle) + (Math.PI - phaseAngle)*cosine) / Math.PI);
+  return [0, 1, 2].map(i => (2 / 3) * phase * Math.max(0, color[i]) * Math.min(1, Math.max(0, albedo[i])));
 }
 
 // Distance (in planet radii) to the top of a thin spherical shell. Rationalized to avoid

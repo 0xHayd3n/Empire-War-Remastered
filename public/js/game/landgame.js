@@ -1,4 +1,16 @@
 import { tacticalIntro } from './tacticalintro.js';
+import { gateApplies, signalGate } from './signal-gate.js';
+import { paintLandDoctrine } from './land-doctrine.js';
+import { expansion } from '../edition.js';
+import { readWarGame } from './war-game-rules.js';
+import { GroundWarGame } from './war-game.js';
+import { groundRoutePreview, paintGroundRoute } from './ground-route-preview.js';
+import { paintFirePreview } from './ground-fire-preview.js';
+import { stepPickup } from './transport-pickup.js';
+import { extractApplies, installExtract, tickExtract, paintExtract } from './capture-extract.js';
+import { setupDefense, placeDefense, drawDefense } from './defender-deployment.js';
+import { shieldbreakerLand, groundShieldbreaker, groundShieldStep } from './shieldbreaker.js';
+import { supportApplies } from './tactical-support.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { battleAnchor, landInstantWinner, stagePlanetSkirmish } from './planetbattle.js';
@@ -12,14 +24,17 @@ import { prepareDetachments } from './skirmishdetachments.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { mapSourceDigest, loadMap, startEnvironment } from '../ted.js';
-import { battlePrefs } from '../battlerealism.js';
+import { battlePrefs, hasBattleAtmosphere } from '../battlerealism.js';
 import { CloseSubject } from './close-subject.js';
 import { HullShadow } from './hullshadow.js';
 import { BlastField } from './blastfield.js';
+import { BattleImpactFx, impactFxOn } from './battle-impact-fx.js';
+import { BattleSmokeVolume } from './battle-smoke-volume.js';
 import { bindSkyFaces } from './orbitprobe.js';
 import { landSkyFaces,landFinish,weatherProbeDue } from './land-sky-light.js';
 import { loadModel, lighting, blastLights, setBattleSurface, setPlanetEnvironment, depthMaterial, leafShadowMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { openFiberRenderer } from '../gpu/renderer-stack.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
@@ -46,6 +61,7 @@ import { loadHudAssets } from './hud.js';
 import { LandUI, sidePlayersOf } from './landhud.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
+import { LandCommandCues } from './land-command-cues.js';
 import { landBarWidth } from './healthbars.js';
 import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
@@ -100,7 +116,7 @@ import { tickGarrisons, adoptGarrisons } from './landgarrison.js';
 import { PostFX } from './post.js';
 import { imagePostNeeded, postVertex } from '../imagesampling.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade, GRADE } from './extrafx.js';
-import { categoryOf, CAT } from './projflight.js';
+import { categoryOf, CAT, projectileImpactCue } from './projflight.js';
 import { placeLandInvasion, invasionWinner, landInvasionResult, invasionStructureDeath, restoreSheltered } from './campaignland.js';
 import { campaignSetup } from './savegame.js';
 import { trySaveBattleScripts, restoreBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
@@ -356,17 +372,19 @@ export class LandGame {
     this.audio = audio;
     this.progress = progress;
     this.environmentFogEnabled = true;
-    this.noSave = !!(setup.campaign && setup.net);
+    this.warSpec = readWarGame(setup, { stock: document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock', foc: expansion() });
+    if (setup.warGame && !this.warSpec) throw Error('This War Game requires the stock Forces of Corruption battlefield and roster.');
+    this.noSave = !!this.warSpec || !!(setup.campaign && setup.net);
     this.paused = false;
     this.over = false;
     this.landBattle = true;
     this.netRole = setup.shooterNet?.role || null;
     this.speed = setup.net || setup.benchmark || setup.attract ? 1 : tacticalSpeed();
     this.tacticalWinner = undefined;
-    if (setup.net) {
+    if (setup.net || this.warSpec) {
       resetLandIds();
       resetBrainIds();
-      seedSim(setup.seed >>> 0);
+      seedSim((this.warSpec?.setup.seed ?? setup.seed) >>> 0);
     }
     const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
     const human =
@@ -401,6 +419,8 @@ export class LandGame {
     clearSkyAtlas();
     this.world?.weaponCasts?.dispose();
     this.closeShadow?.dispose();
+    this.impactFx?.clear(); this.impactFx = null;
+    this.blastSmoke?.dispose(); this.blastSmoke = null;
     this.scars?.dispose(); this.scars = this.craters = null;
     this.armorDamage?.clear();
     this.crushedRemains?.dispose();
@@ -416,6 +436,12 @@ export class LandGame {
     for (const entry of this.environmentSkies?.values() || []) entry.procedural?.dispose();
     this.landFinish?.cancel?.();this.landFinish?.texture?.dispose();this.landFinish=null;this.terrain?.paint?.soilGrid?.tex.dispose();
     this.shooter?.dispose();
+    this.gateStatus?.remove();
+    if (this.gateMesh) {
+      this.gateMesh.removeFromParent();
+      this.gateMesh.geometry.dispose();
+      this.gateMesh.material.dispose();
+    }
     this.modeSuspended = true;
     this.over = true;
     this.life.abort();
@@ -425,6 +451,7 @@ export class LandGame {
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.ui?.destroy?.();
     this.spectatorView?.destroy();
+    this.warGame?.destroy();
     this.spectatorView = null;
     this.reportView?.destroy();
     this.reportView = null;
@@ -504,6 +531,7 @@ export class LandGame {
     return executeLand(this, pid, cmd);
   }
   commandResult(cmd, r) {
+    if (r?.notice) this.say(r.notice);
     if (!r || !r.why) return;
     if (r.soft) {
       this.say(r.why);
@@ -779,6 +807,16 @@ export class LandGame {
       const i=map.environments?.findIndex(e=>e.name==='Noon_Rain' && e.weather?.toUpperCase()==='RAIN_RANDOM');
       if(i>=0 && reviewedEndor(edition(),await mapSourceDigest(map))){map.environment=map.environments[i];map.activeEnvironment=i;}
     }
+    if (setup.dantooineSky && setup.instant && !setup.net && !setup.restore && map.file?.toUpperCase() === '_MP_LAND_DANTOOINE.TED') {
+      const [{ dantooineRecipe }, { edition }, { pageOverlay }] = await Promise.all([
+        import('../dantooine-recipe.js'), import('../edition.js'), import('../vfs.js')
+      ]);
+      const i = map.environments?.findIndex(e => e.name === setup.dantooineSky) ?? -1;
+      if (i >= 0 && edition() === dantooineRecipe.edition && !(await pageOverlay()) && (await mapSourceDigest(map)) === dantooineRecipe.ted) {
+        map.environment = map.environments[i];
+        map.activeEnvironment = i;
+      }
+    }
     this.teams = this.players.map(p => p.team);
     this.factions = this.players.map(p => p.skirmishFaction || setup.teamFactions[p.team]);
     if (setup.linkedTactical) {
@@ -801,8 +839,9 @@ export class LandGame {
     const scriptInputs = !q.has('noscripts') && ScriptHost.prepare().catch(() => null);
     const hud = !setup.headless && loadHudAssets(this.factions[this.me]).catch(e => { console.warn('command bar', e); return null; });
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
-    const onThread = /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
-    const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts));
+    const onThread = q.has('worker') && mirrorSupported();
+    const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) :
+      (await openFiberRenderer(glOpts)) || new THREE.WebGLRenderer(glOpts));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources, blastLights);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
@@ -810,7 +849,7 @@ export class LandGame {
     renderer.setPixelRatio(pixelRatio());
     $('view').appendChild(renderer.domElement);
     gammaOn(renderer.domElement);
-    if (wantGPU() && !renderer.isMirror) await this.startGPU();
+    if (!renderer.isFiberRenderer && wantGPU() && !renderer.isMirror) await this.startGPU();
     this.camera = new THREE.PerspectiveCamera(55, 1, 5, 40000);
     this.camera.up.set(0, 0, 1);
     const scene = (this.scene = new THREE.Scene());
@@ -848,6 +887,8 @@ export class LandGame {
       credits: setup.credits,
       popCap: setup.popCap
     }));
+    if (!setup.headless && !setup.net && !setup.spectate && !setup.replay &&
+        document.querySelector('meta[name="swr-universal"]') && !shooterWanted(setup)) this.previewGroundRoute = groundRoutePreview(world);
     let destructionReady;
     if (usesBattleDestruction(setup)) {
       this.infantryBlast = new InfantryBlast();
@@ -861,8 +902,10 @@ export class LandGame {
       destructionReady = loadWreckPhysics().then(R => {
         if (!this.life.signal.aborted && wantsRamming(setup)) {
           installBattlePhysics(world,R,'land',motionRule(setup),CELL);
-          world.landingCrushRule=world.battlePhysicsRule===1 && !setup.replay && (!setup.restore || setup.restore.battle?.landingCrushRule===1);
-          world.formationAvoidance=world.battlePhysicsRule===1 && (!setup.restore || setup.restore.battle?.formationAvoidance===1);
+          world.landingCrushRule=!!world.battlePhysicsRule && !setup.replay && (!setup.restore || setup.restore.battle?.landingCrushRule===1);
+          world.formationAvoidance = world.battlePhysicsRule
+            ? setup.restore ? (setup.restore.battle?.formationAvoidance || 0) : setup.replay ? 1 : 2
+            : 0;
         }
         if (!this.life.signal.aborted) this.vehicleWrecks = new VehicleWrecks(R, scene, this.scars.visibleZ, (x, y) => world.viewFogged(x, y), () => gfx.keepInfantryBodies === true);
       }).catch(e => console.warn('Using stock vehicle deaths:', e));
@@ -1082,6 +1125,12 @@ export class LandGame {
 
     if (!setup.instant && !(setup.restore && setup.restore.battle) && this.netRole !== 'client') await spawnMapLoadTables(this, world, map);
     const save = setup.restore && setup.restore.battle;
+    world.fieldEngineers = setup.fieldEngineers === true && supportApplies(setup, document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock', 'land');
+    world.fieldRepairSpent = world.fieldEngineers && save?.fieldRepairSpent === true;
+    world.tacticalDoctrine = setup.tacticalDoctrine === true && expansion() && !save && !setup.restore && !setup.replay &&
+      !setup.captureExtract && !setup.signalGate && supportApplies(setup, document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock', 'land') &&
+      gateApplies(setup,true);
+    if (world.tacticalDoctrine) this.noSave = true;
     const marks = team =>
       map.objects
         .filter(o => new RegExp('^TEAM_0' + team + '_SPAWN_POINT_MARKER$', 'i').test(o.type.name))
@@ -1248,18 +1297,26 @@ export class LandGame {
           this.vehicleWrecks?.blast(s.ax,s.ay,z,Math.min(72,splash));
         }
       }
-      if ((gfx.battleRealism === 'on' || battlePrefs(gfx).litPuffs) && !s.dud && !s.expired) {
-        const range = s.w.blastR ?? p.num('Projectile_Blast_Area_Range', 0);
-        if (range > 0) (this.blastField ||= new BlastField()).emit(s.ax, s.ay, (s.z ?? heightAt(this.terrain, s.ax, s.ay)) + 6, range, false);
+      if (!s.dud && !s.expired && splash > 0) {
+        const z = (s.z ?? heightAt(this.terrain, s.ax, s.ay)) + 6;
+        const lit = gfx.battleRealism === 'on' || battlePrefs(gfx, !this.setup.attract).litPuffs;
+        if (lit) (this.blastField ||= new BlastField()).emit(s.ax, s.ay, z, splash, false);
+        if (!this.setup.attract && impactFxOn(gfx)) (this.impactFx ||= new BattleImpactFx(this.scene)).blast(s.ax, s.ay, z, splash * 1.25, {
+          field: lit ? null : (this.blastField ||= new BlastField())
+        });
+        if (!this.setup.attract && gfx.battleSmokeDepth === true && splash >= 26) {
+          (this.blastSmoke ||= new BattleSmokeVolume(this.scene, true)).emit(s.ax, s.ay, z, splash * 0.95);
+        }
       }
       const first = s.ground ? 'Projectile_Ground_Detonation_Particle' : 'Projectile_Object_Detonation_Particle',
         second = s.ground ? 'Projectile_Object_Detonation_Particle' : 'Projectile_Ground_Detonation_Particle';
-      if (s.expired) burst(particle(p.str('Projectile_Lifetime_Detonation_Particle')), s.ax, s.ay, s.z);
+      const lifetimeEffect = s.expired ? particle(p.str('Projectile_Lifetime_Detonation_Particle')) : '';
+      if (s.expired) burst(lifetimeEffect, s.ax, s.ay, s.z);
       else burst(particle(p.str(first)) || particle(p.str(second)), s.ax, s.ay, s.z);
-      // The persistent soil owns the ground mark. Don't stamp the legacy flat
-      // particle decal across a bowl, or under a shot which ended in mid-air.
-      if (Math.random() < 0.3)
-        this.audio.play(p.str('Projectile_SFXEvent_Detonate') || p.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor'), s.ax, s.ay);
+      // The mixer already enforces the event probability and voice budget.
+      // A round that simply ran out of range did not detonate.
+      const cue = projectileImpactCue(p);
+      if (cue && (!s.expired || lifetimeEffect || (!s.dud && splash > 0))) this.audio.play(cue, s.ax, s.ay);
     };
     this.losses = new Map();
     this.floats = [];
@@ -1288,6 +1345,12 @@ export class LandGame {
         const z = u.z + u.aimZ * 0.5;
         this.infantryBlast?.emit(world.units, u.x, u.y, z, Math.min(125, Math.max(92, u.hitRadius * 5)));
         this.vehicleWrecks?.blast(u.x, u.y, z, 64);
+        if (!this.setup.attract && impactFxOn(gfx)) (this.impactFx ||= new BattleImpactFx(this.scene)).blast(u.x, u.y, z, Math.min(156, Math.max(115, u.hitRadius * 6.25)), {
+          big: true, field: (this.blastField ||= new BlastField())
+        });
+        if (!this.setup.attract && gfx.battleSmokeDepth === true) {
+          (this.blastSmoke ||= new BattleSmokeVolume(this.scene, true)).emit(u.x, u.y, z, Math.min(78, Math.max(30, u.hitRadius * 2.7)));
+        }
       }
     };
     world.onDeath = (u,how,crusher) => {
@@ -1335,7 +1398,35 @@ export class LandGame {
       if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
       this.audio.playFrom(from, name, x, y);
     };
+    if (setup.signalGate && gateApplies(setup, document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock')) {
+      world.signalGate = signalGate(world, this.me, CELL, (gate, width, depth) => {
+        if (!this.gateMesh) {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, depth, 48), new THREE.MeshBasicMaterial({ color: 0x7894a0 }));
+          this.gateMesh = mesh;
+          mesh.position.set(gate.x, gate.y, heightAt(this.terrain, gate.x, gate.y) + 17);
+          scene.add(mesh);
+          this.gateStatus = document.createElement('div');
+          this.gateStatus.className = 'convoy-run-readout';
+          const line = (this.gateLine = document.createElement('span'));
+          line.setAttribute('role', 'status');
+          const locate = document.createElement('button');
+          locate.type = 'button';
+          locate.textContent = 'Find gate controls';
+          locate.onclick = () => this.lookAt(gate.point);
+          this.gateStatus.append(line, locate);
+          $('hud').append(this.gateStatus);
+        }
+        this.gateMesh.visible = !gate.open;
+        const next = gate.pending
+          ? 'Signal Gate closing once the lane clears'
+          : gate.open
+            ? 'Signal Gate open · armor route available'
+            : 'Signal Gate sealed · capture the marked control point';
+        if (this.gateLine.textContent !== next) this.gateLine.textContent = next;
+      });
+    }
     world.onCapture = (pt, was) => {
+      if (world.signalGate?.point === pt) world.signalGate.sync();
       transition(pt, 'End_Control_Transition_Radar_Event', was, pt.side);
       if (pt.side >= 0 && this.factions[pt.side]) this.tacticalStory?.signalCapture(pt.type.name, this.factions[pt.side]);
       const f = db.faction(this.factions[this.me]);
@@ -1345,6 +1436,10 @@ export class LandGame {
       if (this.setup.type === 'control') this.dominationCheck(pt.side);
     };
 
+    if (setup.campaign?.orbitalRecon === true && world.time < 18 && !setup.net) {
+      world.revealUntil[setup.campaign.attacker.side] = 18;
+      if (!save) this.say('Orbital recon · battlefield visible for the first 18 seconds', 'good');
+    }
     const own = world.units.find(u => !u.dead && u.side === this.me);
     const home = this.invasionBook?.anchors[this.me] ||
       homeOf(this.me) ||
@@ -1363,7 +1458,19 @@ export class LandGame {
       const assets = await hud;
       if (!assets) throw new Error('the command bar art is missing');
       this.ui = new LandUI(this, assets);
+      if (this.warSpec) this.warGame = new GroundWarGame(this, this.warSpec, $('hud'), home);
+      if (setup.captureExtract && extractApplies(setup, document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock')) {
+        this.extract = installExtract(this, $('hud'));
+        if (this.extract) this.noSave = true;
+      }
       this.cine = new LandCinematic(this);
+      const stock = document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock';
+      if (setup.shieldbreaker && shieldbreakerLand(setup, stock)) {
+        this.shieldGround = await groundShieldbreaker(this, $('hud'));
+        this.noSave = true;
+      } else if (setup.defenderPlan && gateApplies(setup, stock) && !this.shooter && !setup.restore && !this.extract) {
+        this.defensePlan = setupDefense(this, $('hud'));
+      }
       this.cam = await landCamera();
     }
     await destructionReady; // Already loading alongside the map, units and HUD; authored fallback on error.
@@ -1571,6 +1678,8 @@ export class LandGame {
         mode: 'land',
         preBuilt: s.preBuilt !== false,
         mapFile: s.mapFile,
+        ...(w.signalGate ? { signalGate: true } : {}),
+        ...(w.fieldEngineers ? { fieldEngineers: true } : {}),
         credits: s.credits,
         popCap: s.popCap,
         fog: s.fog,
@@ -1588,9 +1697,10 @@ export class LandGame {
       },
       battle: {
         kind: 'land',
+        ...(w.fieldRepairSpent ? { fieldRepairSpent: true } : {}),
         physicsRule: w.battlePhysicsRule || 0,
         ...(w.landingCrushRule ? {landingCrushRule:1} : {}),
-        ...(w.formationAvoidance ? {formationAvoidance:1} : {}),
+        ...(w.formationAvoidance ? { formationAvoidance: w.formationAvoidance } : {}),
         ...this.scars?.save(),
         ...(w.ramImpacts?.held.size ? {ramContacts:w.ramImpacts.snapshot(this.thingRef(live))} : {}),
         environment: this.savedEnvironment ? this.savedEnvironment.index : this.map.activeEnvironment,
@@ -2994,6 +3104,18 @@ export class LandGame {
         this.down = null;
         return;
       }
+      if (this.mapIntent && e.button === 0 && !this.menus.open) {
+        const at = this.groundAt(e.clientX, e.clientY), mode = this.mapIntent;
+        this.mapIntent = null;
+        this.down = null;
+        if (!at) return;
+        if (mode === 'defender-deployment') placeDefense(this, at);
+        else if (mode === 'fire-preview') this.firePreviewAim = { x: at.x, y: at.y, z: this.world.groundZ(at.x, at.y) + 3 };
+        else if (mode.startsWith('doctrine:')) this.command({c:'doctrine',kind:mode.slice(9),u:this.ui.selection.map(q=>q.id),x:at.x,y:at.y});
+        else this.command({ c: 'pickup', u: this.ui.selection.map(q => q.id), x: at.x, y: at.y });
+        return;
+      }
+      if (this.mapIntent && e.button === 2) { this.mapIntent = null; this.down = null; return; }
       // The camera turn / tilt drag (Ctrl + middle by default) only takes over once the mouse moves.
       const orbit = ui.placing ? 0 : mouseBind(e, 'CAMERA_ORBIT');
       this.ctrlTurn = orbit ? [e.clientX, e.clientY, orbit, e.button] : null;
@@ -3452,6 +3574,7 @@ export class LandGame {
 
   stepEnd(dt) {
     const w = this.world;
+    stepPickup(this);
     tickGarrisons(w).catch(e => console.error('garrison', e));
     if (this.openingWreck && w.time >= 3.0) {
       const tank = this.openingWreck;
@@ -3468,6 +3591,16 @@ export class LandGame {
         }
         w.hurt(tank,1e9,null);
       }
+    }
+    if (this.warGame) { if (!this.over) this.warGame.step(dt); return; }
+    if (this.shieldGround && !this.over) { groundShieldStep(this); return; }
+    if (this.extract && !this.over) {
+      const side = tickExtract(this);
+      if (side !== null || w.time >= 300) {
+        w.winner = this.teams[side ?? (this.me === 0 ? 1 : 0)];
+        this.end(w.winner === this.myTeam);
+      }
+      return;
     }
     if (this.setup.instant && !this.over) w.winner = landInstantWinner(w);
     if (this.setup.type === 'control') this.dominationStep(dt);
@@ -3509,7 +3642,7 @@ export class LandGame {
     const w = this.world,
       v = this.view,
       k = this.keys,
-      dt = this.warming || this.paused || this.over || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
+      dt = this.warming || this.paused || this.defensePlan || this.over || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     if (!this.menus.open && !this.controlsLocked) {
       const sp = v.dist * 1.1 * real * scrollScale() * prefs.pan * (k.has('ShiftLeft') || k.has('ShiftRight') ? 2.6 : 1),
         fx = -Math.cos(v.yaw),
@@ -3721,7 +3854,7 @@ export class LandGame {
       }
     }
     this.weatherLightning(wx.lightning || 0, real);
-    const fieldPrefs=battlePrefs(gfx);
+    const fieldPrefs=battlePrefs(gfx, !this.setup.attract);
     this.fx.breeze = fieldPrefs.sharedWind ? windVector(this.terrain.clouds,w.time,w.weather,this.fieldBreeze ||= new Float32Array(4)) : null;
     this.fx.wind = windDisturbances(w, dt, this.fx.wind || []);
     this.fx.update(dt);
@@ -3777,11 +3910,18 @@ export class LandGame {
       this.activeSky.update(w.time);
     }
     const R = this.gpuOn ? this.gpu : this.renderer;
-    const skip = R.isMirror && R.behind(), universal = gfx.battleRealism === 'on', look = battlePrefs(gfx);
+    const skip = R.isMirror && R.behind(), universal = gfx.battleRealism === 'on';
+    const atmosphere = !this.setup.attract && hasBattleAtmosphere(gfx), look = battlePrefs(gfx, atmosphere);
+    const contactLight = !this.setup.attract && !this.shooter && gfx.battleContactLight === true;
+    const impacts = !this.setup.attract && impactFxOn(gfx);
+    if (!impacts && this.impactFx) { this.impactFx.clear(); this.impactFx = null; }
+    this.impactFx?.hide(); // Keep the rings out of the water mirror and sun maps.
+    if (this.blastSmoke && gfx.battleSmokeDepth !== true) { this.blastSmoke.dispose(); this.blastSmoke = null; }
+    this.blastSmoke?.hide();
     if (!skip) this.refreshSkyAtlas(R);
     if (this.blastField) {
       this.blastField.advance(dt);
-      if ((!universal && !look.litPuffs) || !this.blastField.events.length) this.blastField = null;
+      if ((!universal && !look.litPuffs && !impacts) || !this.blastField.events.length) this.blastField = null;
     }
     R.autoClear = false;
     let nearShadow;
@@ -3799,16 +3939,29 @@ export class LandGame {
       if (main && this.blastField) this.blastField.bind(blastLights, w, eye);
       // Only the player's tactical colour draw. Reflections and sun maps should
       // still see the real stand. Use the actual target, including supersampling.
-      const canopy = lighting.canopyView.value;
-      if (main && gfx.canopyFade > 0 && !this.shooter && !this.cine?.on && !this.tacticalCinematics?.on && !this.chase?.active) {
+      const canopy = lighting.canopyView.value, origin = lighting.canopyCenter.value;
+      const selected = this.ui?.tacticalDesk?.canopy?.checked && this.ui.tacticalDesk.live()
+        ? this.ui.tacticalDesk.units()[0]?.members.find(u => !u.dead && !u.inside) : null;
+      if (main && (gfx.canopyFade > 0 || selected) && !this.shooter && !this.cine?.on && !this.tacticalCinematics?.on && !this.chase?.active) {
         const target = R.getRenderTarget(), size = target || R.domElement;
-        canopy.set(2/size.width, 2/size.height, Math.max(1, Math.hypot(eye.position.x-v.x,eye.position.y-v.y,eye.position.z-z)), Math.min(1,gfx.canopyFade));
+        let distance = Math.max(1, Math.hypot(eye.position.x-v.x,eye.position.y-v.y,eye.position.z-z)), strength = gfx.canopyFade;
+        if (selected) {
+          const project = (this.canopyAt ||= new THREE.Vector3()).set(selected.x,selected.y,selected.z + 3);
+          const depth = -project.applyMatrix4(eye.matrixWorldInverse).z;
+          project.applyMatrix4(eye.projectionMatrix);
+          if (depth > 0 && Math.abs(project.x) <= 1 && Math.abs(project.y) <= 1 && project.z < 1) {
+            origin.set(project.x,project.y);
+            distance = depth;
+            strength = Math.max(strength,.78);
+          }
+        }
+        canopy.set(2/size.width, 2/size.height, distance, Math.min(1,strength));
       }
       try {
         if (fused) R.renderWithBackdrop(this.scene, eye, this.sky);
         else if (main && nearShadow) this.closeShadow.renderScene(R, this.scene, eye, lighting);
         else R.render(this.scene, eye);
-      } finally { canopy.w = 0; blastLights.blastCount.value = 0; }
+      } finally { canopy.w = 0; origin.set(0,0); blastLights.blastCount.value = 0; }
     };
     cam.updateMatrixWorld();
     this.sendTextures();
@@ -3843,7 +3996,7 @@ export class LandGame {
     try {
     if (!skip) this.infantryBlast?.apply(sh?.body);
     const near = !skip && universal && (this.closeSubject ||= new CloseSubject()).pick(w, cam, this.flybySubject);
-    const groundStrategy=look.groundDaylight===true && !this.shooter && !this.cine?.on && !this.tacticalCinematics?.on;
+    const groundStrategy=(contactLight || look.groundDaylight===true) && !this.shooter && !this.cine?.on && !this.tacticalCinematics?.on;
     nearShadow = !groundStrategy && near && gfx.shadows && (this.closeShadow ||= new HullShadow()).draw(R, near, null, lighting, depthMaterial);
     if (!nearShadow && this.closeShadow?.focus) this.closeShadow.park();
     if (!universal && this.closeSubject) this.closeSubject.last = null;
@@ -3861,22 +4014,25 @@ export class LandGame {
       const faces = universal && !look.groundDaylight ? landSkyFaces(this, R) : null;
       if (faces) bindSkyFaces(lighting, faces);
       // A ground battlefield has atmospheric fill. Never apply the vacuum exposure to it.
-      setBattleSurface(true, look, universal ? (faces ? 3 : 2) : 0, !!R.hdrPass);
+      const strategy = !this.setup.attract && !this.shooter;
+      setBattleSurface(true, look, universal ? (faces ? 3 : 2) : 0, !!R.hdrPass, look, strategy);
       const unitInterval = v => Math.max(0, Math.min(1, +v || 0));
       lighting.landStyle.value.set(unitInterval(gfx.endorShade), unitInterval(gfx.endorMist), this.view.dist, unitInterval(gfx.landHighlightProtect));
       if (!this.shooter) this.extraBolts(cam);
-      const groundLight=look.groundDaylight===true;
+      const groundLight=contactLight || look.groundDaylight===true;
       if(look.aerialDepth && this.environmentFogEnabled!==false){
         lighting.fieldLook.value.x=airDensity(this.map.environment?.fog,w.weather.level);
         lighting.fieldLook.value.y=this.ground.userData.lowland;
         lighting.fieldLook.value.w=this.map.environment?.fog?.start || 0;
+        lighting.fieldAtmosphere.value = atmosphere ? 1 : 0;
       }
       if(this.fx.breeze)lighting.fieldWind.value.fromArray(this.fx.breeze);
       const U=this.ground.material.uniforms, daylight=groundLight && this.ground.userData.stockDaylight;
       const atlas=(look.mapReflections || daylight) && landFinish(this,R,look.mapReflections),cloud=look.cloudReceivers && !!this.terrain.clouds?.texture;
-      const grid=(look.localSoil || atlas) && (this.terrain.paint.soilGrid ||= this.ground.userData.makeSoilGrid());
-      lighting.receiverMap.value.set(U.cloudAt.value.x,U.cloudAt.value.y,cloud?U.cloudAt.value.z:0,look.localSoil?grid.scale:0);
-      lighting.receiverMode.value.set(look.litPuffs?(universal?1:2):0,+!!look.leafLight,atlas?-grid.scale:0,look.waterOptics?unitInterval(gfx.landWaterClarity):0);
+      const bounce = contactLight || look.localSoil;
+      const grid=(bounce || atlas) && (this.terrain.paint.soilGrid ||= this.ground.userData.makeSoilGrid());
+      lighting.receiverMap.value.set(U.cloudAt.value.x,U.cloudAt.value.y,cloud?U.cloudAt.value.z:0,bounce?grid.scale:0);
+      lighting.receiverMode.value.set(impacts ? 1 : look.litPuffs ? (universal ? 1 : 2) : 0,+!!look.leafLight,atlas?-grid.scale:0,look.waterOptics?unitInterval(gfx.landWaterClarity):0);
       if(cloud)lighting.fieldCloud.value=U.clouds.value;if(grid)lighting.fieldSoil.value=grid.tex;if(atlas)lighting.fieldSky.value=atlas;
       if(daylight && this.landFinish?.sky===this.sky && this.landFinish.r===R && this.landFinish.daylight){
         bindSkyFaces(lighting,this.landFinish.daylight); lighting.landProbeOn.value=1;
@@ -3889,13 +4045,24 @@ export class LandGame {
       try {
       this.castShadows(groundStrategy && shadowSize()>=1024);
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
-      const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R);
+      this.impactFx?.frame(dt, cam, w);
+      this.blastSmoke?.frame(dt, cam, w, lighting.sunDir.value);
+      // Keep land on the legacy target on WebGL: on some drivers the blend/depth
+      // stack fails on a half-float land target even with EXT_color_buffer_float.
+      const linearLand = strategy && gfx.landSceneLight === true && R === this.gpu;
+      const steadyBattle = strategy && gfx.battleSteady === true;
+      const sunContact = contactLight && gfx.shadows !== false;
+      const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R, atmosphere, linearLand, steadyBattle, sunContact);
       // The first-person kit clears world depth; never shade the world from a weapon-only depth buffer.
       if (fx) {
+        fx.atmosphere = atmosphere;
+        fx.linearLand = linearLand;
+        fx.steadyBattle = steadyBattle;
         fx.terrainContactMask = true;
         fx.compactGroundContact = this.remasteredGround;
         fx.waterLevel = this.terrain.water?.mode === 1 ? this.terrain.water.level : null;
         fx.contact = kit?.root ? 0 : look.contactShade;
+        fx.contactSun = sunContact ? lighting.sunDir.value : null;
         fx.glare = look.lensStreaks;
         fx.closeNear = !!near;
         fx.fleetBattle = universal;
@@ -4428,10 +4595,15 @@ export class LandGame {
     F.end(U);
   }
 
-  extraPost(R) {
-    const cinematic = extraFxOn(), look = battlePrefs(gfx);
-    if (!cinematic && gfx.battleRealism !== 'on' && !(look.lensStreaks > 0) && !(look.contactShade > 0) && !imagePostNeeded(gfx)) {
-      if (this.extraFx?.targets?.upInput || this.extraFx?.targets?.resolved) this.extraFx.resize(this.extraFx.w, this.extraFx.h);
+  extraPost(R, atmosphere = false, linearLand = false, steadyBattle = false, sunContact = false) {
+    const cinematic = extraFxOn(), look = battlePrefs(gfx, atmosphere);
+    if (!sunContact && !linearLand && !steadyBattle && !atmosphere && !cinematic && gfx.battleRealism !== 'on' && !(look.lensStreaks > 0) && !(look.contactShade > 0) && !imagePostNeeded(gfx)) {
+      const P = this.extraFx;
+      if (P?.targets && (P.targets.upInput || P.targets.resolved || P.incident || P.contactSun)) P.resize(P.w, P.h);
+      if (P) {
+        P.linearLand = P.incident = P.steadyBattle = false;
+        P.contactSun = null;
+      }
       return null;
     }
     if (this.gpuOn && !this.extraGpu) {
@@ -4465,7 +4637,7 @@ export class LandGame {
       P.resize(innerWidth, innerHeight);
       P.pr = R.getPixelRatio();
     }
-    P.bloom = cinematic && !!gfx.bloom;
+    P.bloom = (cinematic || atmosphere || linearLand) && !!gfx.bloom;
     return P;
   }
 
@@ -4936,6 +5108,7 @@ export class LandGame {
     const ev = db.music.get(f.str(won ? 'Music_Event_Tactical_Win' : 'Music_Event_Tactical_Lose').toUpperCase());
     if (ev && this.audio.setPlaylist) this.audio.setPlaylist(ev.list('Files'), true, true);
     if (this.scripts) this.scripts.view.onEvent('gameover', {});
+    if (this.warGame) { d.remove(); return; }
     const finish = () => {
       if (this.invasionBook)
         this.campaignOutcome = landInvasionResult(
@@ -5111,7 +5284,7 @@ export class LandGame {
       const L = w.look,
         r2 = L ? Math.min(L.r, 1600) ** 2 : 1e12,
         Z = new THREE.Vector3(0, 0, 1);
-      const contact=!!(battlePrefs(gfx).groundDaylight && gfx.shadows && !this.shooter);
+      const contact=!!(battlePrefs(gfx, !this.setup.attract).groundDaylight && gfx.shadows && !this.shooter);
       this.shadows.material.opacity=contact ? .46 : 1;
       let n = 0;
       for (const u of w.units) {
@@ -5399,6 +5572,12 @@ export class LandGame {
       p.set(x, y, z).project(cam);
       return p.z < 1 ? [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight] : null;
     };
+    if (this.previewGroundRoute) paintGroundRoute(g, this, at);
+    if (this.firePreviewAim) paintFirePreview(this, g, at);
+    if (w.tacticalDoctrine) paintLandDoctrine(this,g,at);
+    if (this.extract) paintExtract(this, g, at);
+    this.warGame?.paint(g, (x, y) => at(x, y, w.groundZ(x, y) + 6));
+    if (this.defensePlan) drawDefense(g, this.defensePlan, this, at);
     const atlas = iconAtlas(),
       iz = Math.max(18, Math.round(24 * Math.min(innerHeight / 768, innerWidth / 1024)));
     const abilityMark = (q, x, y) => {
@@ -5463,6 +5642,16 @@ export class LandGame {
       }
     }
     this.drawHeroIcons(g, at);
+    const universalLand = (this.universalCommandCues ??= !!document.querySelector('meta[name="swr-universal"], meta[name="swr-universal-playset"]'));
+    if (universalLand && prefs.landCommandCues && !this.setup.net && !this.setup.campaign && !this.setup.instant && !this.setup.attract &&
+      !this.setup.spectate && !this.shooter && !this.direct && !this.track?.on && !this.controlsLocked) {
+      const cues = (this.landCommandCues ||= new LandCommandCues());
+      if (!Number.isFinite(cues.at) || w.time < cues.at - 1 || w.time >= cues.at) {
+        cues.at = w.time + 0.2;
+        cues.update(this);
+      }
+      cues.draw(g, at, this, heightAt);
+    }
     const hv = this.ui.hover,
       lead = hv && hv.members && hv.members.find(m => !m.dead);
     if (this.lock && lead && hv.side >= 0 && hv.side !== me && lead.seen !== false) {

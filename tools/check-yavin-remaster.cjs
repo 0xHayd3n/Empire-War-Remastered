@@ -6,9 +6,12 @@ const { chromium } = require('playwright-core'),
   path = require('node:path'),
   assert = require('node:assert/strict');
 const { observeReveal, readReveal, checkReveal } = require('./remaster/first-battlefield.cjs');
-const planet=process.env.REMASTER_MAP||'yavin',desert=planet==='tatooine',polar=planet==='hoth',mesa=planet==='geonosis',meadow=planet==='naboo',shelf=planet==='utapau';
-if(!['yavin','tatooine','hoth','geonosis','naboo','utapau'].includes(planet))throw Error('Unsupported reviewed land map');
-const focus=process.env.REMASTER_CHECK||'',rimOnly=process.env.YAVIN_OUTSKIRTS_ONLY==='1'||focus==='outskirts';
+const { auditionLaunch, checkPreviewRoute, mountedObservation } = require('./remaster/audition-launch.cjs');
+const planet=process.env.REMASTER_MAP||'yavin',desert=planet==='tatooine',polar=planet==='hoth',mesa=planet==='geonosis',meadow=planet==='naboo',shelf=planet==='utapau',steppe=planet==='dantooine';
+if(!['yavin','tatooine','hoth','geonosis','naboo','utapau','dantooine'].includes(planet))throw Error('Unsupported reviewed land map');
+const focus=process.env.REMASTER_CHECK||'',rimOnly=process.env.YAVIN_OUTSKIRTS_ONLY==='1'||focus==='outskirts',
+  skyName=steppe ? process.env.REMASTER_SKY || '' : '';
+if (skyName && !/^(Dantooine_Morning|(Sunrise|Noon)_(Clear|Rain))$/.test(skyName)) throw Error('Unknown Dantooine sky');
 if(focus&&!['foliage','ground','outskirts','climate','look'].includes(focus))throw Error('Unknown review focus');
 const gl = process.env.LOOK_BACKEND === 'webgl',
   fail = process.env.YAVIN_FAIL === '1',
@@ -18,9 +21,13 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
 // Quick look: one mounted battle, a named camera subset, the same renderer core as the release
 // pass, HUD on. It writes only an OS-temp folder and a partial report the release board refuses,
 // so it can never be filed as a composed-landscape result.
-const look=focus==='look',lookTag=(process.env.REMASTER_LOOK_TAG||'').trim().replace(/[^a-z0-9._-]+/gi,'-').slice(0,40),
+const sceneAudition=process.env.REMASTER_SCENE_AUDITION==='1', experimentFile=process.env.REMASTER_EXPERIMENT_FILE,
+  performanceFile=process.env.REMASTER_PERFORMANCE_FILE,
+  routeFile=process.env.REMASTER_ROUTE_FILE, grassFile=process.env.REMASTER_GRASS_FILE, landformFile=process.env.REMASTER_LANDFORM_FILE, foliageFile=process.env.REMASTER_FOLIAGE_FILE, builtFile=process.env.REMASTER_BUILT_FILE, atmosphereFile=process.env.REMASTER_ATMOSPHERE_FILE, shoreRimFile=process.env.REMASTER_SHORE_RIM_FILE, placementOnly=process.env.REMASTER_MATERIALS==='placement',
+  materials=placementOnly||process.env.REMASTER_MATERIALS==='1',
+  diagnostics=materials||process.env.REMASTER_SCENE_DIAGNOSTICS==='1', look=focus==='look',lookTag=(process.env.REMASTER_LOOK_TAG||'').trim().replace(/[^a-z0-9._-]+/gi,'-').slice(0,40),
   lookRequested=(process.env.REMASTER_LOOK_VIEWS||'').split(',').map(s=>s.trim()).filter(Boolean),
-  LOOK_VIEWS={utapau:['squad','command','north-rim','landmark','grain-pan'],naboo:['squad','command','east-meadow','stone','grain-pan'],geonosis:['squad','command','eastern-wash','scarp','grain-pan'],hoth:['squad','command','rib-basin','rock-shelf','grain-pan'],
+  LOOK_VIEWS={dantooine:['squad','command','ruin-squad','ruin-crossing','landmark','other-bank'],utapau:['squad','command','north-rim','landmark','grain-pan'],naboo:['squad','command','east-meadow','stone','grain-pan'],geonosis:['squad','command','eastern-wash','scarp','grain-pan'],hoth:['squad','command','rib-basin','rock-shelf','grain-pan'],
     tatooine:['squad','command','bone-basin','rock-shelf','grain-pan'],yavin:['squad','command','south-field','treeline','grain-pan']};
 function requireLookMode(isLook,knobs){if(!isLook&&knobs)throw Error('REMASTER_LOOK_VIEWS/REMASTER_LOOK_TAG need REMASTER_CHECK=look');}
 function requireLookSolo(isLook,diag){if(isLook&&diag)throw Error('REMASTER_CHECK=look draws its own off/on; drop YAVIN_FAIL/YAVIN_ORIGINAL');}
@@ -30,8 +37,18 @@ function lookCameras(cameras,planet,names=lookRequested.length?lookRequested:LOO
   if(new Set(names).size!==names.length)throw Error('Duplicate look camera: '+names.join(', '));
   return Object.fromEntries(names.map(n=>{if(!Object.hasOwn(cameras,n))throw Error(`Unknown look camera ${n}; ${planet} has ${Object.keys(cameras).join(', ')}`);return [n,cameras[n]];}));
 }
-requireLookMode(look,lookRequested.length>0||!!lookTag);
+requireLookMode(look,lookRequested.length>0||!!lookTag||sceneAudition);
 requireLookSolo(look,fail||original);
+if ((experimentFile || diagnostics || routeFile) && !sceneAudition) throw Error('Scene controls need an audition');
+if(performanceFile&&(!sceneAudition||!look||!(steppe||mesa)||experimentFile||routeFile||diagnostics||grassFile||landformFile||foliageFile||builtFile||atmosphereFile||shoreRimFile))throw Error('Unsupported mounted performance controls');
+if (routeFile && (experimentFile || diagnostics || !['dantooine','geonosis'].includes(planet))) throw Error('Unsupported mounted route combination');
+if (diagnostics && experimentFile) throw Error('Run diagnostics on the bound candidate, not an experiment');
+if (shoreRimFile && (!sceneAudition || routeFile || experimentFile || diagnostics || grassFile || landformFile || foliageFile || builtFile || atmosphereFile || !['dantooine','geonosis'].includes(planet))) throw Error('Unsupported shore/rim comparison');
+if (atmosphereFile && (!sceneAudition || routeFile || experimentFile || diagnostics || grassFile || landformFile || foliageFile || builtFile || !(steppe||mesa))) throw Error('Unsupported atmosphere comparison');
+if (builtFile && (!sceneAudition || routeFile || experimentFile || diagnostics || grassFile || landformFile || foliageFile || !['dantooine','naboo'].includes(planet))) throw Error('Unsupported built review combination');
+if (foliageFile && (!sceneAudition || routeFile || experimentFile || diagnostics || grassFile || landformFile || !['dantooine','geonosis'].includes(planet))) throw Error('Unsupported foliage review combination');
+if (landformFile && (!sceneAudition || routeFile || experimentFile || diagnostics || grassFile || !['dantooine','geonosis'].includes(planet))) throw Error('Unsupported landform capture combination');
+if (grassFile && (!sceneAudition || routeFile || experimentFile || diagnostics || !['dantooine','naboo'].includes(planet))) throw Error('Unsupported grass capture combination');
 // No browser and no mounted battle: the look mode's misuse guards, the camera subset, and the
 // release board's refusal of a partial-look report even with every required view listed.
 async function selftest(){
@@ -65,18 +82,25 @@ async function selftest(){
   const baseOut = path.join(
     process.env.REMASTER_RUN_DIR || os.tmpdir(),
     `universal-${planet}-${clearPhase?'remaster':rimOnly?'outskirts':focus||'remaster'}${look&&lookTag?'-'+lookTag:''}`,
-    (gl ? 'webgl' : 'webgpu') + (fail ? '-fallback' : low ? '-low' : original ? '-original' : rain ? '-rain' : ''), ...(clearPhase?['climate-clear']:[]) 
+    (gl ? 'webgl' : 'webgpu') + (fail ? '-fallback' : low ? '-low' : original ? '-original' : rain ? '-rain' : ''),
+    ...(steppe && focus==='climate' && skyName ? [`climate-${skyName}${clearPhase?'-clear':''}`] : clearPhase?['climate-clear']:[])
   );
   fs.mkdirSync(baseOut, { recursive: true });
   const out=look?fs.mkdtempSync(path.join(baseOut,'look-')):baseOut;
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const key = planet + 'Preview', expected = sceneAudition ? (await import(`../public/js/${planet}-recipe.js`))[planet + 'Recipe'] : null;
+  const trace = expected && auditionLaunch(path.join(process.env.REMASTER_RUN_DIR || out, 'launch.json'), {
+    job: expected.job, stamp: expected.stamp, planet, backend: gl ? 'webgl' : 'webgpu', tier: low ? 512 : 2048
+  });
+  let b, body;
   try {
+    trace?.begin('host');
+    b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
     const p = await b.newPage({ viewport: { width: 1440, height: 810 } });
     p.setDefaultTimeout(70000);
     const errors = [];
     p.on('pageerror', e => {
       errors.push(e.message);
-      console.error(e.message);
+      console.error(e.stack || e.message);
     });
     p.on('console', m => {
       if (/GPUValidationError|Error while (validating|parsing WGSL)|Shader Error|INVALID_OPERATION|Reviewed landscape:/.test(m.text())) {
@@ -97,19 +121,63 @@ async function selftest(){
       localStorage.setItem('swr.game', 'eaw');
     }, gl);
     if (fail)
-      await p.route(shelf?'**/art/utapau-ground/deck-wear-surface.dds':meadow?'**/art/naboo-ground/*-surface.dds':mesa?'**/art/geonosis-ground/*-surface.dds':polar?'**/art/hoth-ground/wind-snow-color.dds':desert?'**/art/tatooine-ground/broken-ledge-surface.dds':process.env.YAVIN_BAD_FRINGE ? '**/art/yavin-fringe/jacaranda-horizon.png' : process.env.YAVIN_BAD_PROXY ? '**/art/yavin-groundcover/atlas.png' : process.env.YAVIN_BAD_TERRAIN ? '**/art/yavin-ground/*-surface.dds' : '**/art/yavin-jungle/jacaranda.png', r =>
+      await p.route(steppe?(process.env.YAVIN_BAD_SCENERY==='1'?'**/art/dantooine-scenery/ruin-stone-surface.dds':process.env.YAVIN_BAD_ANCHORS==='1'?'**/art/yavin-jungle/jacaranda.bin':'**/art/dantooine-ground/steppe-sward-surface.dds'):shelf?'**/art/utapau-ground/deck-wear-surface.dds':meadow?'**/art/naboo-ground/*-surface.dds':mesa?'**/art/geonosis-ground/*-surface.dds':polar?'**/art/hoth-ground/wind-snow-color.dds':desert?'**/art/tatooine-ground/broken-ledge-surface.dds':process.env.YAVIN_BAD_FRINGE ? '**/art/yavin-fringe/jacaranda-horizon.png' : process.env.YAVIN_BAD_PROXY ? '**/art/yavin-groundcover/atlas.png' : process.env.YAVIN_BAD_TERRAIN ? '**/art/yavin-ground/*-surface.dds' : '**/art/yavin-jungle/jacaranda.png', r =>
         r.fulfill({ body: 'damaged' })
       );
-    await p.goto('http://127.0.0.1:8590/#'+planet+'-' + (original ? 'original' : 'remaster'));
-    const frame = p.frameLocator('#game'),
-      body = frame.locator('body');
+    const launch = new URL(process.env.BASE_URL || 'http://127.0.0.1:8590/');
+    launch.hash = planet+'-' + (original ? 'original' : 'remaster') + (skyName ? ':'+skyName : '');
+    const navigatedAt = Date.now();
+    const host = await p.goto(launch.href, sceneAudition ? { waitUntil: 'domcontentloaded' } : undefined);
+    if (sceneAudition && !host?.ok()) throw Error(`Universal host returned ${host?.status() ?? 'no document'}`);
+    const frame = p.frameLocator('#game');
+    if (sceneAudition) {
+      trace.begin('interface');
+      await frame.locator('meta[name="swr-universal"]').waitFor({ state: 'attached', timeout: 15000 });
+    }
+    body = frame.locator('body');
+    if (sceneAudition) {
+      trace.begin('preview-route');
+      const actual = await body.evaluate(async (_, { planet, key }) => {
+        const presentation = new URLSearchParams(location.search).get(planet + '-presentation');
+        if (presentation !== 'ultra') return { presentation };
+        const activePreview = (await import('/js/endor-preview.js'))[key] || null;
+        if (activePreview !== 'ultra') return { presentation, activePreview };
+        const recipe = (await import('/js/' + planet + '-recipe.js'))[planet + 'Recipe'];
+        return { presentation, activePreview, job: recipe?.job, stamp: recipe?.stamp };
+      }, { planet, key }, { timeout: 15000 });
+      checkPreviewRoute(actual, { ...expected, presentation: 'ultra' });
+      trace.begin('map');
+      await body.evaluate(async () => {
+        const until = performance.now() + 85000;
+        while (!window.game?.map?.file && document.querySelector('#loadText')?.textContent !== 'Preparing remastered landscape') {
+          if (performance.now() > until) throw Error('No tactical map or remaster preparation observed');
+          await new Promise(requestAnimationFrame);
+        }
+      });
+      trace.begin('binding');
+      const mounted = await body.evaluate(async () => {
+        const until = performance.now() + 120000;
+        for (;;) {
+          const g = window.game, status = g?.ground?.userData.reviewedLandscape;
+          if (g?.map?.file && ['ready', 'unavailable'].includes(status?.state))
+            return { map: g.map.file, state: status.state, active: status.active, reason: status.reason, width: status.width };
+          if (performance.now() > until) throw Error('Remaster binding never completed');
+          await new Promise(requestAnimationFrame);
+        }
+      });
+      assert.equal(mounted.map.toUpperCase(), `_MP_LAND_${planet.toUpperCase()}.TED`, 'Wrong mounted battlefield');
+      assert(mounted.state === 'ready' && mounted.active && mounted.width === (low ? 512 : 2048),
+        'Mounted remaster did not bind: ' + JSON.stringify(mounted));
+      trace.begin('reveal');
+    }
     await frame.locator('#loading.hidden').waitFor({ state: 'attached' });
     // Read the draw saved at uncover, independently of the later camera/ready waits.
     const firstBattlefield = await readReveal(body);
     checkReveal(firstBattlefield, { planet, mode: fail ? 'fallback' : original ? 'original' : 'remaster',
       backend: gl ? 'webgl' : 'webgpu', width: low ? 512 : 2048 });
+    trace?.begin('capture');
     const report = await body.evaluate(
-      async (_, { fail, original, gl, rain,desert,polar,mesa,meadow,shelf,planet,clearPhase }) => {
+      async (_, { fail, original, gl, rain,desert,polar,mesa,meadow,shelf,steppe,planet,clearPhase }) => {
         const wait = () => new Promise(requestAnimationFrame),
           end = performance.now() + (gl ? 180000 : 85000);
         while (
@@ -140,6 +208,7 @@ async function selftest(){
           throw Error('Wrong mount/renderer');
         // Isolate the terrain swap. The default weather library would otherwise follow
         // the landscape switch and change the sky/light between these material controls.
+        window.sceneShippingWeather = gfx.immersiveWeather;
         gfx.immersiveWeather = 'off';
         const guard = async () =>
           JSON.stringify([
@@ -159,7 +228,7 @@ async function selftest(){
             await wait();
           }
         }
-        const recipe=window.reviewRecipe=shelf?(await import('/js/utapau-recipe.js')).utapauRecipe:meadow?(await import('/js/naboo-recipe.js')).nabooRecipe:mesa?(await import('/js/geonosis-recipe.js')).geonosisRecipe:polar?(await import('/js/hoth-recipe.js')).hothRecipe:desert?(await import('/js/tatooine-recipe.js')).tatooineRecipe:(await import('/js/yavin-recipe.js')).yavinRecipe;
+        const recipe=window.reviewRecipe=(await import('/js/'+planet+'-recipe.js'))[planet+'Recipe'];
         const data = {
           kind: 'composed-landscape',
           job: recipe.job,
@@ -177,6 +246,11 @@ async function selftest(){
         if (fail || original) return data;
         console.log('Mounted props: ' + data.propModels);
         if (!status.active) throw Error('Remaster not active: ' + status.reason);
+        if (recipe.scenery) {
+          for (const [model, def] of Object.entries(recipe.scenery.targets))
+            if (status.scenery?.counts[model] !== def.count || status.scenery.tier !== status.width)
+              throw Error('Incomplete scenery at first reveal: '+model);
+        }
         if(shelf){
           let omitted=0;for(let y=0;y<t.height-1;y++)for(let x=0;x<t.width-1;x++){
             const i=y*t.size+x,q=2*(y*(t.width-1)+x),hole=[i,i+1,i+t.size,i+t.size+1].every(k=>t.layers[t.layerIndex[k]]?.hole);
@@ -186,7 +260,13 @@ async function selftest(){
         }
         // Asset startup can span a weather boundary. Observe the mounted scenario after loading,
         // immediately before freezing, with no writes to simulation time, phase, fog or dust.
-        if(desert||polar){const limit=performance.now()+360000;while(!w.weather.phases.length || !(clearPhase?w.weather.name==='clear'&&w.weather.level===0:w.weather.name===(polar?'snow':'sandstorm')&&w.weather.level>=.8)){if(performance.now()>limit)throw Error('Authored weather not reached');await wait();}}
+        if (desert || polar || (steppe && /_Rain$/.test(g.map.environment.name))) {
+          const limit=performance.now()+360000, expected=steppe?'rain':polar?'snow':'sandstorm';
+          while (!w.weather.phases.length || !(clearPhase ? w.weather.name==='clear' && w.weather.level===0 : w.weather.name===expected && w.weather.level>=(steppe?.5:.8))) {
+            if (performance.now()>limit) throw Error('Authored weather not reached: '+JSON.stringify([w.weather.name,w.weather.level,w.weather.phases]));
+            await wait();
+          }
+        }
         g.modeSuspended = true;
         data.weather=[w.weather.name,w.weather.i,g.groundRain.amount];
         await wait();
@@ -225,9 +305,16 @@ async function selftest(){
           .sort((p, q) => Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(q.x - a.x, q.y - a.y))[3];
         data.temple = temple && [temple.x, temple.y];
         const grain=desert?locate(3,[a.x,a.y]):null;
-        data.cameras = shelf?{squad:[5122,1412,128,.41,-1.5],command:[5122,1412,615,.96,-1.5],'north-rim':[1380,4760,605,.94,-1.5],landmark:[4600,1950,690,.49,-.32],stone:[2983,5200,280,.68,-1.42],'wild-rock':[4900,1030,245,.64,-1.4],grain:[5145,1368,66,.40,-1.5],'grain-pan':[5154,1371,66,.40,-1.5],bank:[1320,3740,315,.50,2.95]}:meadow?{squad:[1395,3627,128,.39,-1.5],command:[1395,3627,635,.94,-1.5],'east-meadow':[3840,3580,610,.94,-1.5],landmark:[2340,4300,605,.48,-1.55],stone:[2125,2772,350,.91,-1.36],'wild-rock':[865,3240,285,.66,-1.45],grain:[1420,3550,62,.36,-1.46],'grain-pan':[1429,3553,62,.36,-1.46],bank:[730,625,360,.62,-1.42]}:mesa?{squad:[865,4550,128,.39,-1.5],command:[865,4550,660,.94,-1.5],
+        data.cameras = steppe ? {
+          squad:[a.x,a.y,140,.38,-1.5], command:[1430,1260,680,.96,-1.5],
+          'ruin-crossing':[2280,2170,640,.87,-1.45], landmark:[2380,2190,300,.41,-1.5],
+          'ruin-squad':[2360,2185,140,.48,-1.5], 'approach-near':[2318,2145,165,.51,-1.42],
+          bank:[460,1700,150,.8,-1.4], grain:[1320,900,66,.54,-1.4], 'grain-pan':[1329,903,66,.54,-1.4],
+          'other-bank':[4880,2170,245,.65,-1.42]
+        }:shelf?{squad:[5122,1412,128,.41,-1.5],command:[5122,1412,615,.96,-1.5],'north-rim':[1380,4760,605,.94,-1.5],landmark:[4600,1950,690,.49,-.32],stone:[2983,5200,280,.68,-1.42],'wild-rock':[4900,1030,245,.64,-1.4],grain:[5145,1368,66,.40,-1.5],'grain-pan':[5154,1371,66,.40,-1.5],bank:[1320,3740,315,.50,2.95]}:meadow?{squad:[1395,3627,128,.39,-1.5],command:[1395,3627,635,.94,-1.5],'east-meadow':[3840,3580,610,.94,-1.5],landmark:[2340,4300,605,.48,-1.55],stone:[2125,2772,350,.91,-1.36],'wild-rock':[865,3240,285,.66,-1.45],grain:[1420,3550,62,.36,-1.46],'grain-pan':[1429,3553,62,.36,-1.46],bank:[730,625,360,.62,-1.42]}:mesa?{squad:[865,4550,128,.39,-1.5],command:[865,4550,660,.94,-1.5],
           'eastern-wash':[4953,2900,630,.94,-1.35],landmark:[1279,4838,290,.38,-1.35],
           'vent-shelf':[4870,5370,280,.48,-1.35],scarp:[1431,3812,300,.44,-1.42],
+          'scarp-command':[1450,3790,655,.87,-1.42],'scarp-reverse':[1431,3812,400,.48,.98],
           grain:[949,4412,66,.35,-1.48],'grain-pan':[958,4415,66,.35,-1.48]}:polar?{squad:[2845.26,2231.29,128,.39,-1.5],command:[2845.26,2231.29,660,.94,-1.5],
           'rib-basin':[1719,2775,610,.94,-1.25],landmark:[3849,3836,256,.41,-1.4],
           'rock-shelf':[...locate(3,[1760,2680]),214,.40,-1.0],treeline:[1750,3835,300,.48,-1.49],
@@ -284,7 +371,28 @@ async function selftest(){
         };
         // GL compiles target-specific programs (HDR/post as well as default target) lazily. Warm
         // the actual world pass in each state, not just the offscreen compile target.
-        for (const on of [false, true, false, true]) await yavinDraw({ c: data.cameras.squad, on });
+        const sceneryParts = new Map();
+        for (const on of [false, true, false, true]) {
+          await yavinDraw({ c: data.cameras.squad, on });
+          if (!recipe.scenery) continue;
+          let count = 0;
+          for (const prop of g.props) prop.grp.traverse(part => {
+            if (!part.isMesh) return;
+            const scan = !!part.material?.defines?.SCENERY_SCAN;
+            if (scan) {
+              if (!on || part.material !== part.reviewedScenery?.material ||
+                  part.reviewedScenery.original !== sceneryParts.get(part) ||
+                  !recipe.scenery.targets[prop.modelFile.toUpperCase()])
+                throw Error('Scenery material escaped its reviewed slot');
+              count++;
+            } else if (!on) {
+              if (sceneryParts.has(part) && sceneryParts.get(part) !== part.material)
+                throw Error('Scenery rollback did not restore original assignment');
+              sceneryParts.set(part, part.material);
+            }
+          });
+          if (count !== (on ? status.scenery.parts : 0)) throw Error('Reviewed LOD pass overwrote installed scenery: '+count);
+        }
         // Inspect the bound array slices, not just the recipe's list of intended replacements.
         const U = g.ground.material.uniforms,
           arrays = [U.soilColor.value, U.soilSurface.value],
@@ -313,19 +421,93 @@ async function selftest(){
         data.terrainSources = { stamp: recipe.stamp, usesStockAtlas, masterSize: 2048, bound };
         return data;
       },
-      { fail, original, gl, rain,desert,polar,mesa,meadow,shelf,planet,clearPhase }
+      { fail, original, gl, rain,desert,polar,mesa,meadow,shelf,steppe,planet,clearPhase }
     );
     if(look)mountedAt=Date.now()-t0;
     report.firstBattlefield = firstBattlefield;
+    const experiment = experimentFile ? JSON.parse(fs.readFileSync(experimentFile, 'utf8')) : null;
     assert.deepEqual(report.stored, ['eaw', null]);
     if (fail) assert.equal(report.stats.state, 'unavailable');
     if (original || fail) assert(!report.stats.active);
     if (low) assert.equal(report.stats.width, 512);
+    if (performanceFile) {
+      const plan=JSON.parse(fs.readFileSync(performanceFile,'utf8'));
+      const firstMs=(await body.evaluate(()=>window.firstBattlefieldAt))-navigatedAt;
+      if(!Number.isFinite(firstMs)||firstMs<=0)throw Error('No first-visible reveal timestamp');
+      const result=await require('./remaster/mounted-performance.cjs')(body,p,b,out,plan,report,{href:launch.href,planet,firstMs});
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace.finish();
+      return;
+    }
+    if (shoreRimFile) {
+      const plan=JSON.parse(fs.readFileSync(shoreRimFile,'utf8'));
+      const result=await require('./remaster/mounted-shore-rim.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
+    if (atmosphereFile) {
+      const plan=JSON.parse(fs.readFileSync(atmosphereFile,'utf8'));
+      const result=await require('./remaster/mounted-atmosphere.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
+    if (builtFile) {
+      const plan=JSON.parse(fs.readFileSync(builtFile,'utf8'));
+      const result=await require('./remaster/mounted-built-review.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
+    if (foliageFile) {
+      const plan=JSON.parse(fs.readFileSync(foliageFile,'utf8'));
+      const result=await require('./remaster/mounted-foliage-review.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
+    if (landformFile) {
+      const plan=JSON.parse(fs.readFileSync(landformFile,'utf8'));
+      const result=await require('./remaster/mounted-landform.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
+    if (grassFile) {
+      const plan=JSON.parse(fs.readFileSync(grassFile,'utf8'));
+      const result=await require('./remaster/mounted-grass-repeat.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
+    if (routeFile) {
+      const plan=JSON.parse(fs.readFileSync(routeFile,'utf8'));
+      const result=await require('./remaster/mounted-scene-route.cjs')(body,p,out,plan,report);
+      assert.deepEqual(errors,[]);
+      fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(result,null,2)+'\n');
+      trace?.finish();
+      return;
+    }
     if (!original && !fail) {
       if(!focus||focus==='climate'){
         const dir=(await import('./remaster/direction.mjs')).requireDirection({id:report.job});
-        if(dir.climate){report.climateAudit=await require('./remaster/mounted-climate.cjs')(body,p,out,report,dir.climate,PNG);}
-        if(focus==='climate'){assert(report.climateAudit);assert.deepEqual(errors,[]);report.kind='partial-climate';fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));return;}
+        if(dir.climate){
+          const plan = steppe ? {...dir.climate, skies: skyName ? [skyName] : dir.climate.skies.filter(n=>!n.endsWith('_Rain'))} : dir.climate;
+          if (skyName && report.sky !== skyName) throw Error('Wrong authored environment: '+report.sky);
+          report.climateAudit=await require('./remaster/mounted-climate.cjs')(body,p,out,report,plan,PNG);
+        }
+        if(focus==='climate'){
+          if(steppe) report.grassWind=await require('./remaster/mounted-grass-wind.cjs')(body,p,out,report.cameras['ruin-squad'],PNG);
+          assert(report.climateAudit);assert.deepEqual(errors,[]);report.kind='partial-climate';fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));return;
+        }
       }
       if(!focus||rimOnly){report.outskirtsAudit=await require('./remaster/mounted-outskirts.cjs')(body,p,out,PNG);
       const dir=(await import('./remaster/direction.mjs')).requireDirection({id:report.job});
@@ -335,16 +517,24 @@ async function selftest(){
       report.groundUse = await body.evaluate(require('./remaster/mounted-ground-zones.cjs'));
       const previousLayout=require('./remaster/mounted-composition.cjs'),{summarizeField}=await import('./remaster/composition-audit.mjs'),{composition}=await body.evaluate(()=>({composition:reviewRecipe.composition}));
       report.patchAudit=(await body.evaluate(previousLayout.readField)).map(summarizeField);
-      if(focus!=='ground'&&!look)report.foliageAudit = polar||mesa?await body.evaluate(require('./remaster/mounted-barren.cjs')):(desert||meadow||shelf)?await require('./remaster/mounted-retained-plants.cjs')(body,p,out,PNG):await require('./remaster/mounted-foliage.cjs')(body,p,out,report,PNG);
-      if(focus==='foliage'){console.log(report.foliageAudit);assert.deepEqual(errors,[]);return;}
+      if(focus!=='ground'&&!look)report.foliageAudit = polar||mesa?await body.evaluate(require('./remaster/mounted-barren.cjs')):(desert||meadow||shelf||steppe)?await require('./remaster/mounted-retained-plants.cjs')(body,p,out,PNG):await require('./remaster/mounted-foliage.cjs')(body,p,out,report,PNG);
+      if (steppe && focus!=='ground' && !sceneAudition) {
+        report.plantScale = await require('./remaster/mounted-plant-scale.cjs')(body,p,out,report.cameras);
+        report.grassWind = await require('./remaster/mounted-grass-wind.cjs')(body,p,out,report.cameras['ruin-squad'],PNG);
+        if (!look) report.detailAudit = await require('./remaster/mounted-habitat-detail.cjs')(body,p,out,PNG);
+      }
+      if(focus==='foliage'){console.log(report.foliageAudit,report.detailAudit,report.plantScale);assert.deepEqual(errors,[]);return;}
       if(look)report.cameras=lookCameras(report.cameras,planet);
       report.views = {};
       for (const [v, c] of Object.entries(report.cameras)) {
-        const frames = {};
+        const frames = {}, frameMeta = {};
         for (const state of ['warm', 'original', 'remaster', 'restored']) {
           const on = ['warm', 'remaster'].includes(state),
             stats = await body.evaluate((_, args) => yavinDraw(args), { c, on });
           if (state === 'warm') continue;
+          if (diagnostics) frameMeta[state] = await body.evaluate((_, state) => ({ time:game.world.time,
+            phase:[game.world.weather.name,game.world.weather.i,game.world.weather.level,game.world.weather.left],
+            sky:game.map.environment.name, camera:['x','y','dist','pitch','yaw'].map(k=>game.view[k]), state }),state);
           frames[state] = PNG.sync.read(await p.screenshot({ path: path.join(out, `${v}-${state}.png`) }));
           if (on) {report.views[v] = { stats };
             if(composition.regions.some(r=>r.view===v)){await body.evaluate(previousLayout,true);try{await body.evaluate((_,args)=>yavinDraw(args),{c,on});frames.previous=PNG.sync.read(await p.screenshot({path:path.join(out,`${v}-previous.png`)}));}finally{await body.evaluate(previousLayout,false);}
@@ -366,13 +556,30 @@ async function selftest(){
           changed: diff(frames.original, frames.remaster),
           rollback: diff(frames.original, frames.restored)
         });
-        if (v === ((meadow||shelf)?'bank':mesa?'scarp':'treeline')) {
+        if (v === ((meadow||shelf||steppe)?'bank':mesa?'scarp':'treeline')) {
           const { darkIsland } = require('./remaster/ground-evidence.cjs');
           report.edge = darkIsland(frames.remaster, [120, 260, 1200, 131]);
           report.edge.limit = 0.045;
           assert(report.edge.fraction < report.edge.limit, 'Black connected terrain band: ' + JSON.stringify(report.edge));
         }
         assert(report.views[v].rollback <= 40, JSON.stringify(report.views[v]));
+        if (experiment) report.views[v].experiment = await require('./remaster/mounted-scene-experiment.cjs')(body, p, out, v, c, experiment, diff, frames.remaster);
+        if (sceneAudition) {
+          report.views[v].scene = await require('./remaster/mounted-scene-audition.cjs')(body, p, out, v, c, diagnostics, materials, placementOnly);
+          const restoredCandidate = PNG.sync.read(await p.screenshot());
+          if (materials) report.views[v].materialRollback = report.views[v].scene.materialRollback;
+          else assert(diff(frames.remaster, restoredCandidate) <= 40, 'Scene audition did not restore ' + v);
+          if (diagnostics) {
+            const sample = await body.evaluate(require('./remaster/mounted-scene-diagnostics.cjs'), c);
+            await body.evaluate((_, c) => yavinDraw({c,on:true,warmFrames:4}), c);
+            const rollback = diff(restoredCandidate, PNG.sync.read(await p.screenshot()));
+            assert(rollback <= 40, 'Diagnostic readback changed the scene at ' + v);
+            const bytes = JSON.stringify(sample);
+            fs.writeFileSync(path.join(out, `${v}-diagnostics.json`), bytes);
+            report.views[v].diagnostics = {file:`${v}-diagnostics.json`,rollback,frames:{...frameMeta,...report.views[v].scene.frames},
+              ...(materials ? {sha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex')} : {})};
+          }
+        }
       }
       if (look) {
         // Same mounted battle, same guard and same off/on/restored triple as the release pass;
@@ -388,10 +595,10 @@ async function selftest(){
           });
         assert(hud.visible, 'HUD is not on screen: ' + JSON.stringify(hud));
         for (const v of views) {
-          assert(report.views[v].changed > 250, `${v} barely changed off/on: ${report.views[v].changed}`);
+          if (!sceneAudition) assert(report.views[v].changed > 250, `${v} barely changed off/on: ${report.views[v].changed}`);
           assert(report.views[v].rollback <= 40, `${v} restored control drifted: ${JSON.stringify(report.views[v])}`);
         }
-        report.kind = 'partial-look';
+        report.kind = materials ? 'material-review' : diagnostics ? 'scene-diagnostics' : experiment ? 'scene-experiment' : sceneAudition ? 'scene-audition' : 'partial-look';
         report.look = {
           source: lookRequested.length ? 'requested' : 'default',
           requested: lookRequested,
@@ -399,20 +606,28 @@ async function selftest(){
           views,
           hud,
           identity: { map: report.map, backend: report.backend, edition: 'foc' },
-          edgeView: report.edge ? ((meadow||shelf)?'bank':mesa ? 'scarp' : 'treeline') : null,
+          edgeView: report.edge ? ((meadow||shelf||steppe)?'bank':mesa ? 'scarp' : 'treeline') : null,
           images: views.flatMap(v =>
             ['original', 'remaster', 'restored']
+              .concat(sceneAudition ? placementOnly ? ['pan'] : ['ground', ...(materials ? [] : ['silhouette']), 'atmosphere', 'pan'] : [])
+              .concat(experiment ? ['alternative'] : [])
+              .concat(materials && !placementOnly ? ['albedo', 'surface'] : [])
               .concat(composition?.regions.some(r => r.view === v) ? ['previous'] : [])
               .map(s => `${v}-${s}.png`)
           ),
           timings: { mountMs: mountedAt, viewsMs: Date.now() - t0 - mountedAt, totalMs: Date.now() - t0 }
         };
+        if (materials) {
+          const { createHash } = require('node:crypto');
+          report.look.imageHashes = Object.fromEntries(report.look.images.map(f=>[f, createHash('sha256').update(fs.readFileSync(path.join(out,f))).digest('hex')]));
+        }
         fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
         console.log(
-          `partial-look · ${planet} · ${report.backend} · ${views.join(', ')} · ${(report.look.timings.totalMs / 1000).toFixed(1)}s total, ${(mountedAt / 1000).toFixed(1)}s to mounted`
+          `${report.kind} · ${planet} · ${report.backend} · ${views.join(', ')} · ${(report.look.timings.totalMs / 1000).toFixed(1)}s total, ${(mountedAt / 1000).toFixed(1)}s to mounted`
         );
         console.log('images: ' + out);
         assert.deepEqual(errors, []);
+        trace?.finish();
         return;
       }
       const { auditDonors } = await import('./remaster/surface-audit.mjs'),
@@ -420,24 +635,36 @@ async function selftest(){
       const range = report.views.grain.stats[3],
         panRange = report.views['grain-pan'].stats[3];
       assert(range > 0.08 && panRange > 0.08, 'No measured close displacement');
-      assert(!report.waterSheet && report.waterMode === 0, 'Misclassified water');
+      let lake;
+      if (steppe) {
+        assert(report.waterSheet && report.waterMode === 1 && report.stats.outskirts.wetRim, 'Missing reviewed shore');
+        const args = {c:report.cameras.bank,on:true};
+        await body.evaluate((_, args) => yavinDraw(args), args);
+        const wet = PNG.sync.read(await p.screenshot({path:path.join(out,'bank-water.png')}));
+        await body.evaluate(() => {game.water.visible=false;});
+        try {
+          await body.evaluate((_, args) => yavinDraw(args), args);
+          const bed = PNG.sync.read(await p.screenshot({path:path.join(out,'bank-bed.png')}));
+          lake = require('./remaster/ground-evidence.cjs').lakeWindow(wet, bed, [411,270,480,215]);
+        } finally { await body.evaluate(() => {game.water.visible=true;}); }
+      } else assert(!report.waterSheet && report.waterMode === 0, 'Misclassified water');
       report.surfaceAudit = {
         waterMode: report.waterMode,
         hasSheet: report.waterSheet,
-        edgeView: (meadow||shelf)?'bank':mesa?'scarp':'treeline',
+        edgeView: (meadow||shelf||steppe)?'bank':mesa?'scarp':'treeline',
         surfaceViews: ['grain', 'grain-pan'],
         edge: report.edge,
         heightRange: [range, panRange],
-        donors: auditDonors(activeRecipe.donors)
+        donors: auditDonors(activeRecipe.donors), ...(lake ? {lake} : {})
       };
-      if(desert||polar||mesa||meadow||shelf){assert(report.views.squad.changed>250&&report.views.landmark.changed>250);assert.equal(report.stats.outskirts.crowns,0);}else{
+      if(desert||polar||mesa||meadow||shelf||steppe){assert(report.views.squad.changed>250&&report.views.landmark.changed>250);assert.equal(report.stats.outskirts.crowns,0);}else{
       assert.equal(report.stats.canopy.targets, 1680);
       assert(report.views.treeline.stats[2].near > 0);
       assert(report.views.jungle.stats[2].broadleafHerbs > 0);
       assert.equal(report.views.command.stats[2].near, 0);
       assert(report.views.squad.changed > 250 && report.views.jungle.changed > 250);}
     }
-    if (!focus && !fail && !original && !low && !rain) {
+    if (!steppe && !focus && !fail && !original && !low && !rain) {
       await body.evaluate(() => game.menus.toggle());
       await frame.locator('[data-id="IDC_INGAME_OPTIONS"]:visible').click();
       const dialog = frame.getByRole('dialog', { name: 'Settings', exact: true });
@@ -454,8 +681,11 @@ async function selftest(){
     fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
     console.log(report.stats, report.views, out);
     assert.deepEqual(errors, []);
+  } catch (error) {
+    if (trace) trace.block(error, body && await body.evaluate(mountedObservation, undefined, { timeout: 1500 }).catch(() => null));
+    throw error;
   } finally {
-    await b.close();
+    await b?.close();
   }
 })().catch(e => {
   console.error(e);

@@ -11,6 +11,9 @@ const definition = {
   barShields: [true],
   groupCenter: ['selected', ['selected', 'always', 'never']],
   showWaypoints: [false],
+  spaceCommandAids: [true],
+  lastKnownContacts: [true],
+  landCommandCues: [true],
   hazardShortcut: [true],
   orbitLook: [1, rates],
   orbitInvert: [false],
@@ -29,8 +32,11 @@ const definition = {
   touchPinch: [1, rates],
   touchTwist: [1, [0, ...rates]],
   touchRing: [true],
+  pauseFleetArrival: [false],
+  pauseFleetApproach: [false],
   saveBeforeBattle: [true],
   saveCycles: [0, [0, 1, 3, 5]],
+  checkpointHistory: [false],
   pan: [1, rates],
   turn: [1, rates],
   wheel: [1, rates],
@@ -44,6 +50,7 @@ const definition = {
   radarLine: [1, [1, 1.5, 2, 3]],
   labelScale: [1, [0.75, 1, 1.25, 1.5, 2]],
   radarShapes: [false],
+  combatReadability: [false],
   routeWidth: [1, [0.5, 0.75, 1, 1.5, 2]],
   routeSparks: [true],
   fleetTracks: ['visible', ['visible', 'mine', 'off']],
@@ -89,6 +96,7 @@ export function viewChoices(k) {
   return definition[k][1];
 }
 export const defaultViewOption = k => definition[k][0];
+export const useContactShapes = () => viewOptions.combatReadability || viewOptions.radarShapes;
 const valid = (k, v) => Object.hasOwn(definition, k) && (definition[k][1]?.includes(v) ?? typeof v === 'boolean');
 try {
   const v = JSON.parse(localStorage.getItem(key));

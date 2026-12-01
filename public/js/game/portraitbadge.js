@@ -121,6 +121,17 @@ export function copyPortraitArt(src, doc) {
   if (rec) bindArt(doc, selector, rec.paint);
 }
 const urls = new Map();
+// An occupied tactical slot must not read as empty just because its fitted
+// unit has no usable portrait. Use the existing class symbol (not another
+// unit's portrait), even when the optional corner badge is disabled.
+export function fallbackPortrait(type) {
+  return portraitStamp(portraitClass(type) || 'unit', 'classic');
+}
+export function fallbackPortraitUrl(type) {
+  const key = portraitClass(type) || 'unit', id = 'fallback:' + key;
+  if (!urls.has(id)) urls.set(id, fallbackPortrait(type).toDataURL());
+  return urls.get(id);
+}
 export function badgeGlyph(doc, key) {
   const glyph = doc.createElement('samp');
   glyph.className = 'portrait-insignia';

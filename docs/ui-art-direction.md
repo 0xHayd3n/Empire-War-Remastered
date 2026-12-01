@@ -1,14 +1,16 @@
-# UI art direction: start with the loading card
+# UI art direction: the world is the interface's backdrop
 
-The loading cards are the reference for new Remastered UI. The browser checks described below were written for the earlier classic setup screens; their sources are preserved in [`experiments/pre-universal/classic/tools/`](../experiments/pre-universal/classic/tools/). For current Universal screens, review the mounted window and use `npm run test:title-menu` or `npm run test:universal-solo-setup`. Modern Battlefront (2015/2017) informs the **hierarchy**: the scene comes first, the title orients the player, the controls make the next decision clear. Empire at War contributes a little warmth and its faction identities, not a gold frame around every control.
+**The briefing invites the player in; the instrument helps them act.** Both belong to the same Star Wars game. The universe supplies the character: a planet's terminator, the profile of a ship, the material and faction marks of a real place. The UI supplies the hierarchy: readable names, tight alignment, deliberate contrast and a clear signal when something changes. Aim for the restraint of modern Star Wars presentations without importing another game's density or asking players to decipher a prop. The [Game UI workbench](ui-workbench.md) handles component behavior and review; the [reference study](ui-game-reference-study.md) explains the transfers and limits.
 
-## Choose the reference before drawing the screen
+## Choose the treatment by player task
 
-| What is the player doing? | Reference | What carries across |
+| Player task | Project reference | Treatment |
 | --- | --- | --- |
-| Navigating or setting up a game | Run `npm start`, open the [loading gallery](http://127.0.0.1:8377/briefings.html), and select **Command deck**, **Galactic Conquest** or **Battle setup**. | One contextual illustration, one left text edge, a small tracked section label above a much larger title. Instant Battle uses the same fleet illustration as Battle setup. |
-| Entering a particular land or space map | The tactical `.battle-plate` in [briefing.css](../public/briefing.css), not the gallery’s transition preview. | One verified map photo edge to edge, or a dark text-only field; white place name, battle type and authored description. Aurebesh may repeat a readable place name, never replace it. |
-| Deploying or playing | Carry the tactical card’s type hierarchy onto the **live battlefield**. | Keep the unit, aim point and objectives visible. A map, team colour or warning is information, not decoration. |
+| **Orient** — arrive, choose a mode, enter a world | [Loading gallery](http://127.0.0.1:8591/briefings.html): **Command deck**, **Galactic Conquest**, **Battle setup**; tactical `.battle-plate` in [briefing.css](../public/briefing.css) for exact maps | Let one image establish the place and one title establish the task. A small section label or readable-name echo can help; a title, rules and metadata on every card cannot. Art falls back to an authored illustration or a dark field, never to the wrong planet. |
+| **Plan** — compare maps, factions or fleets; inspect orbit | Mounted **close orbit**: [surface frame](../public/surface-frame.css), intact roster, readable dossiers | Keep the scene visible. Attach a line or bracket only when it locates an actual world, slot or selected row. Use regular columns for comparable values. Present the current choice and consequence before the launch action; place dense details on a stable surface instead of decorating each item. |
+| **Act** — deploy, issue orders, fight | Live land/space HUD and native command bars | The battlefield owns the centre. Keep the order, target, objective and warning readable during movement and on bright terrain. A fixed instrument is better than a clever in-world cue players can't find. Motion confirms changes; it does not animate controls for atmosphere. |
+
+Across all three, use the same semantic states. **Focus** is an outline, **selection** has a marker plus label or position, **allegiance** has an emblem or label as well as faction colour, and **warning** has an unambiguous cue and wording. Thin rules and notches impart identity; stable dark or opaque backing is a readability tool, not the default treatment for every widget. Aurebesh echoes Latin-script content where appropriate; the normal accessible name remains readable in the player's language.
 
 ## Build the menu
 
@@ -33,11 +35,7 @@ Scope styles to the new screen. Leave archive-defined layouts, localized fonts a
 
 ## Visual review — required for player-facing changes
 
-1. Name the reference card and the player’s main decision. Compare a **running screen** with that card at desktop and narrow widths, not just a mockup.
-2. Check the title, main action and current choice with the art missing; tab to the controls and enable reduced motion. Long map/mod names must not hide the action. Record any state you could not exercise.
-3. Account for each accent, badge and paragraph: what location, choice or state does it communicate? Remove anything with no answer. If the screen needs an exception, show why in the review instead of silently creating a second style.
-
-For the Instant Battle example, run `node server.mjs --static` and, in a second terminal with Chrome and `playwright-core` available, `node tools/test-ui-art-direction-browser.cjs`. This checks that card and menu share art and title colour, and exercises keyboard selection and the narrow no-art layout without a game install. It complements, rather than replaces, the visual comparison.
+Use the [workbench review gate](ui-workbench.md#review-gate) in the mounted Universal window. For the visual pass, account for each accent, badge and paragraph: what location, choice or state does it communicate? Compare with the named project reference; if a different treatment is needed for this task, show why instead of silently creating a second style.
 
 ### Paused play
 

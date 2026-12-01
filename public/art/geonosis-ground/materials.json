@@ -32,7 +32,15 @@
     "asset": "tiger_rock",
     "role": "rock",
     "tileMeters": 2.55,
-    "colorHash": "df0b911af2efd89352fef71645afc80b2cb64ed4c239e3727219b7d80c46cdc1",
+    "albedoTone": {
+      "gain": 94,
+      "lift": [
+        18,
+        18,
+        16
+      ]
+    },
+    "colorHash": "24f6b979c30da3bfc57ae4b4a26ac5965e790abe81ebc04d94f39bab949ca6e9",
     "surfaceHash": "22eb3120d5d75fdbb19a42018aeef8b350804516a7802d1b7dcc24013c0a2328"
   }
 ]

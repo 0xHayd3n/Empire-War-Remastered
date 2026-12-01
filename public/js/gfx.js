@@ -5,15 +5,18 @@ import { env } from './gpu/env.js';
 import { hdrDefaults } from './hdr.js';
 import { battlePrefs } from './battlerealism.js';
 import { imageDefaults } from './imagesampling.js';
-import { endorPreview, yavinPreview, tatooinePreview, hothPreview, geonosisPreview, nabooPreview, utapauPreview, landPreview, endorGraphics } from './endor-preview.js';
+import { endorPreview, yavinPreview, tatooinePreview, hothPreview, geonosisPreview, nabooPreview, utapauPreview, dantooinePreview, landPreview, endorGraphics } from './endor-preview.js';
 import { originalLook, strength } from './battlelook.js';
+import { defaultLandscapeOptions } from './landscape-recipes.js';
 
 const KEY = 'swr-gfx';
+const landscapeDefaults = defaultLandscapeOptions();
 const OWN = {
   ...hdrDefaults,
   ...originalLook,
   ...imageDefaults,
   battleRealism: 'custom',
+  battleAtmosphere: 'current',
   spacePresentation: 'inherit',
   destroyerDetail: 'stock',
   destroyerSurface: 'stock',
@@ -23,17 +26,17 @@ const OWN = {
   closeHullEdges: false,
   hullBlastLight: true,
   sceneLight: false,
+  landSceneLight: false,
+  battleImpactFx: false,
+  battleSmokeDepth: false,
+  battleContactLight: false,
+  battleMaterialResponse: false,
   planetAir: 0,
   orbitalLighting: 'map',
   terrainLayers: 0,
   endorForestFloor: false,
   endorLandscape: false,
-  yavinLandscape: false,
-  tatooineLandscape: false,
-  hothLandscape: false,
-  geonosisLandscape: false,
-  nabooLandscape: false,
-  utapauLandscape: false,
+  ...landscapeDefaults,
   endorWeather: true,
   immersiveWeather: 'all',
   canopyFade: .70,
@@ -67,7 +70,8 @@ const OWN = {
   gamma: 0.5,
   level: -1,
   // frames per second the galaxy map and battles draw at most; 0 draws at the screen's own refresh rate
-  fpsCap: 0
+  fpsCap: 0,
+  battleRenderTarget: 0
 };
 
 function read() {
@@ -75,7 +79,17 @@ function read() {
     const kept = JSON.parse(localStorage.getItem(KEY) || 'null');
     // Existing scale + sharpness preferences referred to the original bilinear/bicubic blend.
     if (kept && 'battleScale' in kept && !kept.upscaleMethod) kept.upscaleMethod = 'bicubic';
-    if (kept) return kept;
+    if (kept) {
+      // Old saves serialized the entire gfx object, including false draft
+      // defaults. Only explicit overrides can opt a released map back out.
+      const overrides = kept.landscapeOverrides;
+      delete kept.landscapeOverrides;
+      for (const key of Object.keys(landscapeDefaults)) {
+        if (typeof overrides?.[key] === 'boolean') kept[key] = overrides[key];
+        else if (kept[key] !== true) delete kept[key];
+      }
+      return kept;
+    }
     const old = localStorage.getItem('swr-shadows');
     return old === null ? {} : { shadows: old === '1' };
   } catch {
@@ -95,7 +109,7 @@ try {
   }
 } catch {}
 if(endorPreview) Object.assign(gfx,endorGraphics(endorPreview,OWN));
-if(landPreview) Object.assign(gfx,endorGraphics('ultra',OWN),{immersiveWeather:landPreview==='original'?'off':OWN.immersiveWeather,endorLandscape:false,yavinLandscape:yavinPreview==='ultra',tatooineLandscape:tatooinePreview==='ultra',hothLandscape:hothPreview==='ultra',geonosisLandscape:geonosisPreview==='ultra',nabooLandscape:nabooPreview==='ultra',utapauLandscape:utapauPreview==='ultra',supersample:1});
+if(landPreview) Object.assign(gfx,endorGraphics('ultra',OWN),{immersiveWeather:landPreview==='original'?'off':OWN.immersiveWeather,endorLandscape:false,yavinLandscape:yavinPreview==='ultra',tatooineLandscape:tatooinePreview==='ultra',hothLandscape:hothPreview==='ultra',geonosisLandscape:geonosisPreview==='ultra',nabooLandscape:nabooPreview==='ultra',utapauLandscape:utapauPreview==='ultra',dantooineLandscape:dantooinePreview==='ultra',supersample:1});
 export function setBattleRealism(mode) {
   if (!['on','off','custom'].includes(mode)) return;
   gfx.battleRealism = mode;
@@ -118,7 +132,15 @@ env.soft = gfx.soft !== false;
 
 export function storeGfx() {
   try {
-    if(!endorPreview&&!landPreview)localStorage.setItem(KEY, JSON.stringify(gfx));
+    if (!endorPreview && !landPreview) {
+      const prefs = { ...gfx }, overrides = {};
+      for (const [key, fallback] of Object.entries(landscapeDefaults)) {
+        if (typeof prefs[key] === 'boolean' && prefs[key] !== fallback) overrides[key] = prefs[key];
+        delete prefs[key];
+      }
+      if (Object.keys(overrides).length) prefs.landscapeOverrides = overrides;
+      localStorage.setItem(KEY, JSON.stringify(prefs));
+    }
   } catch {}
   env.soft = gfx.soft !== false;
   applyGamma();

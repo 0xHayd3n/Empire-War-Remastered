@@ -1,0 +1,148 @@
+/* Patrol-only surfaces: separate graphite/sage controls over the live scene. */
+.title-menu[data-home-patrol][data-section='home'] {
+  --ld-ink: #edf3ec;
+  --ld-muted: #c6d1c7;
+  --ld-rule: #859990;
+  --ph-ground: #121b18;
+  --ph-surface: #26352f;
+  --ph-current: #dbe7db;
+  --ph-cut: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  background: #0e1714;
+}
+.title-menu[data-home-patrol][data-section='home']::before,
+.title-menu[data-home-patrol][data-section='home']::after { content: none; }
+.title-menu[data-home-patrol] > .home-body { position: relative; z-index: 1; pointer-events: none; }
+.title-menu[data-home-patrol] .home-body button { pointer-events: auto; }
+.title-menu[data-home-patrol]:not([data-section='home']) > .ph-frame { display: none; }
+.ph-frame { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+.ph-frame canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
+.ph-callsign {
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, calc(-100% - 12px));
+  max-width: min(28ch, 42vw);
+  box-sizing: border-box;
+  padding: 5px 11px;
+  border-bottom: 2px solid #a9bfb0;
+  color: var(--ld-ink);
+  background: var(--ph-ground);
+  font: 560 0.89rem / 1.2 var(--ui-font);
+  text-align: center;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+.ph-callsign::after {
+  content: '';
+  position: absolute;
+  inset: 100% auto auto calc(50% - 1px);
+  height: 8px;
+  border-inline-start: 2px solid #a9bfb0;
+}
+.title-menu[data-home-patrol] .ld-mast { align-items: start; }
+.title-menu[data-home-patrol] .ld-title {
+  min-width: 0;
+  color: #f3f7f2;
+  font-size: clamp(2.45rem, 4.35vw, 4.65rem);
+  text-shadow: 0 2px 5px #07100a, 0 0 1px #07100a;
+}
+.title-menu[data-home-patrol] .ld-title span { margin-top: 0.37em; }
+.title-menu[data-home-patrol] .ld-tools button { background: var(--ph-ground); }
+.title-menu[data-home-patrol] .ld-tools button:is(:hover, [aria-expanded='true']) { background: var(--ph-current); }
+.title-menu[data-home-patrol] .ld-console {
+  grid-template-columns: minmax(0, 22rem);
+  margin-block-start: clamp(65px, 12dvh, 135px);
+}
+.title-menu[data-home-patrol] .ld-main { background: none; }
+.title-menu[data-home-patrol] .ld-actions { display: grid; gap: 9px; border: 0; }
+.title-menu[data-home-patrol] .ld-row { border: 0; }
+.title-menu[data-home-patrol] .ld-row > button {
+  isolation: isolate;
+  background: none;
+  padding-inline: 15px;
+}
+/* Both faces span the button, including its art and any wrapped text. */
+.title-menu[data-home-patrol] .ld-row > button::before,
+.title-menu[data-home-patrol] .ld-row > button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: auto;
+  clip-path: var(--ph-cut);
+  background: var(--ph-surface);
+  pointer-events: none;
+}
+.title-menu[data-home-patrol] .ld-row > button::before { background: #879e8e; }
+.title-menu[data-home-patrol] .ld-row > button::after { inset-inline-start: 3px; }
+.title-menu[data-home-patrol] .ld-row > button[data-preview],
+.title-menu[data-home-patrol] .ld-row > button:not(:disabled):active { color: #15221b; background: none; }
+.title-menu[data-home-patrol] .ld-row > button:is([data-preview], :active)::after { background: var(--ph-current); }
+.title-menu[data-home-patrol] .ld-row > button:is([data-preview], :active) .ld-hint { color: #344d40; }
+.title-menu[data-home-patrol][data-section='home'] .home-body .ld-row > button:focus-visible { outline: none; }
+.title-menu[data-home-patrol] .ld-row > button:focus-visible::before { background: #f5fff6; }
+.title-menu[data-home-patrol] .ld-row > button:focus-visible::after {
+  inset: 3px;
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+}
+.title-menu[data-home-patrol] .ph-continue { margin-bottom: 20px; }
+.title-menu[data-home-patrol] .ph-continue > button:has(.ph-checkpoint-art:not([hidden])) { padding-top: 0; }
+.ph-checkpoint-art {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  min-width: 0;
+  height: clamp(66px, 10dvh, 104px);
+  overflow: hidden;
+  margin: 5px -10px 5px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  pointer-events: none;
+}
+.ph-checkpoint-art > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* Preserve overhauls' native menus; their Resume entry does not replace a mod control. */
+.ph-native-continue {
+  position: absolute;
+  inset-inline-start: clamp(12px, 3vw, 40px);
+  inset-block-end: 22%;
+  width: min(19rem, 65vw);
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.75rem;
+  background: #26352f;
+  border: 1px solid #879e8e;
+  color: #eff3ef;
+  font: 650 1rem / 1.25 var(--ui-font);
+  text-align: start;
+  cursor: pointer;
+}
+.ph-native-continue:hover { background: #33463b; }
+.ph-native-continue:focus-visible { outline: 2px solid #e1f6e8; outline-offset: -4px; }
+.ph-native-continue .ph-checkpoint-art { margin: 0; height: min(78px, 9dvh); }
+
+.recent-campaigns {
+  color: #eff3ef;
+  background: #1b221f;
+  border-color: #63736b;
+  box-sizing: border-box;
+}
+.recent-campaigns label:not([hidden]), .recent-campaigns h2 { color: inherit; }
+.recent-campaigns select { background: #232c27; }
+.recent-campaigns .index-row { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.recent-campaigns button:focus-visible, .recent-campaigns select:focus-visible {
+  outline: 2px solid #e1f6e8;
+  outline-offset: -3px;
+}
+.recent-campaigns [role='status']:empty { display: none; }
+.ph-checkpoint-art:not([hidden]) ~ .ld-chevron { grid-row: 2; }
+@media (max-width: 740px) {
+  .title-menu[data-home-patrol] .ld-mast { padding-inline-start: 31px; }
+  .title-menu[data-home-patrol] .ld-title { font-size: clamp(1.34rem, 5.5vw, 2.55rem); }
+  .title-menu[data-home-patrol] .ld-title span { font-size: 0.69rem; margin-top: 5px; }
+  .title-menu[data-home-patrol] .ld-console { margin-top: clamp(166px, 37dvh, 315px); }
+  .title-menu[data-home-patrol] .ph-continue { margin-bottom: 8px; }
+}
+@media (max-width: 740px) and (max-height: 640px) {
+  .title-menu[data-home-patrol] .ld-console { margin-top: clamp(75px, 24dvh, 145px); }
+}
+@media (forced-colors: active) {
+  .title-menu[data-home-patrol][data-section='home'] .home-body .ld-row > button:focus-visible { outline: 2px solid Highlight; }
+}

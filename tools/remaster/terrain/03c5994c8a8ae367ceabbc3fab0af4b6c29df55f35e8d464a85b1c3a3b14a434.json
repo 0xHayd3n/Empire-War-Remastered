@@ -83,6 +83,7 @@
       "asset": "tiger_rock",
       "role": "rock",
       "tileMeters": 2.55,
+      "albedoTone": { "gain": 94, "lift": [18, 18, 16] },
       "regular": false,
       "use": "natural",
       "slots": [
@@ -93,7 +94,7 @@
         29,
         30
       ],
-      "why": "Dark inclusions and irregular pale breaks read as rock on the steep tilted projections. The tower source is not a permit to paint buildings.",
+      "why": "Lighter warm rock separates the exposed face from ochre sediment under the authored sky. The RGB-only lift keeps the inclusions, height and normals. It does not extend stone onto the wash or authorize paving.",
       "evidence": "58aa62becd3087f4c4a748e404b98b3dd5d63f76b3eec3bcfb60658f6f61e45f"
     },
     {

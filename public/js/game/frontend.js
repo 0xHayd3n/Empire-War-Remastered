@@ -2,7 +2,7 @@ import { db } from '../gamedata.js';
 import { MenuArtwork } from './menuartwork.js';
 import { Menus } from './menus.js';
 import { titleMenu } from './titlemenu.js';
-import { recentCampaign, saveModes } from './modesaves.js';
+import { classifySave, recentCampaign, saveModes } from './modesaves.js';
 import { whileLoading } from '../splash.js';
 import { openCampaignMenu } from './campaignmenu.js';
 import { openMainCampaignMenu, suggestTutorial, tutorialSuggested, markTutorialSuggested } from './storycampaignmenu.js';
@@ -44,7 +44,7 @@ function optionsColumn(def, frameBackground) {
 }
 
 export class FrontEnd {
-  constructor(audio, { skirmish, instant, leave, start, multiplayer, playlist, mapRotation, universal, load }) {
+  constructor(audio, { skirmish, instant, leave, start, multiplayer, playlist, mapRotation, universal, load, restoreCheckpoint }) {
     this.universal = universal;
     this.audio = audio;
     // Save, presence and leave guards use this marker for non-playable menu sessions.
@@ -54,6 +54,7 @@ export class FrontEnd {
     this.instant = instant;
     this.leave = leave;
     this.load = load;
+    this.restoreCheckpoint = restoreCheckpoint;
     this.start = start;
     this.openLobbies = multiplayer;
     this.playlist = playlist;
@@ -154,6 +155,7 @@ export class FrontEnd {
     if (this.universal) this.previews ||= titlePreviews(this.universal.current);
     let dlg = this.title = titleMenu(defs?.get('IDD_MAIN_MENU_DIALOG'), this.audio, {
       mapRotation: this.mapRotation,
+      profile: this.universal?.current,
       findMatch: this.playlist && (async options => {
         this.audio.unlock();
         await this.playlist({...options, back: () => {
@@ -175,11 +177,20 @@ export class FrontEnd {
         if (this.universal) return this.pickEra('skirmish', dlg);
         show(false); if (!await this.skirmish(() => show(true)).catch(() => false)) show(true);
       });
+      if (this.universal && dlg.ctl('TITLE_BATTLEFIELD'))
+        dlg.on('TITLE_BATTLEFIELD', selection => {
+          if (!selection) return;
+          show(false);
+          return this.universal.run('skirmish', () => show(true), selection);
+        });
       dlg.on('IDC_INSTANT_BATTLE_BUTTON', () => this.universal ? this.pickEra('instant', dlg) : this.runInstant(show));
       for (const [id,kind] of [['IDC_MULTIPLAYER_INTERNET_BUTTON','internet'],['IDC_MULTIPLAYER_LAN_BUTTON','lan']]) dlg.on(id, () => { this.audio.unlock(); return this.openLobbies(kind); });
       for (const mode of saveModes) dlg.on('load-'+mode, () => this.universal ? this.pickEra('load-'+mode,dlg) : this.menus.load(mode));
       dlg.on('CHOOSE_CAMPAIGN', () => this.chooseCampaign());
+      if (this.universal && dlg.ctl('TITLE_SURVEY'))
+        dlg.on('TITLE_SURVEY', () => this.pickEra('conquest', dlg, { survey: true }));
       dlg.on('CONTINUE', async () => {
+        if (dlg.veil.hasAttribute('data-home-patrol')) return this.recentCampaigns();
         const row = await recentCampaign();
         if (!row) return dlg.show('home');
         if (this.universal) return this.universal.resume(row.profile);
@@ -187,6 +198,8 @@ export class FrontEnd {
       });
     } else dlg = await this.screen('IDD_MAIN_MENU_DIALOG', ['IDC_MAIN_MENU_PLAY_DEMO']);
     if (!dlg) return false;
+    if (!this.title && this.universal && new URLSearchParams(location.search).get('universal-home') === 'patrol-home')
+      this.nativeRecentEntry(dlg);
     dlg.on('IDC_MAIN_MENU_TUTORIAL', () => this.campaign(dlg, true));
     dlg.on('IDC_MAIN_MENU_MULTIPLAYER', () => this.multiplayer());
     dlg.on('IDC_MAIN_MENU_SINGLE_PLAYER_GAMES', () => this.single());
@@ -196,11 +209,40 @@ export class FrontEnd {
     return true;
   }
 
-  async chooseCampaign() {
-    return (await import('./campaignpicker.js')).chooseCampaign({load:id=>this.menus.loadChecked(id,this.load),back:()=>this.title?.focus()});
+  nativeRecentEntry(dlg) {
+    const button = document.createElement('button'), cover = document.createElement('span');
+    button.type = 'button';
+    button.className = 'ph-native-continue';
+    button.setAttribute('aria-haspopup', 'dialog');
+    cover.className = 'ph-checkpoint-art';
+    cover.hidden = true;
+    button.append(cover, 'Continue Campaign');
+    dlg.veil.append(button);
+    button.onclick = () => this.recentCampaigns(() => button.focus({ preventScroll: true }));
+    import('./recentcampaigns.js').then(m => m.latestCampaignCover(this.events.signal)).then(art => {
+      if (!art || !button.isConnected) return;
+      cover.append(art.image);
+      cover.dataset.kind = art.kind;
+      cover.hidden = false;
+    }).catch(() => {});
   }
 
-  async pickEra(mode, dlg) {
+  async recentCampaigns(back = () => this.title?.focus()) {
+    const { openRecentCampaigns } = await import('./recentcampaigns.js');
+    if (this.events.signal.aborted || document.querySelector('.recent-campaigns[open]')) return;
+    openRecentCampaigns({ load: row => this.loadRecentCampaign(row), back, signal: this.events.signal });
+  }
+
+  loadRecentCampaign(row) {
+    return this.menus.loadChecked(row.id, snap => this.restoreCheckpoint(snap, text => this.message(text)),
+      async snap => snap.saved === row.saved && (await classifySave(snap).catch(() => null)) === row.family);
+  }
+
+  async chooseCampaign(heading) {
+    return (await import('./campaignpicker.js')).chooseCampaign({ heading, load:id=>this.menus.loadChecked(id,this.load), back:()=>this.title?.focus() });
+  }
+
+  async pickEra(mode, dlg, presentation) {
     if (['conquest', 'story', 'skirmish', 'instant'].includes(mode)) {
       const button = dlg.ctl({ conquest:'IDC_CUSTOM_CAMPAIGN_BUTTON', story:'IDC_NEW_CAMPAIGN_BUTTON', skirmish:'IDC_SKIRMISH_GAMES_BUTTON', instant:'IDC_INSTANT_BATTLE_BUTTON' }[mode]);
       await (await this.previews?.ready)?.(mode);
@@ -213,7 +255,7 @@ export class FrontEnd {
       dlg.veil.style.display = '';
       if (overlay) overlay.style.display = '';
       dlg.focus?.();
-    });
+    }, presentation);
   }
 
   async single() {

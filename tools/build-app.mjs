@@ -1,4 +1,5 @@
 import { cpSync, rmSync, writeFileSync } from 'node:fs';
+import { buildFiberAssets } from './build-fiber-assets.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -13,9 +14,10 @@ const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: web, encodi
 const commit = run('git', ['rev-parse', '--short', 'HEAD']).trim();
 const build = commit + (run('git', ['status', '--porcelain', '--', 'public']).trim() ? '-dirty' : '');
 
-const skip = new Set(['sw.js', 'test', 'game.tar.gz', 'game.tar']);
+const skip = new Set(['sw.js', 'test', 'game.tar.gz', 'game.tar', path.join('vendor', 'fiber')]);
 rmSync(dist, { recursive: true, force: true });
 cpSync(pub, dist, { recursive: true, filter: src => !skip.has(path.relative(pub, src)) });
+buildFiberAssets(web, dist);
 writeFileSync(path.join(dist, 'js', 'build.js'), `export const BUILD = '${build}';\n`);
 writeFileSync(
   path.join(dist, 'js', 'deploy.js'),

@@ -1,0 +1,13 @@
+{
+  "id": "tatooine-crowd-pinch",
+  "version": 1,
+  "scene": "ground-offensive",
+  "map": "_MP_LAND_TATOOINE.TED",
+  "edition": "foc",
+  "seed": 20240607,
+  "side": 0,
+  "unit": "Stormtrooper",
+  "squads": 8,
+  "ticks": 700,
+  "lane": { "x0": 3370, "y0": 550, "x1": 3209, "y1": 938, "h": 1.963 }
+}

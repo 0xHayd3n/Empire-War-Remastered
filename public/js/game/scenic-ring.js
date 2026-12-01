@@ -349,11 +349,14 @@ export function buildScenicRing(t, policy) {
     firstVertex.push(base);
     const outside = level > 0;
     for (let i = 0; i < loop.n; i++) {
-      const x = loop.X[i],
-        y = loop.Y[i],
-        seat = outside ? probe(x, y) : null,
-        z = outside ? seat.base + reliefAt(settings, x, y, seat.dist) : loop.Z[i],
-        o = (base + i) * 3;
+      const x = loop.X[i], y = loop.Y[i], seat = outside ? probe(x, y) : null, o = (base + i) * 3;
+      let z = outside ? seat.base + reliefAt(settings, x, y, seat.dist) : loop.Z[i];
+      // Raise the shallow exterior bed gently out of the water. Past this near
+      // band, intentional far-side descent is scenery, not another lake.
+      if (outside && p.shore) {
+        const k = smoothstep(0, p.shore.reach, seat.dist) * (1 - smoothstep(p.shore.reach * 2, p.shore.reach * 4, seat.dist));
+        z += k * Math.max(0, p.shore.level + 10 - z);
+      }
       positions[o] = x;
       positions[o + 1] = y;
       positions[o + 2] = z;

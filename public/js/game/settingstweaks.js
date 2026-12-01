@@ -1,4 +1,4 @@
-import { unitBarOptions, directOverlayOptions, mapTextOptions, radarOptions, replayRateOption, checkpointOptions, observerLogOptions } from './settingsview.js';
+import { unitBarOptions, directOverlayOptions, mapTextOptions, radarOptions, replayRateOption, checkpointOptions, observerLogOptions, smartPauseOptions } from './settingsview.js';
 import { topicPages } from './settingstopics.js';
 import { gameplayGuide } from './gameplayguide.js';
 import { interfaceSettings } from './settingsinterface.js';
@@ -113,6 +113,7 @@ export function gameplayTab(panel, game, signal) {
     clock.dataset.guideKey='strategicSpeed';clock.disabled=!!game.speedLocked?.();
   }
   if (title || (campaign && !game.net && game.setup.menuFamily === 'conquest')) checkpointOptions(topics.starts);
+  if (title || (campaign && !game.net)) smartPauseOptions(general);
   const rules = group(general, 'Battle rules');
   liveCheck(rules, { input: 'optAutofire', label: 'Abilities default to autofire' });
   const autoResolve = on => {

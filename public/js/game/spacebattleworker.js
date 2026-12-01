@@ -16,6 +16,8 @@ import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
 import { loadPrioritySets } from './priorities.js';
 import { SpaceRecorder } from './spacerecord.js';
+import { recordTurningPoint } from './battle-timeline.js';
+import { lossRecorder } from './loss-breakdown.js';
 import { installBattlePhysics } from './battle-physics.js';
 import { loadWreckPhysics } from './rapier-runtime.js';
 import { plain, keeper, hookBattle, stepRecord, guard, send, applyDirect } from './spacebattlehooks.js';
@@ -93,7 +95,7 @@ async function setUp(m, events) {
     audio: events ? keeper('audio', events) : nothing,
     map
   });
-  if (events && m.ramRule === 1 && !m.net) installBattlePhysics(w,await loadWreckPhysics(),'space',m.battlePhysicsRule === 1 ? 1 : 0);
+  if (events && m.ramRule === 1 && !m.net) installBattlePhysics(w, await loadWreckPhysics(), 'space', m.battlePhysicsRule);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};
@@ -379,6 +381,7 @@ async function run(m) {
     spawns = [];
   const scriptInputs = !m.switches?.includes('noscripts') && (scriptReady || ScriptHost.prepare().catch(() => null));
   const { w, ms, ids, map, thing, refs } = await setUp(m, events);
+  w.spaceShowcase = m.spaceShowcase === true;
   w.onEvent = (kind, data) => {
     events.push(['world', 'onEvent', [kind, plain(data)]]);
   };
@@ -416,9 +419,15 @@ async function run(m) {
   }
   const expectedChecks = new Map(replay?.checks || []);
   const recording = m.record
-    ? { inputs: (replay?.inputs || []).filter(([at]) => at < replay.until), checks: [], drift: null, checked: 0 }
+    ? { inputs: (replay?.inputs || []).filter(([at]) => at < replay.until), timeline: [], checks: [], drift: null, checked: 0 }
     : null;
   let replaying = !!replay && replay.until > 0;
+  if (recording && w.spaceShowcase) {
+    w.onLossDamage = lossRecorder(recording.timeline, w.viewer, u => w.viewerSees(u), () => steps + 1);
+    w.onTurningPoint = (kind, unit, source, part) => recordTurningPoint(
+      recording.timeline, kind, unit, source, part, w.viewer, u => w.viewerSees(u), steps + 1
+    );
+  }
   const applyInput = entry => {
     const [pid, input] = entry;
     if (pid !== -1) return false;
@@ -469,9 +478,12 @@ async function run(m) {
         r = execute(w, player, cmd) || {};
       } catch (e) {
         console.error('space worker: command', cmd, e);
-        continue;
+        if (!cmd.receipt) continue;
+        r = { why: 'The battle could not accept this order' };
       }
-      if (r.why && player === w.viewer) postMessage({ k: 'result', cmd, why: r.why });
+      if (player === w.viewer && (r.why || (w.spaceShowcase && cmd.c === 'reinforce' && cmd.receipt))) {
+        postMessage({ k: 'result', cmd, why: r.why });
+      }
     }
     const simFrom = performance.now();
     guard(said, 'the battle step', () => {
@@ -514,7 +526,8 @@ async function run(m) {
       replaying = false;
       paused = true;
       commands.length = 0;
-      postMessage({ k: 'replayed', step: steps, checked: recording.checked, drift: recording.drift });
+      postMessage({ k: 'replayed', step: steps, checked: recording.checked, drift: recording.drift,
+        ...(replay.review ? { hash: stateHash(w) } : {}) });
     }
   };
   const held = [];
@@ -557,7 +570,9 @@ async function run(m) {
         waiting = false;
         tick();
       }
-    } else if (c.k === 'cmd') commands.push([w.viewer ? w.viewer.id : 0, c.cmd]);
+    } else if (c.k === 'cmd') {
+      if (!replay?.review) commands.push([w.viewer ? w.viewer.id : 0, c.cmd]);
+    }
     else if (c.k === 'diag') {
       const record = hashLog.find(r => r.step === c.step) || null;
       postMessage({
@@ -578,14 +593,14 @@ async function run(m) {
     } else if (c.k === 'story') campaign?.input(c);
     else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
     else if (c.k === 'replaylog') {
-      postMessage({ k: 'replaylog', id: c.id, step: steps, inputs: recording ? recording.inputs : null, checks: recording ? recording.checks : null });
+      postMessage({ k: 'replaylog', id: c.id, step: steps, inputs: recording?.inputs ?? null, checks: recording?.checks ?? null, timeline: recording?.timeline });
     }
     else if (c.k === 'jobs') {
       if (w.ahead) w.ahead.on = !!c.on;
     } else if (c.k === 'resendAbilities') rec.sentAbilities.clear();
     else if (c.k === 'pace') {
       speed = c.speed || 1;
-      paused = !!c.paused && !replaying;
+      paused = !replaying && (!!replay?.review || !!c.paused);
     } else if (c.k === 'save') {
       try {
         const v = c.view,

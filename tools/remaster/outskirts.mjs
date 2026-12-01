@@ -29,6 +29,17 @@ export function edgeIntake(t, map) {
   }
   return { span, pivot: [...lo, ...hi], margins: [lo[0], lo[1], span[0] - hi[0], span[1] - hi[1]], edgeHeight: [min, max], holes, wet };
 }
+export function checkReverseRim(a, reverse, names) {
+  if(!Array.isArray(reverse)||reverse.length!==names.length)throw Error('Reverse rim coverage is incomplete');
+  for(const view of names){
+    const f=a.samples.find(p=>p.view===view&&p.band==='maximum'),r=reverse.find(p=>p.view===view);
+    if(!f||!r||r.boundsUnchanged!==true||!Array.isArray(r.c)||!r.c.slice(0,4).every((n,i)=>n===f.c[i])||
+      !(Math.abs(Math.cos(r.c[4]-f.c[4])+1)<1e-6)||!Number.isInteger(r.tested)||r.tested<=0||!Number.isInteger(r.exposed)||r.exposed<0||r.exposed>r.tested)
+      throw Error('Reverse rim is unmatched: '+view);
+    if(r.exposed/r.tested>.0001)throw Error('Reverse rim exposed ground: '+view);
+  }
+  return reverse;
+}
 export function checkOutskirtsBrief(d) {
   const a = d.outskirts;
   if (

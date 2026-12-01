@@ -1,0 +1,15 @@
+{
+  "productName": "Empire at War Browser Edition",
+  "identifier": "com.playeaw.browseredition",
+  "version": "9.9.9",
+  "build": { "frontendDist": "../dist-app" },
+  "app": { "windows": [], "security": { "csp": null } },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "createUpdaterArtifacts": true,
+    "windows": { "nsis": { "installerIcon": "icons/icon.ico" } }
+  },
+  "mainBinaryName": "Empire at War Browser Edition"
+}

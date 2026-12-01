@@ -5,7 +5,8 @@ globalThis.Worker = class {
   terminate() {}
 };
 const THREE = await import('../public/vendor/three/build/three.module.js');
-const { ParticleManager } = await import('../public/js/particles.js');
+globalThis.sessionStorage = { getItem: key => key === 'swr-webgpu-particle-compact-direction' ? '1' : null };
+const { Batch, ParticleManager } = await import('../public/js/particles.js');
 const { families } = await import('../public/js/gpu/programs.js');
 
 const pm = new ParticleManager(new THREE.Scene());
@@ -39,4 +40,19 @@ assert.match(fs, /let t = textureSample\(mapT, mapS, v\.vUv\)/, 'WebGPU samples 
 assert.match(fs, /vec4f\(t\.rgb \* v\.vTint\.rgb \* softFade\(v\.pos, v\.vView\), 1\.0\)/, 'WebGPU additive RGB retains its soft-depth fade and does not multiply by alpha');
 assert.doesNotMatch(fs, /\.a\b/, 'WebGPU additive colour ignores both alphas');
 
-console.log('particle additive: ok');
+const texture = new THREE.Texture();
+for (const [add, haze] of [[false, false], [true, false], [false, true]]) {
+  const current = new Batch(texture, add, false, haze, pm.frames, null, false);
+  const stretched = new Batch(texture, add, false, haze, pm.frames, null, true);
+  for (const batch of [current, stretched]) assert(fam.match(batch.material));
+  assert.equal(fam.key(current.material), fam.key(stretched.material) + '|nodir');
+  assert(!fam.attributes(current.material).instance.some(([name]) => name === 'dir'));
+  assert(fam.attributes(stretched.material).instance.some(([name]) => name === 'dir'));
+  assert.doesNotMatch(fam.code(current.material), /@location\(5\) dir|i\.dir/);
+  assert.match(fam.code(stretched.material), /if \(i\.dir\.w > 0\.0\)/);
+  assert.equal(current.material.vertexShader, stretched.material.vertexShader, 'WebGL retains the original vertex shader');
+  assert.equal(current.material.fragmentShader, stretched.material.fragmentShader);
+  assert.equal(current.dir.array.length, stretched.dir.array.length, 'Worker/GL payload layout unchanged');
+}
+
+console.log('particle additive and direction variants: ok');

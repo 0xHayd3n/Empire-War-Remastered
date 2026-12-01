@@ -11,14 +11,14 @@ export class GroundTravel {
     this.tile = new R.Cuboid(cell / 2, cell / 2, 1);
     this.ray = new R.Ray({ ...ZERO }, { ...ZERO });
   }
-  limit(u, p, d, free) {
+  limit(u, p, d, free, need) {
     if (free || u.flies || u.structure || u.scriptZ !== undefined || (!d.x && !d.y)) return 1;
     const s = this.cell,
       ex = Math.floor((p.x + d.x) / s + 0.5),
       ey = Math.floor((p.y + d.y) / s + 0.5);
     let ix = Math.floor(p.x / s + 0.5),
       iy = Math.floor(p.y / s + 0.5);
-    if ((ex === ix && ey === iy) || !this.open(u, ix * s, iy * s)) return 1; // let a unit leave its spawn cell
+    if ((ex === ix && ey === iy) || !this.open(u, ix * s, iy * s, need)) return 1; // let a unit leave its spawn cell
     const ray = this.ray;
     ray.dir.x = d.x;
     ray.dir.y = d.y;
@@ -29,7 +29,7 @@ export class GroundTravel {
     let tx = sx ? ((ix + 0.5 * sx) * s - p.x) / d.x : Infinity,
       ty = sy ? ((iy + 0.5 * sy) * s - p.y) / d.y : Infinity;
     const cast = (x, y) => {
-      if (this.open(u, x * s, y * s)) return 1;
+      if (this.open(u, x * s, y * s, need)) return 1;
       ray.origin.x = p.x - x * s;
       ray.origin.y = p.y - y * s;
       const t = this.tile.castRay(ray, ZERO, Q, 1, true);

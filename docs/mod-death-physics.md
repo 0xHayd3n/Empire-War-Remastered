@@ -19,7 +19,17 @@ A lethal authored crush lays a foot soldier down along the direction of travel o
 
 In new solo battles, the order controller proposes the path for this tick; Rapier shape casts determine how far the unit can actually move against another solid unit. Infantry, ground vehicles, aircraft and ships participate. Occupied structures and stations can block a path. A slow approach stops without costing hit points. If the front unit in a column stops, the game rechecks its followers in that same tick. A ground move also checks blocked map cells between its endpoints; authored flight and free routes bypass that check. The navigation grid, ground heights, squad orders, garrison entry and existing crush rules still belong to the game. In new solo land battles, the ground height includes [persistent impact bowls](land-craters.md); neither authored map data nor multiplayer movement is changed. Contacts use gameplay shapes, not every painted triangle on a model.
 
-The new authoritative rules are versioned separately from cosmetic physics. Saves store the active version; a v2 space replay retains the earlier ramming-only behavior, and a v1 replay remains on the legacy rules. New recordings use v3. Multiplayer and strategic auto-resolve have not been migrated.
+Movement rule 2 keeps a ground waypoint if physics rejects the step that would have consumed it, even if routing changed the waypoint that tick or an infantry stop animation ended. A replacement space move or attack-move invalidates the previous route, including pathfinder results still in flight. The renderer continues to interpolate between accepted simulation poses.
+
+Movement rule 3 lets the fighter flight controller handle formation flying, patrol circles and dogfights without Rapier stopping fighter pairs. Fighters still steer around solid obstacles and can be stopped by a large hull; ship-to-ship contact and weapon hits are unchanged.
+
+Movement rule 4 lets the vehicle portion of a mixed ground group skip a shared gathering detour when every vehicle has a lane to its formation slot that passes its own terrain-clearance check. Followers yield briefly to the vehicle ahead and Rapier still stops physical contact. If any vehicle has no direct lane, the normal formation route remains in charge.
+
+Movement rule 5 keeps allied contacts solid without charging impact damage. The rule checks teams, not faction names or whether a player is human. Ordinary projectile splash also respects teams even if the projectile declares a specific immune faction. Explicit scripted or ability effects retain their authored behavior.
+
+Movement rule 6 gives vehicles right of way. Idle allied troops try either side of a vehicle's lane for a clear place to step aside; active orders stay intact. Mobile allies can briefly pass through each other if there is no space to yield. Space routes can also pass allied mobile hulls, while parking still seeks a free slot. Terrain, fixed structures and enemy hulls remain obstacles.
+
+The authoritative movement rule is versioned separately from cosmetic physics and the replay file format. New solo battles use rule 6; saved battles and version 3 recordings with rules 1 through 5 keep their previous behavior. A v2 space replay retains the earlier ramming-only behavior, and a v1 replay remains on the legacy rules. Multiplayer and strategic auto-resolve have not been migrated.
 
 For the narrow-turn squad regression, measured land stress results, and hardware test limits, see [Crowded land battles](land-crowd-reliability.md).
 
@@ -29,7 +39,7 @@ An ordinary projectile segment is tested against eligible units on the simulatio
 
 ## Ramming during movement
 
-In live solo land and space battles, Rapier also tests the path a ground vehicle or mobile ship travels during a tactical tick. It uses gameplay footprint sizes, not the visible mesh. Long ships have a hull aligned with their heading; units without usable model bounds still have a footprint. A hard closing impact stops the movers at contact and hits both units, friendly or hostile, through the normal shield, armor and death rules. The smaller unit’s hull health limits the raw damage. Spawn overlaps, gentle contact, formation travel and hyperspace arrivals do not by themselves count as rams. Units must separate before the pair can deal another impact. The existing infantry crush rules remain separate.
+In live solo land and space battles, Rapier also tests the path a ground vehicle or mobile ship travels during a tactical tick. It uses gameplay footprint sizes, not the visible mesh. Long ships have a hull aligned with their heading; units without usable model bounds still have a footprint. A hard closing impact stops the movers at contact. When the hulls are on opposing teams, the impact can damage both through the normal shield, armor and death rules; allied hulls take no impact damage under rule 5. The smaller unit’s hull health limits the raw damage. Spawn overlaps, gentle contact, formation travel and hyperspace arrivals do not by themselves count as rams. Units must separate before the pair can deal another impact. The existing infantry crush rules remain separate.
 
 Ramming is an impact damage rule, not a replacement for pathfinding or victory conditions. In threaded space battles the worker alone resolves the hit; the page only displays it. New solo space recordings save the rule version. Old replays, multiplayer, and auto-resolve do not gain ramming damage.
 
@@ -42,7 +52,8 @@ npm run test:physics-rosters                 # every locally ready Universal pro
 npm run test:physics-rosters -- 1125571106   # one Workshop profile (Thrawn's Revenge)
 npm run test:physics                        # real solver, rig, capacity and mounted battle checks
 npm run test:physics-workshop               # visible deaths in stock land and a Thrawn's Revenge fleet battle
-npm run test:physics-movement               # mounted solo: slow obstruction, unobstructed lane, space overpass
+EW_FIBER=1 npm run test:physics-movement    # mounted solo: allies yield/pass, fixed and hostile contact, space overpass
+node tools/check-fighter-formation.cjs      # mounted FoC / Abregado Rae on Fiber: 24 TIE squadrons, no patrol lockups
 npm run test:physics-crowds                 # actual group orders through open and narrow lanes
 npm run test:physics-weapons                # mounted solo: land and space hits/misses; same shot vs box and precise hull
 npm run test:ramming                        # solo ground and space rams, shield/hull damage, overlap controls

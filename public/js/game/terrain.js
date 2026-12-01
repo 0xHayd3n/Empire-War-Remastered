@@ -713,14 +713,21 @@ function mirrorOf(level) {
     clip = new THREE.Vector4(),
     q = new THREE.Vector4(),
     size = new THREE.Vector2();
+  // Half of the drawing buffer, so a resize is known before the cadence decides.
+  const halfSize = renderer => {
+    renderer.getDrawingBufferSize(size);
+    return { w: Math.max(4, size.x >> 1), h: Math.max(4, size.y >> 1) };
+  };
   return {
     target,
     matrix,
+    sized: renderer => {
+      const { w, h } = halfSize(renderer);
+      return target.width === w && target.height === h;
+    },
     render(renderer, camera, draw) {
       camAt.setFromMatrixPosition(camera.matrixWorld);
-      renderer.getDrawingBufferSize(size);
-      const w = Math.max(4, size.x >> 1),
-        h = Math.max(4, size.y >> 1);
+      const { w, h } = halfSize(renderer);
       if (target.width !== w || target.height !== h) target.setSize(w, h);
       view.subVectors(at, camAt).reflect(up).negate().add(at);
       turn.extractRotation(camera.matrixWorld);
@@ -882,7 +889,9 @@ export function buildWater(t) {
       reusableBy = null;
       return;
     }
-    if (reusableBy === renderer) { reusableBy = null; return; }
+    // Half rate may only skip while the target still matches this device's frame;
+    // a stale, narrower reflection would clamp the newly exposed shoreline.
+    if (reusableBy === renderer && glass.sized(renderer)) { reusableBy = null; return; }
     reusableBy = null;
     group.visible = false;
     try {

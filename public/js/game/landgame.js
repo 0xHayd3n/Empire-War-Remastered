@@ -363,6 +363,11 @@ function readyDrawsOnly(R) {
   };
 }
 
+// Selection marks stand for a model on the field, not for simulation membership: fog, script Hide and a net-replaced
+// model conceal it without clearing selection. Mirrors the holder visibility rule so a hidden unit never leaves a
+// floating ring or shifts its squad anchor away from the members a player can see.
+const markOnField = u => !u.dead && !u.inside && u.seen !== false && !u.scriptHidden && !u.netHidden;
+
 const LAND_BOLT = { radius: 45, power: 0.9, blast: 110, blastPower: 1.6, blastTime: 0.18 };
 const LOAD_WAIT = { first: 20000, after: 2000 },
   LOAD_LATE = Symbol('late');
@@ -5200,7 +5205,7 @@ export class LandGame {
       n = 0,
       top = 0;
     for (const m of q.members)
-      if (!m.dead && !m.inside) {
+      if (markOnField(m)) {
         x += m.x;
         y += m.y;
         z += m.z;
@@ -5223,7 +5228,7 @@ export class LandGame {
       R.begin();
       const teams = new Set();
       for (const u of this.endScreen || this.track?.on ? [] : w.units) {
-        if (!u.squad.selected || u.dead || u.inside) continue;
+        if (!u.squad.selected || !markOnField(u)) continue;
         const own = u.side === me;
         const tm = this.teamMark(u.squad);
         if (tm) {

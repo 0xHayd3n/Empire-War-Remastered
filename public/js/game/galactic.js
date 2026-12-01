@@ -44,7 +44,7 @@ import { db, switchLanguage, categoryMask } from '../gamedata.js';
 import { loadModel, planetLighting, planetFinish, lighting, updateBillboards, planetClock, programSources, setPlanetTextureCap } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { openFiberRenderer } from '../gpu/renderer-stack.js';
-import { loadTexture, capTexture, prepareSceneTextures } from '../dds.js';
+import { loadTexture, capTexture, prepareSceneTextures, warmTextureDecoders } from '../dds.js';
 import { RouteBatches } from './routebatch.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { fontFamily, loadGameFonts } from '../fonts.js';
@@ -305,6 +305,9 @@ export class GalacticGame {
     const initial = campaignDestination(this.setup.campaign);
     let finishSplash = showSplash(this.setup.restore ? 'save' : initial.kind, initial.title);
     P('Reading the campaigns', 0);
+    // The planet and fleet art storm below floods the network. Start a decode worker first
+    // so its own module fetch is not queued behind those requests.
+    warmTextureDecoders();
     // Start immutable script/AI input alongside campaign IO. The VM, story
     // callbacks, AI controllers and opening draw keep their original order.
     const inputs = Promise.all([GalacticStoryHost.prepare(!!this.setup.restore), GalacticAI.prepareBrain()]);

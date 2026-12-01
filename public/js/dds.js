@@ -677,65 +677,137 @@ export async function loadTextureCanvas(name, { maxEdge = Infinity, readback = f
   return cv;
 }
 
-let decoders = null,
-  decodeSeq = 0,
-  nextDecoder = 0,
-  decodersToCome = 0,
-  decoderWatch = 0,
-  decoderAnswered = false;
-const decoding = new Map();
-const DECODER_WAIT_MS = 4000;
-function decodersFailed() {
-  clearTimeout(decoderWatch);
-  for (const d of decoders || []) d.terminate();
-  decoders = [];
-  decodersToCome = 0;
-  for (const done of decoding.values()) done(null);
-  decoding.clear();
-}
-function startDecoder() {
-  const w = new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' });
-  w.onmessage = e => {
-    if (!decoderAnswered) {
-      decoderAnswered = true;
-      clearTimeout(decoderWatch);
-      try {
-        for (; decodersToCome > 0; decodersToCome--) startDecoder();
-      } catch {
-        decodersToCome = 0;
-      }
-    }
-    const done = decoding.get(e.data.id);
-    decoding.delete(e.data.id);
-    if (done) done(e.data);
+// A cold module worker can miss its first reply while a load is already flooding the
+// network with texture requests: on a large campaign the first decoder answered ~21 s
+// after it was asked, well past the old four-second deadline. Missing that deadline
+// may only fall back for the jobs in hand. Tearing the pool down for the rest of the
+// session left every later decode and mip chain on the main thread, which is what held
+// campaign startup on "Campaign story" for over a minute.
+const DECODER_PATIENCE_MS = 8000;
+
+// The pool itself, with no DOM or worker globals, so its fallback and recovery rules
+// are testable: `spawn` makes one worker, and a worker reports replies and errors.
+export function createDecoderPool({
+  spawn,
+  count = 1,
+  patience = DECODER_PATIENCE_MS,
+  arm = setTimeout,
+  disarm = clearTimeout
+} = {}) {
+  // A pool that has answered before is only given up on after this long: a fresh worker
+  // gets the shorter deadline, one that is already decoding gets room for a big texture.
+  const silence = patience * 3;
+  let workers = null, // null: not started yet; []: a worker could not start here
+    coming = 0,
+    nextWorker = 0,
+    watch = 0,
+    seq = 0,
+    answered = false,
+    stalled = false,
+    broken = false;
+  const waiting = new Map();
+  const stopWatching = () => {
+    if (!watch) return;
+    disarm(watch);
+    watch = 0;
   };
-  w.onerror = decodersFailed;
-  decoders.push(w);
-}
-function askDecoder(msg, copy) {
-  if (decoders === null) {
-    decoders = [];
+  const settle = () => {
+    const jobs = [...waiting.values()];
+    waiting.clear();
+    for (const done of jobs) done(null);
+  };
+  // A worker that cannot start, or that went silent after answering, is not retried:
+  // the texture decodes on the calling thread instead.
+  const brokenPool = () => {
+    stopWatching();
+    for (const worker of workers || []) worker.terminate?.();
+    workers = [];
+    coming = 0;
+    broken = true;
+    stalled = false;
+    settle();
+  };
+  // Nothing came back in time: the jobs in hand decode on the calling thread. A pool
+  // that never answered yet is only slow, so it stays for the jobs that follow.
+  const stall = () => {
+    watch = 0;
+    if (answered) return brokenPool();
+    stalled = true;
+    settle();
+  };
+  const watchJobs = () => {
+    if (!watch && waiting.size) watch = arm(stall, answered ? silence : patience);
+  };
+  function start() {
+    const worker = spawn();
+    worker.onmessage = event => {
+      const reply = event.data;
+      stopWatching();
+      if (!answered) {
+        answered = true;
+        stalled = false;
+        for (; coming > 0; coming--) {
+          try {
+            start();
+          } catch {
+            coming = 0;
+          }
+        }
+      }
+      const done = waiting.get(reply.id);
+      waiting.delete(reply.id);
+      if (done) done(reply);
+      watchJobs();
+    };
+    worker.onerror = () => brokenPool();
+    workers.push(worker);
+  }
+  function open() {
+    if (broken || workers) return;
+    workers = [];
     try {
-      decodersToCome = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) - 1;
-      startDecoder();
-      decoderWatch = setTimeout(() => {
-        if (!decoderAnswered) decodersFailed();
-      }, DECODER_WAIT_MS);
+      coming = Math.max(1, count | 0) - 1;
+      start();
     } catch {
-      decodersFailed();
+      brokenPool();
     }
   }
-  if (!decoders.length) return Promise.resolve(null);
-  return new Promise(done => {
-    const id = ++decodeSeq;
-    decoding.set(id, done);
-    decoders[nextDecoder++ % decoders.length].postMessage({ id, src: copy, ...msg }, [copy.buffer]);
-  });
+  return {
+    state: () => ({ open: !!workers?.length, waiting: waiting.size, answered, stalled, broken }),
+    // Start the pool before a load that will ask for many textures, so the worker's
+    // own module fetch is not queued behind them.
+    warm: open,
+    ask(msg, copy) {
+      open();
+      if (!workers?.length || stalled) return Promise.resolve(null);
+      return new Promise(done => {
+        const id = ++seq;
+        waiting.set(id, done);
+        try {
+          workers[nextWorker++ % workers.length].postMessage({ id, src: copy, ...msg }, [copy.buffer]);
+        } catch {
+          waiting.delete(id);
+          done(null);
+        }
+        watchJobs();
+      });
+    }
+  };
+}
+
+const decoders = createDecoderPool({
+  count: typeof navigator === 'undefined' ? 1 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)),
+  spawn: () => new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' })
+});
+// A campaign or battle splash can start its texture storm before the first decode asks
+// for a worker; warming the pool first keeps that worker's startup off the critical path.
+export function warmTextureDecoders() {
+  if (typeof Worker !== 'undefined') decoders.warm();
 }
 function decodeElsewhere(src, width, height, kind, rgba = false, mips = false) {
-  return askDecoder({ width, height, kind, rgba, mips }, src.slice());
+  return decoders.ask({ width, height, kind, rgba, mips }, src.slice());
 }
 async function pngElsewhere(buf) {
-  const r = await askDecoder({ png: true }, new Uint8Array(buf.slice(0)));
+  const r = await decoders.ask({ png: true }, new Uint8Array(buf.slice(0)));
   return r && r.png ? r.png : null;
 }

@@ -99,3 +99,26 @@ assert(terrain.fog.image.data.every(value => value === 255));
 assert(terrain.fogSeen.every(value => value === 0));
 paintFog(terrain, null);
 assert(terrain.fogSeen.every(value => value === 1));
+// A temporary reveal (cinematic/warm path) shows all terrain without consuming
+// the player's remembered exploration, and the next normal tick restores it.
+const revealed = { size: 16 },
+  revealedPixels = () => revealed.fog.image.data;
+paintFog(revealed, [[0, 0, 1]]);
+const untouched = revealed.fog.image.width ** 2 - 1;
+assert.equal(revealed.fogSeen[0], 1, 'eye reveals one explored cell');
+paintFog(revealed, [], true, 6, 6);
+assert.equal(revealedPixels()[0], 150, 'explored cell dims to remembered brightness');
+paintFog(revealed, null, false);
+assert(revealedPixels().every(value => value === 255), 'temporary reveal shows all terrain');
+assert.equal(revealed.fogSeen[0], 1, 'temporary reveal keeps exploration memory');
+assert.notEqual(revealedPixels(), revealed.fogSeen, 'fog display and memory stay separate arrays');
+paintFog(revealed, [], true, 0, 6);
+assert.equal(revealedPixels()[0], 150, 'explored brightness returns immediately');
+assert.equal(revealedPixels()[untouched], 0, 'unexplored ground stays dark after reveal');
+const faded = { size: 16 };
+paintFog(faded, [[0, 0, 1]]);
+paintFog(faded, [], true, 3, 6);
+assert.equal(faded.fog.image.data[0], 203, 'partial fade lit');
+paintFog(faded, null, false);
+paintFog(faded, [], true, 0, 6);
+assert.equal(faded.fog.image.data[0], 203, 'temporary reveal preserves partial fade');

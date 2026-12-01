@@ -168,7 +168,10 @@ export class BattleSmokeVolume {
     this.plumes = [];
     this.textures = [];
     this.geometry = null;
-    this.next = 0;
+    // Monotone per-emission ordinal. Not a slot index: expiry retires plumes out
+    // of slot order and a freed slot is refilled by a later blast, so only this
+    // number survives as emission order.
+    this.ordinal = 0;
     this.seeded = 0;
     this.drawn = 0;
     this.disposed = false;
@@ -259,7 +262,7 @@ export class BattleSmokeVolume {
         this.group.add(mesh);
         cards.push({ mesh, material, layer: j });
       }
-      this.plumes.push({ active: false, x: 0, y: 0, z: 0, radius: 1, age: 0, life: 1, cards });
+      this.plumes.push({ active: false, x: 0, y: 0, z: 0, radius: 1, age: 0, life: 1, ordinal: 0, cards });
     }
     return true;
   }
@@ -276,9 +279,11 @@ export class BattleSmokeVolume {
     const R = Math.min(radius, R_MAX);
     let plume = this.plumes.find(p => !p.active);
     if (!plume) {
-      // Never refuse a new visible blast: recycle the oldest plume in the ring.
-      plume = this.plumes[this.next];
-      this.next = (this.next + 1) % MAX_PLUMES;
+      // Never refuse a new visible blast: recycle the oldest live plume by
+      // emission order, not slot index or remaining lifetime. The ordinal also
+      // orders blasts emitted in the same frame (all are age 0).
+      plume = this.plumes[0];
+      for (const p of this.plumes) if (p.ordinal < plume.ordinal) plume = p;
     }
 
     // Seeded once per emission from a counter, so replaying the same events looks
@@ -292,6 +297,7 @@ export class BattleSmokeVolume {
     const P = this.profile;
 
     plume.active = true;
+    plume.ordinal = ++this.ordinal;
     plume.x = x;
     plume.y = y;
     plume.z = z;
@@ -514,7 +520,6 @@ export class BattleSmokeVolume {
   // Drop every live plume now, keep the pool for the next blast.
   clear() {
     for (const plume of this.plumes) this.retire(plume);
-    this.next = 0;
     this.drawn = 0;
     if (this.group) this.group.visible = false;
     return this;

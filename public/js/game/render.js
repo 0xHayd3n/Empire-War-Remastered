@@ -1690,7 +1690,7 @@ export class Renderer {
     }
     if (!prefs.hullBlastLight && extraFxOn()) {
       const list = (this.blasts ||= []);
-      list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
+      list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), born: this.presentClock || 0 });
       if (list.length > 12) list.shift();
     }
     if (file && this.fxParticles.state(file) === 'ready') {
@@ -1980,6 +1980,9 @@ export class Renderer {
 
   render(world, dt, drawOverlay) {
     planetClock.value += dt;
+    // Presentation clock for world-space blast light: frozen while the battle is paused and
+    // scaled by the speed control, exactly like the particles and the blast field beside it.
+    this.presentClock = (this.presentClock || 0) + dt;
     if (this.cameraOverride) this.cameraOverride(dt);
     else {
       this.rig.apply(dt);
@@ -2064,12 +2067,12 @@ export class Renderer {
         }
       }
       if (this.blasts) {
-        const now = performance.now();
-        this.blasts = this.blasts.filter(b => now < b.until);
+        const clock = this.presentClock || 0;
+        this.blasts = this.blasts.filter(b => clock - b.born < SPACE_BOLT.blastTime);
         for (const b of this.blasts) {
           const r = b.r * zk;
           if (_frustum.intersectsSphere(_sphere.set(_boltAt.set(b.x, b.y, b.z), r)))
-            lit.add(b.x, b.y, b.z, r, 1, 0.7, 0.4, SPACE_BOLT.blastPower * ((b.until - now) / (SPACE_BOLT.blastTime * 1000)), 1, (cpos.distanceTo(_boltAt) * SPACE_BOLT.camK * 0.5) ** 2);
+            lit.add(b.x, b.y, b.z, r, 1, 0.7, 0.4, SPACE_BOLT.blastPower * Math.max(0, 1 - (clock - b.born) / SPACE_BOLT.blastTime), 1, (cpos.distanceTo(_boltAt) * SPACE_BOLT.camK * 0.5) ** 2);
         }
       }
     } else this.blasts = null;

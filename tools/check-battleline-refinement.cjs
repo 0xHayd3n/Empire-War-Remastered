@@ -206,15 +206,20 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
       }
       return [...units.values()];
     });
-    assert(points.length, 'The mounted opening has a pickable unit or building');
     console.log('Battlefield pick coordinates:', points.slice(0, 2));
     const subject = deck.locator('.deck-projector-subject');
-    await page.mouse.move(...points[0]);
-    await deck.locator('.deck-projector-subject[data-signal="preview"] .deck-selection-portrait').waitFor();
     const heading = subject.locator('.deck-selection-name');
-    const hovered = await heading.textContent();
-    assert(hovered);
-    await page.mouse.click(...points[0]);
+    if (points.length) {
+      await page.mouse.move(...points[0]);
+      await deck.locator('.deck-projector-subject[data-signal="preview"] .deck-selection-portrait').waitFor();
+      assert(await heading.textContent());
+      await page.mouse.click(...points[0]);
+    } else {
+      assert(process.argv.includes('--opening'), 'The mounted opening has a pickable unit or building');
+      // The opening test has already verified the roster click and heading.
+      // A large station can frame above the pixel probe on narrower starts.
+      await deck.locator('.deck-roster-field').first().click();
+    }
     await deck.locator('.deck-projector-subject[data-signal="selection"]').waitFor();
     const chosen = await heading.textContent();
     if (points[1]) await page.mouse.move(...points[1]);
@@ -307,7 +312,7 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
       assert(box[0] >= -0.5 && box[0] + box[2] <= 390.5 && box[1] >= -0.5 && box[1] + box[3] <= 844.5, `Narrow HUD fits: ${JSON.stringify(box)}`);
     await page.screenshot({ path: join(out, 'narrow.png') });
     assert.deepEqual(errors, []);
-    console.log(`PASS: ${profile} ${mode} Battle Line layout, battlefield hover, stable selection, and narrow screen.`, { build: mode === 'space', support: !!(await support.count()) });
+    console.log(`PASS: ${profile} ${mode} Battle Line layout, ${points.length ? 'battlefield hover' : 'roster selection'}, stable selection, and narrow screen.`, { build: mode === 'space', support: !!(await support.count()) });
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

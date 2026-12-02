@@ -49,6 +49,9 @@ export class LandScars {
     }
     if (impact.depth && this.pits.hit(x,y,impact.radius,{depth:impact.depth,concealed})) {
       if (!concealed) this.burns.settle(x,y,impact.radius+2);
+      // Tracks and painted marks are on the ground too: a bowl that opened under them
+      // must re-seat them, or they stay hanging over where the surface used to be.
+      this.decals?.settle(x,y,impact.radius+2);
     } else if (!concealed) this.burns.hit(x,y,Math.min(impact.radius,4));
     return true;
   }

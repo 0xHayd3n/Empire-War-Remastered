@@ -90,6 +90,7 @@ export class Decals {
     this.mesh.renderOrder = 1;
     scene.add(this.mesh);
     this.marks = [];
+    this.seated = [];
     this.trails = [];
     this.next = 0;
     this.m = new THREE.Matrix4();
@@ -103,22 +104,45 @@ export class Decals {
     this.lastTime = world.time;
   }
 
-  put(x, y, w, h, angle, { uv, strength, bump, tex = 0 }, fade) {
-    const T = this.world.terrain,
-      i = this.next;
-    this.next = (this.next + 1) % MAX;
-    this.mesh.count = Math.max(this.mesh.count, i + 1);
+  // One mark on the drawn ground: the plane is tilted to the slope under it and lifted
+  // just clear of the surface. Kept separate from the fade record so a mark can be
+  // re-seated on a surface that moved after it was laid.
+  seat(i, x, y, w, h, angle) {
+    const T = this.world.terrain;
     const d = Math.max(4, Math.min(w, h) * 0.35);
-    const sample = this.heightAt || ((px,py)=>heightAt(T,px,py));
+    const sample = this.heightAt || ((px, py) => heightAt(T, px, py));
     const gx = (sample(x + d, y) - sample(x - d, y)) / (2 * d),
       gy = (sample(x, y + d) - sample(x, y - d)) / (2 * d);
     this.up.set(-gx, -gy, 1).normalize();
     this.q.setFromUnitVectors(this.Z, this.up).multiply(this.qz.setFromAxisAngle(this.Z, angle));
-    this.mesh.setMatrixAt(i, this.m.compose(this.p.set(x, y, sample(x,y) + 0.35), this.q, this.s.set(w, h, 1)));
+    this.mesh.setMatrixAt(i, this.m.compose(this.p.set(x, y, sample(x, y) + 0.35), this.q, this.s.set(w, h, 1)));
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  put(x, y, w, h, angle, { uv, strength, bump, tex = 0 }, fade) {
+    const i = this.next;
+    this.next = (this.next + 1) % MAX;
+    this.mesh.count = Math.max(this.mesh.count, i + 1);
+    this.seat(i, x, y, w, h, angle);
+    this.seated[i] = { x, y, w, h, angle };
     this.uvRect.setXYZW(i, uv[0], uv[1], uv[2], uv[3]);
     this.look.setXYZ(i, strength, bump ? 1 : 0, tex);
     this.marks[i] = { strength, ...fade };
-    this.mesh.instanceMatrix.needsUpdate = this.uvRect.needsUpdate = this.look.needsUpdate = true;
+    this.uvRect.needsUpdate = this.look.needsUpdate = true;
+  }
+
+  // A mark is laid on the ground, not welded to the height it sampled. A crater that
+  // opens under it (or a rim that rises through it) has to re-seat it, exactly like the
+  // soot and crater fields already do, or the tracks hang over the new bowl for the rest
+  // of the battle. Only the marks inside the changed patch are resampled.
+  settle(x, y, r) {
+    if (!(r > 0) || !Number.isFinite(x + y + r)) return;
+    const rr = r * r;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const p = this.seated[i];
+      if (!p || (p.x - x) ** 2 + (p.y - y) ** 2 > rr) continue;
+      this.seat(i, p.x, p.y, p.w, p.h, p.angle);
+    }
   }
 
   stamp(name, x, y, heading = 0, maxSpan = Infinity) {

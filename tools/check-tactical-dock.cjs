@@ -43,6 +43,12 @@ const quickToolKeys = {
   const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    // The deeper comparisons deliberately start from the authored/Compact fixture.
+    // The launch smoke starts with untouched layout prefs to catch a wrong default.
+    if (!battleLineSmoke) await page.addInitScript(mode => {
+      if (location.pathname === '/play.html')
+        localStorage.setItem(`swr-ui-layout-v1-${mode}`, JSON.stringify({ presentation: 'original', composition: 'stacked' }));
+    }, mode);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(45000);
@@ -566,7 +572,16 @@ const quickToolKeys = {
       return [a, b];
     }
     await pauseBattle();
-    assert.equal(await dock.count(), 0, 'Authored HUD stays the default');
+    if (battleLineSmoke) {
+      const initial = dock.and(f.locator('#cmdbar[data-battle-line][data-diamond-radar]'));
+      assert(await initial.isVisible(), 'A fresh launch opens the Battle Line HUD without changing any layout settings');
+      await expectPauseUi(false, 'fresh Battle Line HUD');
+      await page.mouse.move(640, 420);
+      await page.screenshot({ path: join(evidence, 'battle-line-default.png') });
+      await layoutField('Deck layout', 'battleline', 'stacked');
+      await layoutField('Presentation', 'shared', 'original');
+    }
+    assert.equal(await dock.count(), 0, 'The authored HUD is available when chosen');
     // The authored HUD keeps its top-center resume while paused; Battle line must not.
     await expectPauseUi(true, 'original HUD');
     // Remember the authored homes so a later restore can prove it moved the same live nodes.

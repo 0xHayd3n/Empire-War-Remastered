@@ -63,6 +63,10 @@ export function layoutFieldKeys(mode) {
   );
 }
 const tacticalFields = {
+  // Defaults for actual battles, including mounted Workshop playsets. The
+  // first choice is also what Settings restores when the player resets a mode.
+  presentation: [layoutFields.presentation[1], layoutFields.presentation[0]],
+  composition: [layoutFields.composition[1], layoutFields.composition[0]],
   dock: [['bottom', 'Bottom dock'], ...layoutFields.dock],
   radar: [['dock', 'Bottom left dock'], ...layoutFields.radar],
   strip: [['adjacent', 'Beside the minimap'], ...layoutFields.strip],
@@ -80,7 +84,7 @@ export function readLayout(mode, storage) {
     const saved = JSON.parse((storage ?? localStorage).getItem(layoutKey(mode)));
     for (const key of keys) if (layoutChoices(mode, key).some(([value]) => value === saved?.[key])) result[key] = saved[key];
   } catch {
-    /* A blocked or old store uses the authored interface. */
+    /* Missing or unreadable preferences use the defaults for this mode. */
   }
   return result;
 }

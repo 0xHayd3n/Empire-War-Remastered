@@ -46,6 +46,8 @@ export class ChaseView {
   }
 
   enter(x, y, z, size, heading, start = 0, obj = null) {
+    const switched = obj !== this.subject;
+    this.subject = obj;
     this.size = Math.max(4, size || 20);
     this.height = this.size * 0.5;
     if (obj) {
@@ -54,11 +56,15 @@ export class ChaseView {
     }
     this.min = this.size * 1.6;
     this.max = Math.max(this.size * 40, start * 8);
-    if (!this.on && this.k <= 0) {
+    // The exit blend is still running when a player switches subject quickly.
+    // Carrying the old heading and zoom onto a different hull leaves the sight
+    // behind the wrong side and closer than that hull allows, so reseed both.
+    // Re-entering the same subject keeps them: the camera must not snap.
+    if ((!this.on && this.k <= 0) || switched) {
       this.dist = Math.min(this.max, Math.max(this.min, this.size * 4.5, start));
       this.yaw = heading || 0;
       this.pitch = 0.18;
-    }
+    } else this.dist = Math.min(this.max, Math.max(this.min, this.dist));
     this.setPivot(x, y, z);
     this.on = true;
     try {

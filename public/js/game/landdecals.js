@@ -172,8 +172,13 @@ export class Decals {
     if (!tabs || !tabs.tracks) return;
     for (const u of units) {
       if (u.dead && !u.anim) continue;
-      if (u.structure || u.inside || u.flies || u.bomber || u.seen === false) continue;
-      if (look && (u.x - look.x) ** 2 + (u.y - look.y) ** 2 > look.r * look.r) {
+      if (u.structure || u.inside || u.flies || u.bomber) continue;
+      // Ground the player cannot see, or cannot draw, is not ground to draw a trail on. The
+      // unit keeps driving, so its anchor has to travel with it: dropping the frame without
+      // re-anchoring banks the whole concealed/long-range drive and lays it in one frame as a
+      // backwards burst of up to eight segments (and expires the tracks already behind it).
+      const unseen = u.seen === false;
+      if (unseen || (look && (u.x - look.x) ** 2 + (u.y - look.y) ** 2 > look.r * look.r)) {
         u.evAnim = null;
         if (u.markAt) {
           u.markAt[0] = u.x;

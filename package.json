@@ -69,7 +69,7 @@
     "bench:ground-battle": "node tools/ground-battle-perf.cjs",
     "test:craters-library": "node tools/check-crater-map-library.mjs",
     "test:craters-map-paint": "node tools/check-crater-map-paint.mjs",
-    "test:land-aftermath": "node --test tools/test-footfall.mjs tools/test-walkable-prints.mjs tools/test-crushed-remains.mjs tools/vehicle-wreck-parking/park.test.mjs && node tools/check-hidden-vehicle-death.cjs && node tools/check-vehicle-wrecks.cjs && node tools/check-wreck-push.cjs && node tools/check-land-crush.cjs && node tools/check-land-steps.cjs",
+    "test:land-aftermath": "node --test tools/test-footfall.mjs tools/test-walkable-prints.mjs tools/test-crushed-remains.mjs tools/test-land-decal-trail.mjs tools/vehicle-wreck-parking/park.test.mjs && node tools/check-hidden-vehicle-death.cjs && node tools/check-vehicle-wrecks.cjs && node tools/check-wreck-push.cjs && node tools/check-land-crush.cjs && node tools/check-land-steps.cjs",
     "test:ground-craters": "node --test tools/test-ground-impact.mjs tools/test-crater-ground.mjs tools/test-crater-gait.mjs tools/test-crater-field.mjs tools/test-terrain-craters.mjs tools/test-terrain-index-ranges.mjs && node tools/test-endor-relief.mjs && node tools/check-ground-craters.cjs",
     "test:physics-weapons": "node tools/check-weapon-contacts.cjs --divergence",
     "test:physics-workshop": "node tools/check-workshop-death-physics.cjs",

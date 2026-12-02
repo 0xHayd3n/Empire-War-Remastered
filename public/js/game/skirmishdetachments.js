@@ -37,7 +37,12 @@ export async function prepareDetachments(setup, { restoring = !!setup.restore } 
   const localLand = setup.instant && domain === 'land' && kits.some(k => k.id === db.universalProfile)
     ? (await loadContent()).mods : [];
   const mount = localLand.length === 1 && localLand[0].source === 'mounted' ? localLand[0] : null;
-  for (const k of kits) install(k, next, !!setup.instant, mount?.workshop === k.id && mount.packRevision === k.revision);
+  const content = domain === 'space' && kits.some(k => k.id === db.universalProfile) ? await loadContent() : null;
+  for (const k of kits) {
+    const exactSpaceMount = !!content && k.id === db.universalProfile && content.mods.some(m =>
+      m.source === 'mounted' && m.workshop === k.id && m.packRevision === k.revision);
+    install(k, next, !!setup.instant, mount?.workshop === k.id && mount.packRevision === k.revision, exactSpaceMount);
+  }
   for (const k of keys) guestObjects[k] = next[k];
   for (const k of labels) db.text.delete(k);
   for (const [id, text] of next.text) db.text.set(id, text);
@@ -55,7 +60,7 @@ const shotMedia = [
   'Projectile_SFXEvent_Detonate_Reduced_By_Armor'
 ];
 
-function install(k, next, instant, localMedia) {
+function install(k, next, instant, localMedia, localSpaceVoice) {
   const side = factionKey(k.id, k.faction),
     root = side + '__',
     art = `UXA${k.id}_${k.revision}__`,
@@ -101,10 +106,10 @@ function install(k, next, instant, localMedia) {
         );
       else set(t, key, val);
     }
-    if (localMedia) {
+    if (localMedia || localSpaceVoice && bucket === 'types' && !/^Projectile$/i.test(def.tag)) {
       const original = db[bucket].get(name.toUpperCase());
-      for (const field of /^Projectile$/i.test(def.tag) ? shotMedia : unitMedia)
-        if (original?.has(field)) set(t, field, original.str(field));
+      const fields = localMedia ? (/^Projectile$/i.test(def.tag) ? shotMedia : unitMedia) : ['SFXEvent_Select', 'SFXEvent_Fleet_Select'];
+      for (const field of fields) if (original?.has(field)) set(t, field, original.str(field));
     }
     t.sourceUnit = name;
     if (bucket === 'types') setDonorPortraitClass(t, def.portraitClass);

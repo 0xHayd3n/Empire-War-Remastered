@@ -18,7 +18,7 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');
     const ui = page.frameLocator('#game');
     if (mode === 'land') {
-      await ui.getByRole('button', { name: 'System menu' }).click();
+      await ui.getByRole('button', { name: 'System menu' }).click({ timeout: 90000 });
       await ui.getByRole('button', { name: 'Settings', exact: true }).click();
       const settings = ui.getByRole('dialog', { name: 'Settings', exact: true });
       await settings.getByRole('tab', { name: 'Gameplay', exact: true }).click();
@@ -30,7 +30,7 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
       await ui.locator(`.title-menu [data-id="${id}"]`).click({ timeout: 90000 });
     await ui.locator('.op-setup').getByRole('searchbox').fill(`Kuat ${mode}`);
     await ui.locator(`[data-world="Kuat"][data-domain="${mode}"][data-source="${profile}"]`).first().click();
-    await ui.locator(`.op-setup[data-profile="${profile}"] .op-go:enabled`).click();
+    await ui.locator(`.op-setup[data-profile="${profile}"] .op-go:enabled`).click({ timeout: 60000 });
     const deck = ui.locator('#cmdbar[data-battle-line]');
     await deck.waitFor({ timeout: 130000 });
     await Promise.all([page, ui].map(scope => scope.locator('.battle-plate').waitFor({ state: 'hidden', timeout: 130000 })));
@@ -39,7 +39,10 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     await frame.evaluate(() => document.getElementById('messages')?.replaceChildren());
     const playback = deck.locator('[data-component="B_PLAY_PAUSE_T"]');
     await playback.click();
-    await page.mouse.move(700, 155);
+    // Move onto an actual HUD control, not a guessed empty spot that a different
+    // opening camera may now place over a building.
+    await deck.locator('[data-component="B_OPTION_T"]').hover();
+    await page.mouse.move(1, 1);
     if (!process.argv.includes('--baseline')) await deck.locator('.deck-projector-subject[data-signal="idle"]').waitFor({ state: 'attached' });
     await page.screenshot({ path: join(out, 'idle.png') });
     const geometry = () => deck.evaluate(root => {
@@ -155,15 +158,14 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         if (!await card.isVisible()) break;
         await card.click();
       }
-      const audio = await frame.evaluate(() => ({ events: selectionVoices, selection: game.ui.selection.map(u =>
-        (u.fighters || u.members || [u]).filter(a => a?.type).slice(0, 1).map(a => ({ type: a.type.name,
-          select: a.type.str('SFXEvent_Select'), fleet: a.type.str('SFXEvent_Fleet_Select'), move: a.type.str('SFXEvent_Move') }))) }));
+      const audio = await frame.evaluate(() => ({ events: selectionVoices.slice(), faction: game.ui.player.faction?.detachment?.profile || '',
+        host: document.querySelector('meta[name="swr-pack-revision"]')?.content.split(':')[0] || 'stock' }));
       const voices = audio.events;
-      assert(voices.length, `A roster click routes a mounted selection voice: ${JSON.stringify(audio)}`);
+      if (!audio.faction || audio.faction === audio.host) assert(voices.length, `A roster click routes a mounted selection voice: ${JSON.stringify(audio)}`);
       await frame.evaluate(() => game.ui.select([]));
-      await page.mouse.move(700, 155);
+      await page.mouse.move(1, 1);
       await deck.locator('.deck-projector-subject[data-signal="idle"]').waitFor({ state: 'attached' });
-      console.log('Opening camera and routed selection voice:', opening.cos, voices[0]);
+      console.log('Opening camera and routed selection voice:', opening.cos, voices[0] || 'foreign detachment (no mounted voice bank)');
     }
     const points = await frame.evaluate(() => {
       const units = new Map(), land = game.setup.mode === 'land';

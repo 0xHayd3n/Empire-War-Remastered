@@ -83,7 +83,10 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         game.setup.fog = w.fog = true;
         w.viewFogged = (x, y) => x === target.x && y === target.y ? hidden : original(x, y);
         if (land) target.everSeen = target.seen = true;
-        else target.seenBy |= me.bit;
+        else {
+          target.seenBy |= me.bit;
+          target.visMask = w.viewCells ? 0 : undefined; // exercise remembered sight without live detection
+        }
         const wait = async predicate => {
           const limit = performance.now() + 6000;
           while (!predicate() && performance.now() < limit) await new Promise(requestAnimationFrame);
@@ -169,10 +172,10 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     }
     const points = await frame.evaluate(() => {
       const units = new Map(), land = game.setup.mode === 'land';
-      for (let y = 175; y < innerHeight - 275; y += 12) for (let x = 72; x < innerWidth - 75; x += 12) {
+      for (let y = 155; y < innerHeight - 38; y += 12) for (let x = 38; x < innerWidth - 38; x += 12) {
         const u = land ? game.unitAt(x, y)?.squad : game.ui.pick(x, y);
         const own = land ? u?.side === game.me : u?.player === game.ui.player;
-        if (own && u?.type && !u.dead && !u.isPad && !u.craft && !units.has(u.type.name) && !document.elementFromPoint(x,y)?.closest('#cmdbar'))
+        if (own && u?.type && !u.dead && !u.isPad && !u.craft && !units.has(u.type.name) && !document.elementFromPoint(x, y)?.closest('#cmdbar, .game-pause-status'))
           units.set(u.type.name, [x, y]);
       }
       return [...units.values()];

@@ -1,4 +1,4 @@
-export const UNIT = 16,
+export const UNIT = 17,
   SHOT = 9,
   POINT = 5,
   ABILITY = 5;
@@ -245,6 +245,8 @@ export class SpaceRecorder {
       U[o + 13] = u.seenBy || 0;
       U[o + 14] = u.target && !u.target.dead ? u.target.id : -1;
       U[o + 15] = u.aim === undefined ? NaN : u.aim;
+      // Live line of sight, excluding remembered structures.
+      U[o + 16] = u.visMask ?? NaN;
       o += UNIT;
     }
     let np = 0;

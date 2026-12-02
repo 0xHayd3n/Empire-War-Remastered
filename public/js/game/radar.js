@@ -212,7 +212,21 @@ export class Radar {
       n = BACKDROP_REPEAT,
       tw = W / n,
       th = H / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g.drawImage(img, i * tw, j * th, tw, th);
+    if (img) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g.drawImage(img, i * tw, j * th, tw, th);
+    else {
+      // Some mounts do not ship the space/land radar background texture.
+      // A faint coordinate grid keeps bounds legible without making up contacts.
+      g.strokeStyle = '#83b2c1';
+      for (let i = 1; i < 8; i++) {
+        g.lineWidth = i === 4 ? 1.3 : 0.7;
+        g.beginPath();
+        g.moveTo(i * W / 8, 0);
+        g.lineTo(i * W / 8, H);
+        g.moveTo(0, i * H / 8);
+        g.lineTo(W, i * H / 8);
+        g.stroke();
+      }
+    }
     return cv;
   }
 
@@ -463,14 +477,17 @@ export class Radar {
       for (const u of w.units) {
         if (u.dead || u.scriptHidden || u.netHidden || hiddenArrival(u)) continue;
         const t = this.of(u.type);
-        if (!t.show) continue;
+        if (!t.show && !(chart && u.isStation)) continue;
         const own = u.player.team === player.team,
           isEnemy = !own && u.player.id >= 0;
         // without a radar source an enemy still shows while the side can see it (as the original in campaign battles,
         // where neither side has one): only enemies out of sight need the radar
-        if (isEnemy && (!t.enemy || u.cloaked || (!radar && !u.capture && w.fog && !(u.seenBy & bit)))) continue;
-        if (chart && isEnemy && !this.seeAll && !spaceContactVisible(w, player, u)) continue;
-        if (!own && w.fog && !this.seeAll && !(u.seenBy & bit) && !t.fogged) continue;
+        if (chart) {
+          if (isEnemy && !this.seeAll && !spaceContactVisible(w, player, u)) continue;
+        } else {
+          if (isEnemy && (!t.enemy || u.cloaked || (!radar && !u.capture && w.fog && !(u.seenBy & bit)))) continue;
+          if (!own && w.fog && !this.seeAll && !(u.seenBy & bit) && !t.fogged) continue;
+        }
         // A built-on pad gives way to what stands on it, unless the viewer cannot see that: then the pad stays, in the
         // colour the viewer last saw.
         if (u.isPad && u.padChild) {
@@ -544,8 +561,10 @@ export class Radar {
         if (!n) continue;
         const own = q.player.team === player.team,
           isEnemy = !own && q.player.id >= 0;
-        if (isEnemy && (!t.enemy || hidden || (!radar && w.fog && !seen))) continue;
-        if (!own && w.fog && !this.seeAll && !seen && !t.fogged) continue;
+        if (!chart) {
+          if (isEnemy && (!t.enemy || hidden || (!radar && w.fog && !seen))) continue;
+          if (!own && w.fog && !this.seeAll && !seen && !t.fogged) continue;
+        }
         const c = sel && q.selected ? sel : q.player.id >= 0 ? this.colorOf(q.player) : this.tone(NEUTRAL);
         g.globalAlpha = 1;
         const x = X(cx / n),
@@ -606,7 +625,7 @@ export class Radar {
     const fog = r.fog;
     if (w.fog && fog && fog.mesh.visible) g.drawImage(this.fogCanvas(fog, S.fow), 0, 0, W, H);
     if (w.radarFields?.length) g.drawImage(this.fieldLayer(w, W, H, X, Y, sx, sy, S), 0, 0, W, H);
-    if (prefs.radarGrid && this.backdrop) {
+    if (prefs.radarGrid && (chart || this.backdrop)) {
       g.globalAlpha = chart ? 0.3 : 1;
       g.drawImage(this.grid(W, H), 0, 0);
       g.globalAlpha = 1;

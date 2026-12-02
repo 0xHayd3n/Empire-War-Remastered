@@ -612,6 +612,7 @@ export class SpaceMirror {
       e.cloaked = !!(flags & 8);
       if (flags & 32) e.flip = true;
       e.seenBy = U[o + 13] | seeAll;
+      e.visMask = Number.isNaN(U[o + 16]) ? undefined : U[o + 16] | seeAll;
       e.target = U[o + 14] >= 0 ? this.byW.get(U[o + 14]) || null : null;
       e.aim = Number.isNaN(U[o + 15]) ? undefined : U[o + 15];
     }

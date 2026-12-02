@@ -10,6 +10,8 @@ const contact = { player: { id: 1, team: 1 }, side: 1, x: 60, y: 60, seen: true,
 const fog = { fog: true, ally: (a, b) => a === b, viewFogged: x => x >= 50 };
 assert(!landContactVisible(fog, 0, contact), 'A remembered ground structure in fog is not a live contact');
 assert(!spaceContactVisible(fog, viewer, contact), 'A remembered orbital structure is not a live contact');
+assert(spaceContactVisible(fog, viewer, { ...contact, isStructure: true, visMask: 1 }), 'Live hull sight wins over a dark centre cell');
+assert(!spaceContactVisible({ ...fog, viewFogged: () => false }, viewer, { ...contact, isStructure: true, visMask: 0 }), 'Worker snapshots do not reveal memory-only structures without a fog grid');
 assert(!spaceContactVisible(fog, viewer, { isSquad: true, fighters: [contact] }));
 const visible = { ...contact, x: 40 };
 assert(landContactVisible(fog, 0, visible));

@@ -1426,7 +1426,17 @@ body:has(#cmdbar[data-battle-line]) .space-overview-key {
 }
 .deck-roster-build[hidden] { display: none; }
 .deck-roster-build:is(:hover, :focus-visible, [aria-expanded='true']) { outline: 1px solid #e2c68c; outline-offset: -3px; }
-.deck-build-card-mark { width: 58%; max-width: 42px; height: auto; stroke-width: 1.35; margin-bottom: 6px; }
+.deck-build-card-mark {
+  width: 58%;
+  max-width: 42px;
+  height: auto;
+  margin-bottom: 6px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
 .deck-roster-build .deck-deployment-name { font-size: clamp(10px, 1.2vw, 14px); }
 #cmdbar[data-battle-line] .deck-build-queue .hqueue {
   position: relative;

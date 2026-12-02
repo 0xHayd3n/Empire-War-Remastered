@@ -912,7 +912,7 @@ export class LandUI {
         F = 2 * CELL;
       if (fog && !this.seeAll) g.drawImage(fog, lo[0] / F, fog.height - 1 - hi[1] / F, spanX / F, spanY / F, 0, 0, W, H);
     }
-    if (prefs.radarGrid && R.landBackdrop) {
+    if (prefs.radarGrid && (chart || R.landBackdrop)) {
       g.globalAlpha = chart ? 0.28 : 1;
       g.drawImage(R.grid(W, H, R.landBackdrop), 0, 0);
       g.globalAlpha = 1;

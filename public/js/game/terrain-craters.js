@@ -295,11 +295,13 @@ export class TerrainCraters {
   /**
    * Publish concealed hits whose origin passes `testVisibleXY(x,y)` (all of them
    * when omitted). Returns how many were published. One batch, one revision.
+   * `onPublish` optionally receives each newly drawn crater after the batch.
    */
-  reveal(testVisibleXY) {
+  reveal(testVisibleXY, onPublish) {
     if (!this.ready) return 0;
     let published = 0,
       cells = 0;
+    const drawn = onPublish ? [] : null;
     for (const rec of this.craters) {
       if (!rec.concealed || (testVisibleXY && !testVisibleXY(rec.x, rec.y))) continue;
       const plan = this.#plan(rec);
@@ -313,8 +315,10 @@ export class TerrainCraters {
       }
       published++;
       cells += rec.quads.length;
+      drawn?.push(rec);
     }
     if (published) this.#change({ reason: 'reveal', published, cells });
+    if (drawn) for (const rec of drawn) onPublish(rec);
     return published;
   }
 

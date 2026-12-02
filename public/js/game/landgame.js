@@ -1245,7 +1245,11 @@ export class LandGame {
     const fx = (this.fx = new ParticleManager(scene, this.immersiveWeather.dustAir));
     this.shotLooks = new Shots(scene, fx, !!this.shooter);
     const decals = (this.decals = new Decals(world, scene));
-    if (this.scars) decals.heightAt = this.scars.visibleZ;
+    if (this.scars) {
+      decals.heightAt = this.scars.visibleZ;
+      // Crater hits re-seat the marks they open under, not just the soot.
+      this.scars.decals = decals;
+    }
     this.groundRain = new GroundRain();
     this.forestSky = new ForestWeather();
     const particle = name => {

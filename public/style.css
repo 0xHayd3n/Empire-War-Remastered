@@ -2046,6 +2046,12 @@ body:not(.original-hud) .heroframe {
 .cinematic #buildTag {
   display: none !important;
 }
+/* The direct-control sight sits on body, outside #hud, so a shot cannot hide it
+   through the rule above. Direct control stays available while a shot runs. */
+.cinematic .chase-reticle,
+.cinematic .chase-note {
+  display: none !important;
+}
 .cinematic #view canvas.overlay {
   display: none;
 }

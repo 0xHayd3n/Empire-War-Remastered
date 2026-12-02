@@ -1697,7 +1697,7 @@ export class Renderer {
     }
     if (!prefs.hullBlastLight && extraFxOn()) {
       const list = (this.blasts ||= []);
-      list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
+      list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), born: this.presentClock || 0 });
       if (list.length > 12) list.shift();
     }
     if (file && this.fxParticles.state(file) === 'ready') {
@@ -2001,6 +2001,9 @@ export class Renderer {
 
   render(world, dt, drawOverlay) {
     planetClock.value += dt;
+    // Presentation clock for world-space blast light: frozen while the battle is paused and
+    // scaled by the speed control, exactly like the particles and the blast field beside it.
+    this.presentClock = (this.presentClock || 0) + dt;
     if (this.cameraOverride) this.cameraOverride(dt);
     else {
       this.rig.apply(dt);
@@ -2085,12 +2088,12 @@ export class Renderer {
         }
       }
       if (this.blasts) {
-        const now = performance.now();
-        this.blasts = this.blasts.filter(b => now < b.until);
+        const clock = this.presentClock || 0;
+        this.blasts = this.blasts.filter(b => clock - b.born < SPACE_BOLT.blastTime);
         for (const b of this.blasts) {
           const r = b.r * zk;
           if (_frustum.intersectsSphere(_sphere.set(_boltAt.set(b.x, b.y, b.z), r)))
-            lit.add(b.x, b.y, b.z, r, 1, 0.7, 0.4, SPACE_BOLT.blastPower * ((b.until - now) / (SPACE_BOLT.blastTime * 1000)), 1, (cpos.distanceTo(_boltAt) * SPACE_BOLT.camK * 0.5) ** 2);
+            lit.add(b.x, b.y, b.z, r, 1, 0.7, 0.4, SPACE_BOLT.blastPower * Math.max(0, 1 - (clock - b.born) / SPACE_BOLT.blastTime), 1, (cpos.distanceTo(_boltAt) * SPACE_BOLT.camK * 0.5) ** 2);
         }
       }
     } else this.blasts = null;
@@ -2300,6 +2303,11 @@ export class Renderer {
           superLasers.push({ from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz), width: b.width, color: b.color, ...look });
           continue;
         }
+        // One thickness per fired shot. Re-rolling the jitter every render made a bolt
+        // pulse in thickness during its short life and kept a paused bolt flickering.
+        const jitter = (this.beamJitter ||= new WeakMap());
+        let widthK = jitter.get(b);
+        if (widthK === undefined) jitter.set(b, (widthK = 0.8 + Math.random() * 0.4));
         bolts.add(
           from.x,
           from.y,
@@ -2307,7 +2315,7 @@ export class Renderer {
           t.x,
           t.y,
           tz,
-          b.width * (0.8 + Math.random() * 0.4),
+          b.width * widthK,
           b.color[0],
           b.color[1],
           b.color[2]
@@ -2318,7 +2326,7 @@ export class Renderer {
     if (lit) lit.end();
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
-    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
+    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam, this.presentClock || 0);
     sp.end();
     heads.end();
     bolts.end();

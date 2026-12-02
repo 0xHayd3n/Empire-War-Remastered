@@ -2276,10 +2276,13 @@ export class LandGame {
     // The first WebGPU capture can submit an empty pass while the cube pipeline compiles.
     if (this.activeSky && !A.left && R.pendingPipelines?.().includes('land-atmosphere')) A.left = 1;
   }
-  weatherLightning(L, real) {
+  // Weather lightning is battle presentation, like the rain particles and the land
+  // lightning bolts beside it: advance it on the battle clock so a pause freezes the
+  // sky and slow motion slows the flashes instead of leaving them on wall time.
+  weatherLightning(L, seconds) {
     const s = (this.lightningNow ||= lightningState()),
       was = !!s.light,
-      light = stepLightning(s, L, real);
+      light = stepLightning(s, L, seconds);
     if (light) {
       const b = light.strength * prefs.stormFlash;
       if (this.bombardLit) lighting.fillColor2.value.setRGB(...lighting.fillColor2.value.toArray().map(c => c + b));
@@ -3857,7 +3860,7 @@ export class LandGame {
         this.wxNext = now.lo + Math.random() * (now.hi - now.lo);
       }
     }
-    this.weatherLightning(wx.lightning || 0, real);
+    this.weatherLightning(wx.lightning || 0, dt);
     const fieldPrefs=battlePrefs(gfx, !this.setup.attract);
     this.fx.breeze = fieldPrefs.sharedWind ? windVector(this.terrain.clouds,w.time,w.weather,this.fieldBreeze ||= new Float32Array(4)) : null;
     this.fx.wind = windDisturbances(w, dt, this.fx.wind || []);

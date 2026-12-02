@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import {
   availableSockets,
   battleClock,
+  commandPanelMode,
   rosterBalance,
   reserveInventory,
   rosterSocketCount
 } from '../public/js/game/battleline-deployment.js';
 
+assert.equal(commandPanelMode(false, false), 'idle');
+assert.equal(commandPanelMode(false, true), 'command');
+assert.equal(commandPanelMode(true, false), 'build');
+assert.equal(commandPanelMode(true, true), 'build');
 assert.equal(availableSockets(2, 3.99), 3);
 assert.equal(rosterSocketCount, 10);
 assert.deepEqual(rosterBalance(3, false), { vacancies: 7, left: 3, right: 4, spacer: 1, odd: true });

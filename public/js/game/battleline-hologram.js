@@ -39,10 +39,10 @@ export function mountBattleHologram(bar, rail, commands) {
   portrait.append(droid);
   transcript.append(incoming, advisor);
   feed.append(portrait, transcript);
-  bezel.append(stage);
   notices.append(feed, log);
+  bezel.append(stage, notices);
   commands.append(bezel);
-  roster.append(notices, subject);
+  roster.append(subject);
   rail.prepend(roster);
   const messages = doc.getElementById('messages');
   const events = new AbortController(),
@@ -140,9 +140,12 @@ export function mountBattleHologram(bar, rail, commands) {
     if (!active) return;
     refreshSubject(true);
     if (advice && now >= advice.until) advice = null;
-    const next = bar.info && !bar.info.classList.contains('hidden') && bar.tips?.alpha > 0 ? 'preview' : 'idle';
-    if (next !== signal) bezel.dataset.signal = signal = next;
     const comms = advice ? 'advisor' : messages?.childElementCount ? 'battle' : 'idle';
+    const preview = bar.info && !bar.info.classList.contains('hidden') && bar.tips?.alpha > 0;
+    const next = comms !== 'idle' ? 'transmission' : preview ? 'preview' : 'idle';
+    stage.hidden = next !== 'preview';
+    notices.hidden = next !== 'transmission';
+    if (next !== signal) bezel.dataset.signal = signal = next;
     if (notices.dataset.signal !== comms) notices.dataset.signal = comms;
     incoming.hidden = comms === 'idle';
     advisor.hidden = !advice;

@@ -59,7 +59,8 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         nativeLeaks: [...root.querySelectorAll('.deck-cards .hslot.build, .deck-cells .hscroll')].filter(n => n.checkVisibility()).length,
         fieldCards: root.querySelectorAll('.deck-roster-field').length,
         emitter: getComputedStyle(root.querySelector('.deck-projector-roster'), '::after').content,
-        banks: [...root.querySelectorAll('.deck-bank-label')].map(n => n.textContent),
+        banks: [...root.querySelectorAll('.deck-bank-label')].filter(n => n.checkVisibility()).map(n => n.textContent),
+        commandMode: root.dataset.deckCommandMode,
         population: rect('.deck-resource-readout[data-resource="population"]'),
         pause: document.querySelector('.game-pause-status')?.getBoundingClientRect().toJSON(),
         legend: !!document.querySelector('.space-overview-key')?.checkVisibility() };
@@ -114,7 +115,11 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     assert(wide.panelScroll === 'none' || await deck.locator('.deck-groups').evaluate(n => getComputedStyle(n).overflow === 'visible'), 'No command bank scrollbar');
     assert(wide.fieldCards > 0, 'Deployed units appear before selection');
     assert.notEqual(wide.emitter, 'none', 'The physical emitter remains mounted at rest');
-    assert.deepEqual(wide.banks, ['Orders', 'Utilities']);
+    assert.deepEqual(wide.banks, [], 'No Orders or Utilities titles when nothing is selected');
+    assert.equal(wide.commandMode, 'idle');
+    const orders = deck.locator('.deck-command-banks > .deck-order-grid');
+    const utils = deck.locator('.deck-command-banks > .deck-utility-grid');
+    assert(!await orders.isVisible() && !await utils.isVisible(), 'An empty selection exposes no command tiles');
     assert.equal(wide.idle, 'idle');
     assert.equal(wide.legend, false);
     assert.equal(wide.idleGlow, false);
@@ -149,6 +154,8 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     await frame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await heading.textContent(), chosen, 'Battlefield hover does not replace the selected subject');
     assert.equal(await subject.getAttribute('data-signal'), 'selection');
+    await deck.locator('xpath=self::*[@data-deck-command-mode="command"]').waitFor();
+    assert.deepEqual((await geometry()).banks, ['Orders', 'Utilities']);
     assert.equal(await deck.locator('.deck-projector-details').getAttribute('data-signal'), 'idle', 'Unit hover never fills the command preview');
     await page.screenshot({ path: join(out, 'selection.png') });
 
@@ -168,17 +175,27 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         `Special preview is directly above the command bank: ${JSON.stringify(preview)}`);
       assert.equal(await heading.textContent(), chosen, 'Ability preview leaves the selected subject alone');
       await page.screenshot({ path: join(out, 'support.png') });
+      await frame.evaluate(() => game.ui.bar.commandDeck.hologram.advice('Test transmission', 30, true));
+      const transmission = deck.locator('.deck-projector-details[data-signal="transmission"] .deck-projector-notices');
+      await transmission.waitFor();
+      assert.equal(await transmission.textContent().then(t => t.includes('Test transmission')), true);
+      assert(!await art.isVisible(), 'An incoming transmission takes precedence over the hovered command');
+      await frame.evaluate(() => game.ui.bar.commandDeck.hologram.update(performance.now() + 40000));
+      await art.waitFor();
     }
     const build = deck.getByRole('region', { name: 'Build', exact: true });
-    assert(await build.isVisible());
-    const orders = deck.locator('.deck-command-banks > .deck-order-grid');
-    const utils = deck.locator('.deck-command-banks > .deck-utility-grid');
+    const opener = deck.getByRole('button', { name: 'Build', exact: true });
+    assert(!await build.isVisible());
     for (const [bank, cols] of [[orders, 2], [utils, 4]])
       assert.equal(await bank.evaluate(n => getComputedStyle(n).gridTemplateColumns.split(' ').length), cols);
-    assert.equal(await deck.getByRole('button', { name: 'Build units', exact: true }).count(), 0, 'No Build/Orders mode switch');
+    await opener.click();
+    assert(await build.isVisible() && !await orders.isVisible() && !await utils.isVisible(), 'Build replaces the inactive command banks');
+    assert.deepEqual((await geometry()).banks, ['Upgrades', 'Units']);
+    const [upgradesBox, unitsBox] = await Promise.all(['Upgrades', 'Units'].map(name => build.getByRole('group', { name }).boundingBox()));
+    assert(upgradesBox.x + upgradesBox.width <= unitsBox.x, 'Upgrades left, Units right');
     const tile = build.locator('.deck-build-tile:not([data-research])').first();
     if (mode === 'space') {
-      assert(await tile.isVisible() && await orders.isVisible(), 'Build tiles and Orders appear together');
+      assert(await tile.isVisible(), 'The Build card exposes the native production choices');
       await tile.hover();
       const preview = deck.locator('.deck-projector-details #encyc:has(.deck-build-preview)');
       await preview.waitFor();
@@ -212,6 +229,8 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         assert(await frame.evaluate(() => !game.ui.placing), 'Esc cancels deployment');
       }
     }
+    await page.keyboard.press('Escape');
+    assert(!await build.isVisible() && await orders.isVisible(), 'Escape restores Orders for the existing selection');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.mouse.move(195, 145);
     await frame.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));

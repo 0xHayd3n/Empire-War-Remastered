@@ -24,25 +24,48 @@ export function reserveInventory(history, live) {
 
 const nameOf = type => db.t(type.str('Text_ID')) || type.name.replaceAll('_', ' ');
 
+export const commandPanelMode = (buildOpen, hasSelection) => buildOpen ? 'build' : hasSelection ? 'command' : 'idle';
+
 export function mountDeploymentBank(bar, host, cards) {
   const doc = host.ownerDocument, ui = bar.ui, hud = ui.game || bar.game;
   const el = (tag, cls, text = '') => Object.assign(doc.createElement(tag), { className: cls, textContent: text });
   const node = el('section', 'deck-build-section');
+  node.id = 'battle-line-build';
   node.setAttribute('aria-label', 'Build');
+  const opener = el('button', 'deck-roster-build');
+  opener.type = 'button';
+  opener.setAttribute('aria-controls', node.id);
+  opener.append(el('span', 'deck-build-card-mark', '＋'), el('span', 'deck-deployment-name', 'Build'));
+  opener.firstChild.setAttribute('aria-hidden', 'true');
+  opener.onkeydown = opener.onkeyup = e => {
+    if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+  };
+  opener.onclick = () => {
+    if (!enabled || locked()) return;
+    buildOpen = !buildOpen;
+    update(true);
+  };
   const header = el('header', 'deck-build-heading');
-  const title = el('strong', '', 'Build');
   const paging = el('span', 'deck-build-paging');
   const prev = el('button', '', '‹'), next = el('button', '', '›'), pageStatus = el('span', 'deck-build-page');
   prev.type = next.type = 'button';
   prev.setAttribute('aria-label', 'Previous build choices');
   next.setAttribute('aria-label', 'Next build choices');
   paging.append(prev, pageStatus, next);
-  header.append(title, paging);
+  header.append(paging);
   const hint = el('span', 'deck-build-hint');
-  const grid = el('div', 'deck-build-grid');
+  const columns = el('div', 'deck-build-columns');
+  const upgrades = el('div', 'deck-build-grid deck-build-upgrades');
+  const units = el('div', 'deck-build-grid deck-build-units');
+  upgrades.setAttribute('role', 'group');
+  upgrades.setAttribute('aria-label', 'Upgrades');
+  units.setAttribute('role', 'group');
+  units.setAttribute('aria-label', 'Units');
+  columns.append(upgrades, units);
   const queue = el('div', 'deck-build-queue');
-  node.append(header, hint, grid, queue);
-  host.before(node);
+  node.append(header, hint, columns, queue);
+  host.append(node);
+  cards.prepend(opener);
   const sockets = Array.from({ length: rosterSocketCount }, () => {
     const socket = el('span', 'deck-roster-socket');
     socket.setAttribute('aria-hidden', 'true');
@@ -50,7 +73,7 @@ export function mountDeploymentBank(bar, host, cards) {
     return socket;
   });
   const reserveTiles = new Map(), fieldTiles = new Map(), buildTiles = new Map(), queueHomes = new Map();
-  let enabled = false, currentBuilder, page = 0, lastCount, buildCursor = null, buildFocus = null;
+  let enabled = false, buildOpen = false, currentBuilder, page = 0, lastCount, buildCursor = null, buildFocus = null;
   const land = bar.game.land === true || hud.setup?.mode === 'land';
   const locked = () => hud.over || hud.controlsLocked || hud.menus?.open || hud.endScreen || hud.cine?.on || hud.tacticalCinematics?.on;
   const clear = (rows, active = new Set()) => {
@@ -88,8 +111,10 @@ export function mountDeploymentBank(bar, host, cards) {
       if (!tile) {
         tile = cardFace('deck-roster-field', u.type, u, e => {
           if (locked() || ui.placing || !owned(u)) return;
+          buildOpen = false;
           ui.select([u], e.shiftKey || e.ctrlKey);
           ui.hudTimer = 0;
+          update(true);
         });
         tile.name.textContent = nameOf(u.type);
         tile.button.title = `Select ${tile.name.textContent}`;
@@ -149,7 +174,8 @@ export function mountDeploymentBank(bar, host, cards) {
   }
   function updateBuild() {
     const list = shopChoices(), perPage = 6;
-    const pages = Math.max(1, Math.ceil(list.length / perPage));
+    const [research, recruits] = [list.filter(({ type }) => isUpgradeType(type)), list.filter(({ type }) => !isUpgradeType(type))];
+    const pages = Math.max(1, Math.ceil(Math.max(research.length, recruits.length) / perPage));
     page = Math.min(page, pages - 1);
     paging.hidden = pages <= 1;
     pageStatus.textContent = `${page + 1}/${pages}`;
@@ -158,14 +184,14 @@ export function mountDeploymentBank(bar, host, cards) {
     hint.hidden = !!list.length;
     hint.textContent = land ? 'Select a production building' : 'No production available';
     const show = new Set();
-    for (const choice of list.slice(page * perPage, (page + 1) * perPage)) {
+    for (const choice of [research, recruits].flatMap(group => group.slice(page * perPage, (page + 1) * perPage))) {
       const { type, builder } = choice;
       show.add(type);
       let tile = buildTiles.get(type);
       if (!tile) {
         tile = cardFace('deck-build-tile', type, null, e => {
           const { builder, type, index } = tile.choice;
-          if (!enabled || locked() || ui.placing || builder !== ui.builder() || bar.world.cantBuild(builder, type, bar.player)) return;
+          if (!enabled || !buildOpen || locked() || ui.placing || builder !== ui.builder() || bar.world.cantBuild(builder, type, bar.player)) return;
           bar.orderProduction(builder, type, e, builder === bar.menuPad() ? bar.comp('Build_' + index) || null : undefined);
         });
         tile.button.onpointerenter = () => (buildCursor = tile.button);
@@ -175,7 +201,7 @@ export function mountDeploymentBank(bar, host, cards) {
         tile.button.dataset.buildType = type.name;
         tile.button.toggleAttribute('data-research', isUpgradeType(type));
         tile.name.textContent = nameOf(type);
-        grid.append(tile.button);
+        (isUpgradeType(type) ? upgrades : units).append(tile.button);
         buildTiles.set(type, tile);
       }
       tile.choice = choice;
@@ -191,6 +217,15 @@ export function mountDeploymentBank(bar, host, cards) {
   }
   prev.onclick = () => { page--; updateBuild(); if (prev.disabled) next.focus(); };
   next.onclick = () => { page++; updateBuild(); if (next.disabled) prev.focus(); };
+  const escape = e => {
+    if (e.key !== 'Escape' || !enabled || !buildOpen || locked() || ui.placing || e.defaultPrevented) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    buildOpen = false;
+    update(true);
+    opener.focus({ preventScroll: true });
+  };
+  doc.defaultView.addEventListener('keydown', escape, true);
   for (const event of ['keydown', 'keyup']) node.addEventListener(event, e => {
     if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
   });
@@ -217,9 +252,15 @@ export function mountDeploymentBank(bar, host, cards) {
   }
   function update(on) {
     enabled = on;
-    node.hidden = !on;
+    if (!on) buildOpen = false;
+    const mode = commandPanelMode(buildOpen, !!ui.mine().length || ui.selection.some(u => u.isPad && !u.dead));
+    if (on) bar.root.dataset.deckCommandMode = mode;
+    else delete bar.root.dataset.deckCommandMode;
+    node.hidden = !on || mode !== 'build';
+    opener.hidden = !on;
+    opener.setAttribute('aria-expanded', String(on && buildOpen));
     placeResearch();
-    const total = updateField() + updateReserves() + bar.queueSlots.filter(n => n.hasAttribute('data-deck-queue') && !queueHomes.has(n)).length;
+    const total = Number(on) + updateField() + updateReserves() + bar.queueSlots.filter(n => n.hasAttribute('data-deck-queue') && !queueHomes.has(n)).length;
     const vacancies = Math.max(0, rosterSocketCount - total);
     for (let i = 0; i < sockets.length; i++) {
       sockets[i].hidden = !on || i >= vacancies;
@@ -227,20 +268,20 @@ export function mountDeploymentBank(bar, host, cards) {
     }
     if (lastCount === undefined && on) centerRoster();
     lastCount = on ? total : undefined;
-    if (on) updateBuild();
-    else {
+    if (on && buildOpen) updateBuild();
+    else if (!on) {
       clear(buildTiles);
       currentBuilder = null;
       page = 0;
     }
-    if (bar.padMenu) bar.padMenu.root.toggleAttribute('data-battleline-production', on && !!currentBuilder);
+    if (bar.padMenu) bar.padMenu.root.toggleAttribute('data-battleline-production', on);
   }
   return {
     update,
     centerRoster,
     tip() {
       const button = buildCursor || (buildFocus?.matches(':focus-visible') && buildFocus);
-      return button && [...buildTiles.values()].find(tile => tile.button === button)?.tip;
+      return buildOpen && button?.getClientRects().length ? [...buildTiles.values()].find(tile => tile.button === button)?.tip : null;
     },
     openReserves() {
       const first = reserveTiles.values().next().value?.button;
@@ -251,6 +292,8 @@ export function mountDeploymentBank(bar, host, cards) {
     },
     restore() {
       update(false);
+      doc.defaultView.removeEventListener('keydown', escape, true);
+      opener.remove();
       for (const slot of sockets) slot.remove();
       node.remove();
     }

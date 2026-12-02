@@ -322,9 +322,10 @@ export class CommandDeck {
         };
         const titles = document.createElement('div');
         titles.className = 'deck-command-titles';
-        for (const name of ['Orders', 'Utilities']) {
+        for (const name of ['Orders', 'Utilities', 'Upgrades', 'Units']) {
           const label = document.createElement('span');
           label.className = 'deck-bank-label';
+          label.dataset.bank = name.toLowerCase();
           label.setAttribute('aria-hidden', 'true');
           label.textContent = name;
           titles.append(label);

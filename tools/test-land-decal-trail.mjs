@@ -21,8 +21,21 @@ function harness() {
       )
     ]
   ]);
-  const tracks = new Map([[TEXTURE.replace('.tga', '').toUpperCase(), { segment: 6, rate: 10, texture: TEXTURE, width: 1, opacity: 0.8, bump: 0, from: 0.2, to: 2.4 }]]);
-  const terrain = { size: 8, width: 8, height: 8, water: null, heights: new Float32Array(64), layerIndex: new Uint8Array(64), layers: [{ texture: 'dirt' }] };
+  const tracks = new Map([
+    [
+      TEXTURE.replace('.tga', '').toUpperCase(),
+      { segment: 6, rate: 10, texture: TEXTURE, width: 1, opacity: 0.8, bump: 0, from: 0.2, to: 2.4 }
+    ]
+  ]);
+  const terrain = {
+    size: 8,
+    width: 8,
+    height: 8,
+    water: null,
+    heights: new Float32Array(64),
+    layerIndex: new Uint8Array(64),
+    layers: [{ texture: 'dirt' }]
+  };
   const world = { time: 0, terrain, wet: null, tables: { tracks, surface, animEvents: new Map() } };
   const stamps = [];
   // A real Decals instance owns textures; the trail itself only needs the world, its own

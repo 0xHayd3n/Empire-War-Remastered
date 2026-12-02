@@ -2282,6 +2282,11 @@ export class Renderer {
           superLasers.push({ from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz), width: b.width, color: b.color, ...look });
           continue;
         }
+        // One thickness per fired shot. Re-rolling the jitter every render made a bolt
+        // pulse in thickness during its short life and kept a paused bolt flickering.
+        const jitter = (this.beamJitter ||= new WeakMap());
+        let widthK = jitter.get(b);
+        if (widthK === undefined) jitter.set(b, (widthK = 0.8 + Math.random() * 0.4));
         bolts.add(
           from.x,
           from.y,
@@ -2289,7 +2294,7 @@ export class Renderer {
           t.x,
           t.y,
           tz,
-          b.width * (0.8 + Math.random() * 0.4),
+          b.width * widthK,
           b.color[0],
           b.color[1],
           b.color[2]

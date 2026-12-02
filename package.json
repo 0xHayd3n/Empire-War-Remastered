@@ -74,6 +74,7 @@
     "test:land-weather-lightning": "node tools/check-land-weather-lightning.cjs",
     "test:space-blast-light": "node tools/check-space-blast-light.cjs",
     "test:superlaser-beam": "node tools/check-superlaser-beam.cjs",
+    "test:space-bolt-width": "node tools/check-space-bolt-width.cjs",
     "test:ground-craters": "node --test tools/test-ground-impact.mjs tools/test-crater-ground.mjs tools/test-crater-gait.mjs tools/test-crater-field.mjs tools/test-terrain-craters.mjs tools/test-terrain-index-ranges.mjs && node tools/test-endor-relief.mjs && node tools/check-ground-craters.cjs",
     "test:physics-weapons": "node tools/check-weapon-contacts.cjs --divergence",
     "test:physics-workshop": "node tools/check-workshop-death-physics.cjs",

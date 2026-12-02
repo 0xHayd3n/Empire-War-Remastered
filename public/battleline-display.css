@@ -47,7 +47,7 @@
   text-shadow:
     0 1px 3px #04161e,
     0 0 5px #12272f;
-  font: 700 10px/1 var(--ui-font);
+  font: 700 calc(10px * var(--deck-map-scale, 1))/1 var(--ui-font);
 }
 .deck-radar-north::before,
 .deck-radar-north::after {
@@ -164,14 +164,18 @@
   display: none;
 }
 #cmdbar[data-battle-line] .deck-support:has(.hb:not([hidden])) {
+  --support-size: clamp(43px, var(--deck-fit-order, 54px), 64px);
   display: flex;
-  flex-direction: column;
-  align-items: end;
-  gap: 3px;
+  align-items: start;
+  gap: 4px;
   position: absolute;
-  transform-origin: top left;
+  inset: auto auto calc(100% + 4px) 0;
   pointer-events: none;
   z-index: 9;
+}
+#cmdbar[data-battle-line-wide] .deck-support:has(.hb:not([hidden])) {
+  flex-direction: column;
+  inset: 0 calc(100% + 6px) auto auto;
 }
 .deck-orbital-support {
   position: relative;
@@ -184,8 +188,8 @@
   place-items: center;
   position: relative;
   inset: auto !important;
-  width: 40px !important;
-  height: 36px !important;
+  width: var(--support-size) !important;
+  height: var(--support-size) !important;
   transform: none !important;
   padding: 0;
   color: #e1eef0;
@@ -195,7 +199,7 @@
   background: #1b2b35 !important;
   pointer-events: auto;
 }
-#cmdbar[data-battle-line] .deck-support .hb > :not(.deck-support-glyph, .hb-art-build, .deck-action-caption),
+#cmdbar[data-battle-line] .deck-support .hb > :not(.deck-support-glyph, .hb-art-build),
 #cmdbar[data-battle-line] .deck-support .hb::after {
   display: none;
 }
@@ -219,11 +223,9 @@
 #cmdbar[data-battle-line] .deck-support .hb > .deck-support-glyph {
   display: block;
   position: absolute;
-  top: 2px;
-  left: 50%;
-  translate: -50%;
-  width: 23px;
-  height: 23px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   color: #b8edf4;
   filter: drop-shadow(0 0 2px #74bad58a);
   pointer-events: none;
@@ -242,10 +244,6 @@
   stroke-width: 0.8;
   stroke-linecap: round;
 }
-#cmdbar[data-battle-line] .deck-support .deck-action-caption {
-  bottom: 3px;
-  font-size: 8.5px;
-}
 #cmdbar[data-battle-line] .deck-support .dis :is(.deck-support-glyph, .hb-art-icon) {
   opacity: 0.54;
 }
@@ -254,10 +252,10 @@
 }
 #cmdbar[data-battle-line] .deck-support [data-support-art='space'] > .hb-art-icon:not([hidden]) {
   display: block;
-  inset: 2px 3px 10px !important;
-  width: auto !important;
-  height: auto !important;
-  background-size: contain;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  background-size: cover;
   pointer-events: none;
 }
 #cmdbar[data-battle-line] .deck-orbital-support > .hbar {
@@ -296,7 +294,8 @@
   display: block;
   width: var(--deck-slope-label) !important;
   text-align: center !important;
-  line-height: 12px;
+  font-size: calc(10px * var(--deck-map-scale, 1));
+  line-height: 1.2;
   letter-spacing: 0.035em;
   text-transform: uppercase;
   white-space: nowrap;
@@ -497,8 +496,17 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
   bottom: auto;
   top: calc(100% + 2px);
 }
-.deck-projector-details[data-signal='idle'] > .deck-projector-stage {
-  visibility: hidden;
+.deck-projector[data-signal='idle'] > .deck-projector-stage,
+.deck-projector[data-signal='idle']::after {
+  display: none;
+}
+.deck-projector-support-art {
+  display: block;
+  width: clamp(42px, 16%, 64px);
+  aspect-ratio: 1;
+  margin: 0 auto 3px;
+  background: center / contain no-repeat;
+  color: #b8edf4;
 }
 .deck-projector-details::after {
   content: '';
@@ -516,16 +524,28 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
   top: -4px;
   bottom: auto;
 }
-#cmdbar[data-battle-line] .shared-command-context > .deck-projector-notices {
+#cmdbar[data-battle-line] .shared-command-context > .deck-projector-roster:not([hidden]) {
   position: absolute;
   bottom: calc(100% - var(--deck-arc-clearance) + 2px);
   left: 50%;
   translate: -50%;
-  width: var(--deck-signal-width, 100%);
+  width: min(100%, var(--deck-signal-width, 100%));
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  gap: 4px;
+  pointer-events: none;
   z-index: 1;
 }
-.deck-projector-notices:not([data-signal='idle']) .deck-projector-idle {
-  display: none;
+.deck-projector-subject {
+  --projector-source: 50%;
+  max-width: 440px;
+}
+.deck-projector-subject[data-signal='preview'] {
+  pointer-events: none;
+}
+.deck-projector-subject[data-signal='preview'] > .deck-projector-stage {
+  pointer-events: none;
 }
 .deck-projector-notices .deck-projector-stage {
   --projector-source: 50%;
@@ -535,10 +555,6 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
   min-height: 24px;
   box-sizing: border-box;
   padding: 4px 8px 8px;
-}
-.deck-projector-notices[data-signal='idle'] .deck-projector-stage {
-  min-height: 36px;
-  padding-block: 0;
 }
 .deck-projector-notices::after {
   content: '';
@@ -697,6 +713,8 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
 #cmdbar[data-battle-line] .shared-command-deck > .deck-groups {
   gap: 2px;
   padding: 0;
+  overflow-x: hidden;
+  scrollbar-width: none;
 }
 .deck-projector {
   position: relative;
@@ -711,6 +729,7 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
 .deck-projector-stage {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 36px;
   isolation: isolate;
 }
@@ -740,25 +759,7 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
 .deck-projector-stage > * {
   grid-area: 1 / 1;
 }
-.deck-projector-idle {
-  align-self: center;
-  justify-self: center;
-  width: 30px;
-  height: 16px;
-  background: repeating-linear-gradient(90deg, #71959f 0 2px, transparent 2px 5px);
-  mask: radial-gradient(ellipse, black 49%, transparent 53%);
-  opacity: 0.55;
-}
-.deck-projector:not([data-signal='idle']) .deck-projector-idle {
-  visibility: hidden;
-}
-.deck-projector[data-signal='idle'] .deck-projector-idle {
-  animation: projector-idle 0.35s ease-out;
-}
-#cmdbar .deck-projector:not([data-signal='selection']) .deck-selection-profile {
-  display: none;
-}
-#cmdbar .deck-projector[data-signal='selection'] .deck-selection-profile {
+#cmdbar .deck-projector .deck-selection-profile:not([hidden]) {
   width: 100%;
   grid-template-columns: minmax(43px, 32%) minmax(0, 1fr);
   align-items: center;
@@ -767,6 +768,9 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
   padding: 4px 8px;
   box-sizing: border-box;
   animation: projector-in 0.24s ease-out;
+}
+#cmdbar .deck-projector-subject[data-signal='preview'] .deck-selection-profile {
+  pointer-events: none;
 }
 .deck-projector .deck-holo-figure {
   position: relative;
@@ -814,7 +818,9 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
 #cmdbar .deck-projector #encyc {
   display: none;
   position: relative;
-  inset: auto;
+  /* The native HUD still computes its own viewport offsets on resize. */
+  inset: auto !important;
+  transform: none !important;
   width: 100%;
   max-height: min(23vh, 168px);
   overflow: auto;
@@ -825,6 +831,8 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
   pointer-events: auto;
   color: inherit;
   z-index: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font: 400 13px/1.25 var(--ui-font);
 }
 #cmdbar .deck-projector[data-signal='preview'] #encyc:not(.hidden) {
@@ -925,21 +933,8 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
     opacity: 1;
   }
 }
-@keyframes projector-idle {
-  0%,
-  45% {
-    opacity: 0.06;
-  }
-  24%,
-  70% {
-    opacity: 0.4;
-  }
-  100% {
-    opacity: 0.55;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  #cmdbar .deck-projector :is(.deck-projector-idle, .deck-projector-advisor, .deck-selection-profile) {
+  #cmdbar .deck-projector :is(.deck-projector-advisor, .deck-selection-profile) {
     animation: none;
   }
 }
@@ -998,7 +993,7 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
   min-width: 0;
   gap: 0;
   overflow-x: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   overflow-anchor: none;
   overflow-y: hidden;
   padding: var(--deck-arc-clearance) 0 var(--deck-foot);
@@ -1271,20 +1266,20 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
   width: max-content;
   justify-content: center;
   margin: 0;
-  padding: 1px 9px 2px;
-  gap: 3px;
+  gap: 5px;
   flex: none;
-  font-size: 11px;
-  background: linear-gradient(#324e5b 1px, #15242e 1px);
-  clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 100%, 0 100%);
+  font-size: clamp(15px, 2.5vh, 22px);
+  padding: 2px 18px 3px;
+  background: linear-gradient(#4f7080 1px, #15242e 1px);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 100%, 11px 100%);
 }
 .deck-resource-readout .deck-resource-glyph {
   width: 14px;
   height: 14px;
 }
 .deck-resource-readout[data-resource='population'] .deck-resource-glyph {
-  width: 12px;
-  height: 12px;
+  width: 0.85em;
+  height: 0.85em;
 }
 .deck-selection-summary {
   display: -webkit-box;
@@ -1306,8 +1301,9 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
   display: none;
 }
 #padmenu[data-battleline-production],
-#cmdbar[data-production-picker] .deck-cards .hslot.build,
-#cmdbar[data-production-picker] .deck-cells .hscroll {
+#cmdbar[data-battle-line] .deck-cards .hslot.build,
+#cmdbar[data-battle-line] .deck-cells .hscroll,
+body:has(#cmdbar[data-battle-line]) .space-overview-key {
   display: none !important;
 }
 #cmdbar[data-battle-line] .deck-command-banks[data-deployment-open] {
@@ -1316,13 +1312,21 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
 #cmdbar[data-battle-line] .deck-command-banks[data-deployment-open] > :is(.deck-utility-grid, .deck-order-grid) {
   display: none;
 }
-.deck-deployment-heading {
-  margin-bottom: 4px;
+#cmdbar[data-battle-line] .deck-deployment:not([hidden]) {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  align-items: start;
+  justify-content: center;
+  gap: 6px;
+}
+#cmdbar[data-battle-line] .deck-deployment-heading > * {
+  grid-column: 1 / -1;
+  align-self: stretch;
   color: var(--brief-title);
+}
+.deck-deployment-heading > strong {
+  padding: 3px;
+  font-size: clamp(9px, 1vw, 13px);
+  overflow-wrap: anywhere;
 }
 .deck-deployment-back {
   background: #152430;
@@ -1332,12 +1336,11 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
   font: inherit;
   cursor: pointer;
 }
-.deck-deployment-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(43px, 1fr));
-  gap: 3px;
-  max-height: min(32vh, 230px);
-  overflow: auto;
+#cmdbar[data-battle-line] .deck-deployment-grid {
+  grid-auto-rows: var(--order-tile);
+  max-height: calc(3 * var(--order-tile) + 2 * var(--tile-gap));
+  overflow: hidden auto;
+  scrollbar-width: none;
   overscroll-behavior: contain;
 }
 .deck-deployment-tile {

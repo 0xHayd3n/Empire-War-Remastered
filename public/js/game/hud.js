@@ -1660,8 +1660,10 @@ export class CommandBar {
         ? { id: h, key: h.type.name + (h.flagship ? '|flagship' : ''), show: () => this.showInfo(h.type, { flagship: !!h.flagship }) }
         : null;
     }
-    const target = this.tipTarget || this.commandDeck?.hologram?.controlTip() || this.hoverTip;
-    if (target || !hinting) this.tips.hover(target);
+    const hologram = this.commandDeck?.hologram;
+    const target = this.tipTarget || hologram?.controlTip() || (!hologram?.active && this.hoverTip);
+    if (hologram?.active && !target && this.tips.popup) this.tips.destroy();
+    else if (target || !hinting) this.tips.hover(target);
   }
 
   weaponOf() {

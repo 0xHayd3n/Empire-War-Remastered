@@ -26,8 +26,9 @@ for (const [action, scene] of Object.entries(actionScenes)) {
   assert.equal((decodeURIComponent(actionImage(action)).match(/<path /g) || []).length, 3);
 }
 assert.equal(hologramSignal({ selected: true }), 'selection');
-assert.equal(hologramSignal({ selected: true, preview: true, advice: true }), 'preview');
-assert.equal(hologramSignal({ selected: true, preview: true, advice: true, urgent: true }), 'preview');
+assert.equal(hologramSignal({ preview: true }), 'preview');
+assert.equal(hologramSignal({ selected: true, preview: true, advice: true }), 'selection');
+assert.equal(hologramSignal({ selected: true, preview: true, advice: true, urgent: true }), 'selection');
 assert.equal(hologramSignal({ selected: true, urgent: true }), 'selection');
 const goal = { id: 'hold', text: 'Hold (1/2)', state: 0, serial: 1, flag: false };
 const event = { type: 'STORY_OBJECTIVE_TIMEOUT', params: ['30', 'hold'], active: true, elapsedFrom: 10 };

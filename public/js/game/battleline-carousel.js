@@ -143,6 +143,15 @@ export function mountRosterCarousel(cards) {
     });
   }
 
+  // Keep overflow reachable with a normal mouse now that the browser
+  // scrollbar is hidden. Trackpad horizontal scrolling and tab focus stay native.
+  function scrollRoster(e) {
+    if (e.ctrlKey || e.shiftKey || e.deltaX || !e.deltaY || cards.scrollWidth <= cards.clientWidth ||
+        e.target.closest?.('.deck-ship-picker')) return;
+    e.preventDefault();
+    cards.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? cards.clientWidth : 1);
+  }
+  cards.addEventListener('wheel', scrollRoster, { passive: false });
   cards.addEventListener('scroll', refresh, { passive: true });
   refresh();
 
@@ -152,6 +161,7 @@ export function mountRosterCarousel(cards) {
       if (restored) return;
       restored = true;
       cards.removeEventListener('scroll', refresh);
+      cards.removeEventListener('wheel', scrollRoster);
       if (frame) cancel(frame);
       frame = 0;
       for (const el of [...poses.keys()]) clear(el);

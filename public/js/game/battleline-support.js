@@ -1,5 +1,4 @@
 import { lineGlyph } from './battleline-actions.js';
-import { tileCaption } from './battleline-orders.js';
 
 // Original tiny scene illustrations: a ship and beam, a bomber pass, and a
 // generic planetary-defense shot. The native space weapon may supply its own art.
@@ -28,15 +27,15 @@ const supportCopy = {
 export function markSupport(node, kind) {
   const [caption, help] = supportCopy[kind];
   const glyph = lineGlyph(node, 'deck-support-glyph', supportScenes[kind]);
-  const label = tileCaption(node, caption);
   node.dataset.supportArt = kind;
   node.dataset.deckCommandHelp = help;
-  node.append(glyph, label);
+  if (!node.title && !node.dataset.swrTip) node.dataset.deckCommandName = caption;
+  node.append(glyph);
   return () => {
     delete node.dataset.supportArt;
     delete node.dataset.deckCommandHelp;
+    delete node.dataset.deckCommandName;
     glyph.remove();
-    label.remove();
   };
 }
 

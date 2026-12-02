@@ -28,12 +28,12 @@ export function mountDeploymentBank(bar, host, orders, cards) {
   const el = (tag, cls, text = '') => Object.assign(doc.createElement(tag), { className: cls, textContent: text });
   const node = el('section', 'deck-deployment');
   node.hidden = true;
-  const header = el('header', 'deck-deployment-heading'),
+  const header = el('header', 'deck-deployment-heading deck-utility-grid'),
     label = el('strong', ''),
     back = el('button', 'deck-deployment-back', 'Orders'),
-    grid = el('div', 'deck-deployment-grid');
+    grid = el('div', 'deck-deployment-grid deck-order-grid');
   back.type = 'button';
-  header.append(label, back);
+  header.append(back, label);
   node.append(header, grid);
   orders.after(node);
   node.id = 'deck-deployment-bank';
@@ -44,6 +44,7 @@ export function mountDeploymentBank(bar, host, orders, cards) {
   reopen.onclick = () => {
     if (!enabled || locked()) return;
     dismissedBuilder = null;
+    openFallback = true;
     update(true);
     if (mode === 'production') back.focus({ preventScroll: true });
   };
@@ -80,9 +81,11 @@ export function mountDeploymentBank(bar, host, orders, cards) {
     controls = new Map(),
     readyTiles = new Map();
   let reserveOpen = false,
+    openFallback = false,
     enabled = false,
     dismissedBuilder,
     currentBuilder,
+    lastSelection,
     mode,
     previous,
     lastArrangement;
@@ -168,7 +171,7 @@ export function mountDeploymentBank(bar, host, orders, cards) {
   }
   function close(restoreFocus = false) {
     if (mode === 'production') dismissedBuilder = currentBuilder;
-    reserveOpen = false;
+    openFallback = reserveOpen = false;
     update(enabled);
     if (restoreFocus) {
       if (!reopen.hidden) reopen.focus({ preventScroll: true });
@@ -244,7 +247,7 @@ export function mountDeploymentBank(bar, host, orders, cards) {
   }
   function update(on) {
     enabled = on;
-    if (!on) reserveOpen = false;
+    if (!on) openFallback = reserveOpen = false;
     const reserves = rowsForReserve();
     const motion = on && lastArrangement && !doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const capacity = room(),
@@ -309,15 +312,19 @@ export function mountDeploymentBank(bar, host, orders, cards) {
           };
         }
     }
-    const b = on && bar.barMode === 'build' && bar.ui.selection.length === 1 ? bar.ui.builder() : null;
-    if (b !== currentBuilder) {
+    const selected = bar.ui.selection.length === 1 ? bar.ui.selection[0] : null;
+    const b = on && bar.barMode === 'build' ? bar.ui.builder() : null;
+    if (b !== currentBuilder || selected !== lastSelection) {
       currentBuilder = b;
+      lastSelection = selected;
       dismissedBuilder = null;
+      openFallback = false;
     }
-    const build = b && b !== dismissedBuilder ? bar.listedBuildOptions(b) : [];
+    const options = b ? bar.listedBuildOptions(b) : [];
+    const build = b !== dismissedBuilder && (selected || openFallback) ? options : [];
     mode = !on || locked() || bar.ui.placing ? null : reserveOpen ? 'reserve' : build.length ? 'production' : null;
     node.hidden = !mode;
-    reopen.hidden = !on || !b || b !== dismissedBuilder || !!mode || !!locked() || !!bar.ui.placing;
+    reopen.hidden = !options.length || !!mode || !!locked() || !!bar.ui.placing;
     host.toggleAttribute('data-deployment-open', !!mode);
     bar.root.toggleAttribute('data-production-picker', on && !!b && (build.length > 0 || b === dismissedBuilder));
     if (bar.padMenu)

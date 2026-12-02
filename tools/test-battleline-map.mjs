@@ -16,6 +16,11 @@ assert.equal(battleLineMapName(db, workshop, 'Kuat Station'), 'Kuat Station');
 assert.equal(battleLineMapName(db, workshop, ' '), 'Kuat Repair Yards');
 assert.equal(battleLineMapName(db, { setup: workshop.setup }), 'KUAT');
 
+const normalBezel = diamondBezel(240, true), largerBezel = diamondBezel(360, true, 1.5);
+assert.deepEqual(largerBezel.paths, normalBezel.paths);
+for (const part of ['gutter', 'lift', 'cell', 'thickness', 'play', 'speed', 'captionLength', 'left', 'right'])
+  assert.equal(largerBezel[part], normalBezel[part] * 1.5, `${part} scales with the map`);
+
 const Q = Math.SQRT1_2;
 const near = (a, b) => assert(Math.abs(a - b) < 1e-10, `${a} vs ${b}`);
 for (const size of [124, 156, 260]) {

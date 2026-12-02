@@ -301,6 +301,7 @@ export class CommandDeck {
         this.hologram = mountBattleHologram(this.bar, this.context.strip, panel);
         this.carousel = mountRosterCarousel(this.context.cards);
         this.supportRack = toolbar('deck-support', 'Battle support abilities');
+        summary.after(this.supportRack);
         this.objectives = mountBattleObjectives(this.bar);
         const clock = (this.clock = document.createElement('div'));
         clock.className = 'deck-battle-clock';
@@ -341,7 +342,7 @@ export class CommandDeck {
         this.fitStack = new ResizeObserver(() => this.stackCommands());
         this.fitStack.observe(this.context.strip);
         this.fitStack.observe(this.quickRail);
-        this.fitStack.observe(this.hologram.notices);
+        this.fitStack.observe(this.hologram.roster);
       }
       this.itemStyle = document.createElement('style');
       this.bar.root.ownerDocument.head.append(this.itemStyle);
@@ -366,7 +367,7 @@ export class CommandDeck {
     }
     if (this.positionPicker && !flat) this.positionPicker.open = false;
     this.hologram?.enable(flat);
-    if (this.selectionProfile) (flat ? this.hologram.stage : this.panel.querySelector('.deck-groups')).prepend(this.selectionProfile.node);
+    if (this.selectionProfile) (flat ? this.hologram.subjectStage : this.panel.querySelector('.deck-groups')).prepend(this.selectionProfile.node);
     if (this.quickRail) this.quickRail.hidden = !flat;
     this.objectives?.update(flat);
     this.widgets.update(layout);
@@ -401,7 +402,8 @@ export class CommandDeck {
   refreshSelection() {
     const line = this.layout.composition === 'battleline';
     this.context?.placeRosterGroups?.(line);
-    this.selectionProfile?.update(line);
+    if (line) this.hologram?.refreshSubject();
+    else this.selectionProfile?.update(false);
     this.deployment?.update(line);
     this.carousel?.refresh();
   }
@@ -484,8 +486,8 @@ export class CommandDeck {
     if (this.quickRail) this.quickRail.style.bottom = (base + 3) / scale + 'px';
     if (this.layout.dock !== 'bottom' || this.wideBattleLine) return;
     // A narrow screen uses the roster's column for both tools and commands.
-    const notices = this.hologram?.notices;
-    const signalTop = notices && !notices.hidden ? notices.ownerDocument.defaultView.innerHeight - notices.getBoundingClientRect().top : 0;
+    const roster = this.hologram?.roster;
+    const signalTop = roster && !roster.hidden ? roster.ownerDocument.defaultView.innerHeight - roster.getBoundingClientRect().top : 0;
     this.panel.style.bottom =
       (Math.max(base + (quickHeight ? quickHeight + 3 : 0), signalTop) + (quickHeight || signalTop ? 4 : 0)) / scale + 'px';
   }
@@ -509,11 +511,11 @@ export class CommandDeck {
     root.toggleAttribute('data-diamond-radar', diamond);
     const nativeWidth = radar ? radar.w * s : 0,
       nativeHeight = radar ? radar.h * s : 0;
-    const mapWidth = diamond
-      ? Math.min(252, Math.max(144, Math.max(nativeWidth, nativeHeight) + 58), innerWidth * 0.33, innerHeight * 0.42)
-      : nativeWidth;
+    const baseMap = Math.min(252, Math.max(144, Math.max(nativeWidth, nativeHeight) + 58), innerWidth * 0.33, innerHeight * 0.42);
+    const mapScale = diamond ? Math.max(0.5, Math.min(1.5, (innerWidth * 0.36 - 10) / baseMap, innerHeight * 0.43 / baseMap)) : 1;
+    const mapWidth = diamond ? baseMap * mapScale : nativeWidth;
     const mapHeight = diamond ? mapWidth : nativeHeight;
-    const bezel = diamond ? diamondBezel(mapHeight, this.mode === 'space') : null;
+    const bezel = diamond ? diamondBezel(mapHeight, this.mode === 'space', mapScale) : null;
     const mapPad = bezel?.gutter ?? 6;
     const chromeWidth = mapWidth + 2 * mapPad;
     const mapLift = bezel?.lift ?? 0;
@@ -554,7 +556,8 @@ export class CommandDeck {
       this.radarFrame.style.setProperty('--map-gutter', mapPad + 'px');
       this.radarFrame.style.setProperty('--deck-slope-label', bezel.captionLength + 'px');
       this.radarFrame.style.setProperty('--deck-caption-offset', bezel.captionOffset + 'px');
-      this.radarBezel.setAttribute('viewBox', `0 0 ${chromeWidth} ${frameHeight}`);
+      this.radarFrame.style.setProperty('--deck-map-scale', mapScale);
+      this.radarBezel.setAttribute('viewBox', `0 0 ${chromeWidth / mapScale} ${frameHeight / mapScale}`);
       for (const [layer, path] of this.bezelPaths) path.setAttribute('d', bezel.paths[layer]);
       for (const [key, value] of Object.entries({
         'rail-left-y': bezel.leftY,
@@ -571,11 +574,6 @@ export class CommandDeck {
     if (battleLine && this.cornerControls) {
       const topEdge = (root.clientHeight || 330) - (innerHeight - edge) / s + 'px';
       Object.assign(this.cornerControls.style, { top: topEdge, left: edge / s + 'px', transform });
-      Object.assign(this.supportRack.style, {
-        top: (root.clientHeight || 330) - (innerHeight - 64) / s + 'px',
-        left: (innerWidth - edge) / s + 'px',
-        transform: `${transform} translateX(-100%)`
-      });
       const trackerTop = (root.clientHeight || 330) - (innerHeight - edge - 46) / s + 'px';
       Object.assign(this.objectives.node.style, { top: trackerTop, left: edge / s + 'px', transform });
       Object.assign(this.clock.style, { top: topEdge, left: innerWidth / 2 / s + 'px', transform: `${transform} translateX(-50%)` });
@@ -633,16 +631,17 @@ export class CommandDeck {
     }
     const wide = (this.wideBattleLine = battleLine && bottom && strip === 'adjacent' && framed && !mapOnRight && hi - lo >= 690);
     const room = bottom ? hi - lo : innerWidth - 2 * edge - (opposite ? mapWidth + edge : 0);
-    const width = Math.max(1, Math.min(battleLine ? 244 : bottom ? 456 : 340, room));
+    const width = Math.max(1, Math.min(battleLine ? 384 : bottom ? 456 : 340, room));
     if (battleLine) {
       // Four utility rows and three order rows occupy the same physical height.
       // Width budget includes the panel padding, inter-bank gap and tile seams.
-      const orders = Math.min(39, Math.max(16, Math.floor((width - 27) / 5.5)));
+      const orders = Math.min(63, Math.max(12, Math.floor((width - 31) / 5.5)));
       const utility = (3 * orders - 3) / 4;
       this.panel.style.setProperty('--deck-fit-utility', utility + 'px');
       this.panel.style.setProperty('--deck-fit-order', orders + 'px');
     }
-    const stripWidth = wide ? room - width : Math.max(1, Math.min(bottom && strip === 'adjacent' ? 456 : 600, hi - lo));
+    const supportRoom = this.supportRack?.querySelector('.hb:not([hidden])') ? 72 : 0;
+    const stripWidth = wide ? room - width - supportRoom : Math.max(1, Math.min(bottom && strip === 'adjacent' ? 456 : 600, hi - lo));
     const stripX = strip === 'left' || (strip === 'adjacent' && adjacentOnLeft) ? lo : hi - stripWidth;
     const x = wide
       ? hi - width
@@ -663,7 +662,7 @@ export class CommandDeck {
       bottom: wide ? edge / s + 'px' : 'auto',
       transform
     });
-    const bayEdge = battleLine ? edge + 12 : edge;
+    const bayEdge = battleLine ? edge + 28 : edge;
     const centered = battleLine && bottom && framed && strip === 'adjacent';
     const fitWidth = centered && !wide ? Math.min(width, stripWidth) : stripWidth;
     const bayX = !centered ? stripX : wide ? stripX + stripWidth / 2 : x + width / 2;

@@ -43,7 +43,8 @@ export function fitRadarInDiamond(size, spanX, spanY) {
 
 // Fit each recessed insert in local slope coordinates. Only the thin rim is
 // continuous; the chart and its input plane never stretch to fit the chrome.
-export function diamondBezel(size, planner = false) {
+export function diamondBezel(size, planner = false, scale = 1) {
+  size /= scale;
   const blend = Math.max(0, Math.min(1, (size - 130) / 110));
   const fit = Math.min(1, size / 128);
   const lerp = (a, b) => a + (b - a) * blend;
@@ -106,19 +107,19 @@ export function diamondBezel(size, planner = false) {
   const path = pts => 'M' + pts.map(([x, y]) => `${x + half + gutter} ${y + half}`).join('L') + 'Z';
   return {
     paths: Object.fromEntries(Object.entries(layers).map(([name, pts]) => [name, path(pts)])),
-    gutter,
-    lift,
-    rim,
-    captionOffset,
-    captionLength: 2 * (captionTip - captionCut) - 4,
-    leftY: leftAt[1] + half,
-    rightY: rightAt[1] + half,
-    left: leftAt[0] + half + gutter,
-    right: rightAt[0] + half + gutter,
-    cell,
-    thickness,
-    play,
-    speed
+    gutter: gutter * scale,
+    lift: lift * scale,
+    rim: rim * scale,
+    captionOffset: captionOffset * scale,
+    captionLength: (2 * (captionTip - captionCut) - 4) * scale,
+    leftY: (leftAt[1] + half) * scale,
+    rightY: (rightAt[1] + half) * scale,
+    left: (leftAt[0] + half + gutter) * scale,
+    right: (rightAt[0] + half + gutter) * scale,
+    cell: cell * scale,
+    thickness: thickness * scale,
+    play: play * scale,
+    speed: speed * scale
   };
 }
 

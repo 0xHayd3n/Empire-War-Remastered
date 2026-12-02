@@ -3,20 +3,23 @@ import { iconUrl } from '../icons.js';
 // Owns only what the projector displays. The live tooltip renderer, advisor,
 // unit portraits and selection still belong to the tactical command bar.
 export function hologramSignal({ selected, preview }) {
-  return preview ? 'preview' : selected ? 'selection' : 'idle';
+  return selected ? 'selection' : preview ? 'preview' : 'idle';
 }
 
 export function mountBattleHologram(bar, rail, commands) {
   const doc = rail.ownerDocument;
   const make = (tag, cls) => Object.assign(doc.createElement(tag), { className: cls });
   const bezel = make('section', 'deck-projector deck-projector-details');
-  bezel.setAttribute('aria-label', 'Unit details hologram');
+  bezel.setAttribute('aria-label', 'Command preview hologram');
+  const roster = make('div', 'deck-projector-roster');
+  const subject = make('section', 'deck-projector deck-projector-subject');
+  subject.setAttribute('aria-label', 'Unit details hologram');
   const notices = make('section', 'deck-projector deck-projector-notices');
   notices.setAttribute('aria-label', 'Battle communications');
   const stage = make('div', 'deck-projector-stage'),
+    subjectStage = make('div', 'deck-projector-stage'),
     feed = make('div', 'deck-projector-stage');
-  const reticle = make('span', 'deck-projector-idle');
-  reticle.setAttribute('aria-hidden', 'true');
+  subject.append(subjectStage);
   const advisor = make('div', 'deck-projector-advisor'),
     copy = make('p', 'deck-projector-copy');
   const log = make('button', 'deck-projector-log');
@@ -35,11 +38,12 @@ export function mountBattleHologram(bar, rail, commands) {
   portrait.setAttribute('aria-hidden', 'true');
   portrait.append(droid);
   transcript.append(incoming, advisor);
-  feed.append(reticle, portrait, transcript);
+  feed.append(portrait, transcript);
   bezel.append(stage);
   notices.append(feed, log);
   commands.append(bezel);
-  rail.prepend(notices);
+  roster.append(notices, subject);
+  rail.prepend(roster);
   const messages = doc.getElementById('messages');
   const events = new AbortController(),
     opts = { signal: events.signal };
@@ -63,8 +67,7 @@ export function mountBattleHologram(bar, rail, commands) {
     if (!active) return null;
     const node = hovered || (focused?.matches(':focus-visible, :has(:focus-visible)') && focused);
     if (!node || !bar.root.contains(node) || !node.getClientRects().length) return null;
-    const text =
-      node.dataset.deckCommandName || node.title || node.dataset.swrTip || node.getAttribute('aria-label') || node.dataset.deckLabel;
+    const text = node.dataset.deckCommandName || node.title || node.dataset.swrTip || node.getAttribute('aria-label') || node.dataset.deckLabel;
     if (!text) return null;
     const warning = node.dataset.component === 'B_RETREAT' ? bar.game.retreatWarning?.() : '';
     const help = warning || node.dataset.deckCommandHelp;
@@ -80,6 +83,20 @@ export function mountBattleHologram(bar, rail, commands) {
           bar.infoKey = 'control|' + key;
           bar.infoPinned = false;
           box.replaceChildren(heading);
+          if (node.dataset.supportArt) {
+            const art = node.querySelector('.deck-support-glyph')?.cloneNode(true);
+            const mounted = node.querySelector('.hb-art-icon:not([hidden])');
+            const image = mounted && getComputedStyle(mounted).backgroundImage;
+            if (image && image !== 'none' && node.dataset.supportArt === 'space') {
+              const face = make('span', 'deck-projector-support-art');
+              face.style.backgroundImage = image;
+              face.setAttribute('aria-hidden', 'true');
+              heading.before(face);
+            } else if (art) {
+              art.classList.add('deck-projector-support-art');
+              heading.before(art);
+            }
+          }
           if (help && help !== text) {
             const details = make('p', warning ? 'deck-projector-control-help deck-retreat-warning' : 'deck-projector-control-help');
             details.textContent = help;
@@ -111,15 +128,19 @@ export function mountBattleHologram(bar, rail, commands) {
       home = messageHome = null;
       if (advice && performance.now() < advice.until) bar.showHint(advice.text, (advice.until - performance.now()) / 1000);
     }
-    bezel.hidden = notices.hidden = !on;
+    bezel.hidden = roster.hidden = !on;
+  }
+  function refreshSubject(onlyChanged = false) {
+    const profile = bar.commandDeck?.selectionProfile;
+    if (!active || !profile) return;
+    const state = profile.update(true, bar.ui?.hover, onlyChanged);
+    if (subject.dataset.signal !== state) subject.dataset.signal = state;
   }
   function update(now = performance.now()) {
     if (!active) return;
+    refreshSubject(true);
     if (advice && now >= advice.until) advice = null;
-    const next = hologramSignal({
-      selected: bar.ui?.selection?.some(u => !u.dead && u.type),
-      preview: bar.info && !bar.info.classList.contains('hidden')
-    });
+    const next = bar.info && !bar.info.classList.contains('hidden') && bar.tips?.alpha > 0 ? 'preview' : 'idle';
     if (next !== signal) bezel.dataset.signal = signal = next;
     const comms = advice ? 'advisor' : messages?.childElementCount ? 'battle' : 'idle';
     if (notices.dataset.signal !== comms) notices.dataset.signal = comms;
@@ -136,11 +157,14 @@ export function mountBattleHologram(bar, rail, commands) {
     log.hidden = !bar.game.advisor?.openLog;
   }
   return {
-    stage,
+    subject,
+    subjectStage,
     bezel,
+    roster,
     notices,
     enable,
     update,
+    refreshSubject,
     controlTip,
     get active() {
       return active;
@@ -155,7 +179,7 @@ export function mountBattleHologram(bar, rail, commands) {
       enable(false);
       events.abort();
       bezel.remove();
-      notices.remove();
+      roster.remove();
     }
   };
 }

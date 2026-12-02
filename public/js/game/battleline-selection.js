@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { portraitClassLabel } from './portraitbadge.js';
 import { lineGlyph } from './battleline-actions.js';
 import { decorateBattleLineClass } from './battleline-roster.js';
+import { hologramSignal } from './battleline-hologram.js';
 
 const rangeText = (unit, space) => {
   const actors = (unit.members || unit.fighters || [unit]).filter(u => !u.dead);
@@ -84,13 +85,22 @@ export function mountSelectionProfile(bar, body) {
     };
   }
   const members = stat('Squad');
-  let subject, type;
-  function update(enabled) {
-    panel.hidden = !enabled || !bar.ui;
-    if (panel.hidden) return;
-    const selection = bar.ui.selection.filter(u => !u.dead && u.type),
-      lead = selection[0],
-      single = selection.length === 1;
+  let subject, type, lastSignal, count;
+  const usable = u => u?.type && !u.dead && !u.gone && !u.scriptHidden && !u.netHidden && u.seen !== false;
+  function update(enabled, hover = null, onlyChanged = false) {
+    if (!enabled || !bar.ui) {
+      panel.hidden = true;
+      return 'idle';
+    }
+    const selection = bar.ui.selection.filter(usable),
+      preview = !selection.length && usable(hover) && !hover.isPad ? hover : null,
+      lead = selection[0] || preview,
+      single = selection.length === 1,
+      signal = hologramSignal({ selected: selection.length, preview });
+    if (onlyChanged && signal === lastSignal && lead === subject && lead?.type === type && selection.length === count) return signal;
+    lastSignal = signal;
+    count = selection.length;
+    panel.hidden = !lead;
     if (lead !== subject || lead?.type !== type) {
       subject = lead;
       type = lead?.type;
@@ -100,14 +110,15 @@ export function mountSelectionProfile(bar, body) {
       setText(name, type ? db.t(type.str('Text_ID')) || type.name.replaceAll('_', ' ') : '');
       setText(role, type ? portraitClassLabel(lead?.heroType || type) : '');
     }
-    panel.dataset.selection = single ? 'unit' : lead ? 'group' : 'empty';
+    panel.dataset.selection = preview ? 'preview' : single ? 'unit' : lead ? 'group' : 'empty';
     figure.hidden = !lead;
-    panel.setAttribute('aria-label', single ? 'Selected unit details' : 'Lead unit details');
-    const weaponRange = lead ? rangeText(lead, bar.commandDeck?.mode === 'space') : '';
+    panel.setAttribute('aria-label', preview ? 'Hovered unit details' : single ? 'Selected unit details' : 'Lead unit details');
+    const weaponRange = lead && !preview ? rangeText(lead, bar.commandDeck?.mode === 'space') : '';
     range.hidden = !weaponRange;
     setText(tip, weaponRange);
     const squad = lead?.isSquad && (lead.members || lead.fighters);
     members(squad?.length ? `${squad.filter(u => !u.dead).length}/${squad.length}` : '');
+    return signal;
   }
   return {
     node: panel,

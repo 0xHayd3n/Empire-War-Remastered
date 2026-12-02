@@ -3,7 +3,8 @@ import { mountBattleTools } from './commandtools.js';
 import { mountCommandContext } from './commandcontext.js';
 import { readLayout } from './interfacelayout.js';
 import { lineGlyph, mapAction, mapActionGlyph } from './battleline-actions.js';
-import { diamondBezel, fitRadarInDiamond } from './battleline-map.js';
+import { battleLineMapName, diamondBezel, fitRadarInDiamond } from './battleline-map.js';
+import { db } from '../gamedata.js';
 import { mountRosterCarousel } from './battleline-carousel.js';
 import { mountBattleHologram } from './battleline-hologram.js';
 import { mountBattleObjectives } from './battleline-objectives.js';
@@ -390,7 +391,7 @@ export class CommandDeck {
     const time = battleClock(game.world?.time);
     if (this.clock.textContent !== time) this.clock.textContent = time;
     if (this.bar.root.hasAttribute('data-diamond-radar')) {
-      const name = this.bar.tPlanet?.textContent.trim() || this.bar.game.setup?.planet || '';
+      const name = battleLineMapName(db, game, this.bar.tPlanet?.textContent);
       const era = this.bar.tTech?.dataset.era;
       const period = era ? `Era ${era}` : this.bar.tTech?.textContent.trim() || '';
       if (name !== this.mapName.textContent) this.mapName.textContent = this.mapName.title = name;

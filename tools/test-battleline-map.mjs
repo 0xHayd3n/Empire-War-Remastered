@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  battleLineMapName,
   diamondBezel,
   fitRadarInDiamond,
   radarFractions,
@@ -8,6 +9,12 @@ import {
   tacticalViewYaw,
   TACTICAL_YAW
 } from '../public/js/game/battleline-map.js';
+
+const db = { text: new Map([['TEXT_KUAT_PORT', 'Kuat Repair Yards']]), type: () => null };
+const workshop = { map: { textId: 'TEXT_KUAT_PORT' }, setup: { mapFile: '_MP_SPACE_KUAT.TED' } };
+assert.equal(battleLineMapName(db, workshop, 'Kuat Station'), 'Kuat Station');
+assert.equal(battleLineMapName(db, workshop, ' '), 'Kuat Repair Yards');
+assert.equal(battleLineMapName(db, { setup: workshop.setup }), 'KUAT');
 
 const Q = Math.SQRT1_2;
 const near = (a, b) => assert(Math.abs(a - b) < 1e-10, `${a} vs ${b}`);

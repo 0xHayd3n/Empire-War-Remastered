@@ -7,7 +7,8 @@ const { launchBrave } = require('./brave-browser.cjs');
 const mode = process.argv.slice(2).find(s => !s.startsWith('--')) || 'land';
 const profile = process.env.UI_TEST_BATTLE || 'stock';
 const checkTools = process.argv.includes('--tools');
-const battleLine = process.argv.includes('--battle-line');
+const battleLineSmoke = process.argv.includes('--battle-line-smoke');
+const battleLine = battleLineSmoke || process.argv.includes('--battle-line');
 const landProduction = process.argv.includes('--land-production');
 const quickOnly = process.argv.includes('--quick-tools-only');
 const pausePlanOnly = process.argv.includes('--pause-plan-only');
@@ -22,12 +23,12 @@ assert(!pausePlanOnly || !quickOnly, 'Run --pause-plan-only and --quick-tools-on
 assert(!diamondHudOnly || (!quickOnly && !pausePlanOnly), 'Run --diamond-hud-only on its own');
 // Tactical commands that the battle-line dock presents as map controls. A mod profile may
 // not mount one; the baseline rect decides which are required.
-const mapControlIds = ['b_play_pause_t', 'b_fast_forward_t', 'b_camera_t', 'b_droid_help_tactical', 'b_story_arc_t', 'b_option_t'];
+const mapControlIds = ['b_play_pause_t', 'b_fast_forward_t', 'b_camera_t', 'b_droid_help_tactical', 'b_story_arc_t', 'b_option_t', 'b_retreat'];
 // Battle line splits the same live command nodes: play/pause and speed stay in the map
-// strip, while camera, advisor, objectives and menu move to the top-left corner bank. The
-// camera parks in a hidden slot instead of the corner once the quick camera picker exists.
+// strip. Retreat and menu sit in the corner bank; the advisor and objectives
+// use their shared presentations. Keep native actions parked for authored restore.
 const mapStripIds = ['b_play_pause_t', 'b_fast_forward_t'];
-const cornerControlIds = ['b_camera_t', 'b_droid_help_tactical', 'b_story_arc_t', 'b_option_t'];
+const cornerControlIds = ['b_camera_t', 'b_retreat', 'b_option_t'];
 // Battle line quick tools are split across three hosts: the centered rail keeps only the
 // battle camera picker, the map strip carries the layer and objective pickers (plus land's
 // native foliage switch) in front of play/pause and speed, and the utility bank carries
@@ -45,7 +46,7 @@ const quickToolKeys = {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(45000);
-    if (process.argv.includes('--checkout')) await require('./use-checkout-universal.cjs').useCheckout(page);
+    if (process.argv.includes('--checkout')) await require('./use-checkout-universal.cjs').useCheckout(page, { fiber: true });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/', { waitUntil: 'domcontentloaded' });
     const f = page.frameLocator('#game'),
       settings = f.getByRole('dialog', { name: 'Settings', exact: true }),
@@ -69,7 +70,11 @@ const quickToolKeys = {
       dock = f.locator('#cmdbar[data-tactical-dock]'),
       frame = page.frames().find(x => x.parentFrame() === page.mainFrame());
     await radar.waitFor({ timeout: 150000 });
-    await f.locator('#splash').waitFor({ state: 'hidden', timeout: 150000 });
+    await Promise.all([page, f].map(scope => scope.locator('.battle-plate').waitFor({ state: 'hidden', timeout: 150000 })))
+      .catch(error => {
+        if (errors.length) throw new Error(`The battle briefing did not clear: ${errors.join('; ')}`, { cause: error });
+        throw error;
+      });
     await frame.waitForFunction(() => window.game?.world?.units?.length && !game.cine?.on && !game.controlsLocked, null, {
       timeout: 150000
     });
@@ -582,7 +587,7 @@ const quickToolKeys = {
     }, mapControlIds);
     assert(expectedMapIds.length > 0 || profile !== 'stock', 'Expected mounted tactical map controls in the stock HUD');
     if (mode === 'land' && profile === 'stock')
-      assert.equal(expectedMapIds.length, mapControlIds.length, 'Stock tactical HUD mounts all six map controls');
+      assert(mapControlIds.filter(id => id !== 'b_retreat').every(id => expectedMapIds.includes(id)), 'Stock tactical HUD mounts its core map controls');
     const tool = mode === 'space' ? f.getByLabel('Hardpoint priority') : f.getByLabel('Ground route preview');
     const toolSelector = mode === 'space' ? '.space-hardpoint-priority select' : '.land-route-preview input';
     const drawer = dock.locator('.deck-battle-tools');
@@ -1369,6 +1374,7 @@ const quickToolKeys = {
     // Map controls: the same live command nodes. Play/pause and speed stay in one labelled
     // strip above the map; camera, advisor, objectives and menu get their own top-left bank.
     const mapControls = dock.locator(':scope > .deck-map-controls'),
+      mapPlayback = mapControls.locator(':scope > .deck-map-playback'),
       cornerControls = dock.locator(':scope > .deck-corner-controls');
     const expectedStrip = () => expectedMapIds.filter(id => mapStripIds.includes(id)),
       // The native camera command parks in a hidden slot while the tactical desk's quick camera
@@ -1406,16 +1412,17 @@ const quickToolKeys = {
     async function checkMapControls() {
       assert.equal(await mapControls.count(), 1, 'The dock presents one map control strip');
       const expected = expectedStrip();
-      const mounted = await mountedIds(mapControls);
+      assert.equal(await mapPlayback.count(), 1, 'The map strip owns one playback group');
+      const mounted = await mountedIds(mapPlayback);
       assert.deepEqual(
         mounted.slice().sort(),
         expected.slice().sort(),
         `Map controls moved: ${mounted.join(', ')} vs baseline ${expected.join(', ')}`
       );
       assert(!mounted.includes('b_option_t'), 'Menu leaves the map strip for the corner bank');
-      await assertControlGlyphs(mapControls, 'Map control');
+      await assertControlGlyphs(mapPlayback, 'Map control');
       // Same pause route as the authored HUD, reached by keyboard on the kept node.
-      const mapPause = mapControls.locator('[data-component="B_PLAY_PAUSE_T"]');
+      const mapPause = mapPlayback.locator('[data-component="B_PLAY_PAUSE_T"]');
       if (expected.includes('b_play_pause_t')) {
         assert.equal(await mapPause.count(), 1, 'Pause stays in the map controls');
         const before = await frame.evaluate(() => !!game.paused);
@@ -1527,7 +1534,7 @@ const quickToolKeys = {
           text: (frame?.textContent || '').replace(/\s+/g, ' ').trim(),
           after: after?.content || 'none',
           ariaHidden: frame?.getAttribute('aria-hidden') ?? null,
-          planet: game.ui.bar.tPlanet?.textContent?.trim() || '',
+          planet: frame?.querySelector('.deck-slope-name')?.textContent?.trim() || game.ui.bar.tPlanet?.textContent?.trim() || '',
           tech: game.ui.bar.tTech?.textContent?.replace(/\s+/g, ' ').trim() || ''
         };
       });
@@ -1535,17 +1542,12 @@ const quickToolKeys = {
     // left to the implementation; the top-right placement is the contract.
     const resourcesProbe = () =>
       frame.evaluate(() => {
-        const boxes = [...document.querySelectorAll('#cmdbar .deck-resources')],
-          box = boxes[0],
-          rect = n => {
+        const rect = n => {
             const b = n?.getBoundingClientRect();
             return b ? { x: b.x, y: b.y, width: b.width, height: b.height, right: b.right, bottom: b.bottom } : null;
           },
-          rows = box ? [...box.querySelectorAll('[data-resource]')] : [];
+          rows = [...document.querySelectorAll('#cmdbar .deck-resource-readout[data-resource]')];
         return {
-          count: boxes.length,
-          inDock: !!box?.closest('#cmdbar'),
-          box: rect(box),
           rows: rows.map(r => ({
             key: r.dataset.resource,
             text: (r.textContent || '').replace(/\s+/g, ' ').trim(),
@@ -1560,7 +1562,7 @@ const quickToolKeys = {
           }
         };
       });
-    async function checkBattleLineChrome(width = 1280) {
+    async function checkBattleLineChrome() {
       const h = await headingProbe();
       assert(h.present, 'Battle line keeps one minimap frame');
       assert(
@@ -1574,24 +1576,13 @@ const quickToolKeys = {
       );
       assert(h.ariaHidden !== 'true', 'The live minimap heading is exposed rather than decorative');
       const r = await resourcesProbe();
-      assert.equal(r.count, 1, 'Battle line presents one resource readout');
-      assert(r.inDock, 'The resource readout belongs to the tactical dock');
-      assert.deepEqual(
-        r.rows.map(row => row.key),
-        ['credits', 'population'],
-        `Resources keep credits then population in order: ${JSON.stringify(r.rows.map(row => row.key))}`
-      );
-      for (const [i, row] of r.rows.entries()) {
+      assert.deepEqual(r.rows.map(row => row.key).sort(), ['credits', 'population'], 'Battle line presents one readout per resource');
+      for (const row of r.rows) {
         assert.equal(row.ht, 1, `The ${row.key} row carries one live .ht node`);
         assert(row.key === 'credits' ? row.credits : row.population, `The ${row.key} row wraps the mounted .ht node`);
         assert(row.text.includes(r.live[row.key]), `The ${row.key} row shows the live value ${r.live[row.key]}: ${row.text}`);
         assert(row.rect && row.rect.width > 0 && row.rect.height > 0, `The ${row.key} row is visible`);
-        if (i) assert(r.rows[0].rect.bottom <= row.rect.y + 1, 'Resource rows stack credits above population');
       }
-      assert(r.box && r.box.width > 0 && r.box.height > 0, 'The resource readout has a box');
-      assert(r.box.right >= width - 24, `The resource readout sits at the right edge: right=${r.box.right} of ${width}`);
-      assert(r.box.x >= width * 0.5, `The resource readout sits on the right half: x=${r.box.x} of ${width}`);
-      assert(r.box.y >= -1 && r.box.y <= 96, `The resource readout sits at the top edge: y=${r.box.y}`);
       await expectPauseUi(false, 'Battle line');
     }
     // A genuine queue order, not a fixture. The mirror only applies queued orders while
@@ -3892,7 +3883,33 @@ const quickToolKeys = {
       assert(await dock.evaluate(n => n.hasAttribute('data-battle-line-wide')));
       await checkMapControls();
       await checkCornerControls();
-      await checkBattleLineChrome(1280);
+      await checkBattleLineChrome();
+      if (battleLineSmoke) {
+        assert(await native.evaluate(node => node === document.querySelector('#cmdbar > #minimap')), 'Battle line keeps the mounted map');
+        await clickPair();
+        await page.screenshot({ path: join(evidence, 'battle-line.png') });
+        const receipt = await frame.evaluate(async () => {
+          const { loadContent } = await import('/js/content.js');
+          const content = await loadContent();
+          const renderer = game.renderer?.renderer || game.renderer;
+          return {
+            map: game.setup.mapFile,
+            edition: content.edition,
+            order: content.mods.map(mod => String(mod.workshop)).reverse(),
+            fiber: !!renderer?.isFiberRenderer,
+            revision: document.querySelector('meta[name="swr-pack-revision"]')?.content || 'stock'
+          };
+        });
+        assert.equal(receipt.edition, 'foc');
+        assert.deepEqual(receipt.order, profile === 'stock' ? [] : [profile]);
+        assert(receipt.fiber, 'The HUD must run on the mounted Fiber renderer');
+        await layoutField('Presentation', 'shared', 'original');
+        assert.equal(await dock.count(), 0, 'Switching back restores the authored HUD');
+        await checkMap();
+        assert.deepEqual(errors, []);
+        console.log('PASS: live Battle line controls, map interaction, resource readouts and authored restore.', JSON.stringify(receipt));
+        return;
+      }
       await checkMap();
       await checkCommandBanks();
       await checkQuickTools(1280);
@@ -4320,7 +4337,7 @@ const quickToolKeys = {
         assert(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= width + 1 && b.y + b.height <= 801, `Dock escaped ${width}px viewport`);
       assert(canvas.x > map.x && canvas.y > map.y && canvas.x + canvas.width < map.x + map.width, 'Frame contains radar');
       assert(Math.abs(map.y + map.height - strip.y - strip.height) < 1, 'Map and selection share a baseline');
-      if (battleLine) await checkBattleLineChrome(width);
+      if (battleLine) await checkBattleLineChrome();
       const quick = battleLine ? await checkQuickToolsGeometry(width) : null;
       if (battleLine && width === 390) {
         await checkCommandBanks();

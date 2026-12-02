@@ -1,3 +1,14 @@
+import { battleBriefing } from './battlebriefing.js';
+
+// Some Workshop HUD layouts omit Text_Planet_tactical. Keep the shared chart
+// labeled from the same mounted map metadata as its briefing in that case.
+export function battleLineMapName(db, game, authored = '') {
+  const setup = game.setup || {};
+  return authored.trim() || setup.planet?.trim() || battleBriefing(db, {
+    map: game.map || {}, mapFile: setup.mapFile, campaign: setup.campaign
+  }).title;
+}
+
 // CSS rotates the existing canvas clockwise by 45°. World +Y is up on the
 // unrotated canvas, so tactical north points toward the (-X,+Y) corner.
 export const TACTICAL_YAW = -Math.PI / 4;

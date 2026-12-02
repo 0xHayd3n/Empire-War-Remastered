@@ -97,8 +97,10 @@ function groundPatch(R, world, x, y, radius, height, groups = 0x00010002) {
 }
 
 export class VehicleWrecks {
-  constructor(R, scene, height, fogged, keepBodies = () => false) {
+  constructor(R, scene, height, fogged, keepBodies = () => false, surfaceRevision = () => 0) {
     this.keepBodies = keepBodies;
+    this.surfaceRevision = surfaceRevision;
+    this.surfaceRev = -1;
     this.settled = [];
     this.R = R;
     this.scene = scene;
@@ -178,7 +180,14 @@ export class VehicleWrecks {
         const group = isolated ? ((slot << 16) | slot) >>> 0 : 0x00020001;
         wreck.doll = infantryRagdoll(R, world, u, this.height, group);
         if (!wreck.doll) return false;
-        wreck.ground = groundPatch(R, world, u.x, u.y, 60, this.height, isolated ? group : 0x00010002);
+        const patchGroup = isolated ? group : 0x00010002;
+        wreck.ground = groundPatch(R, world, u.x, u.y, 60, this.height, patchGroup);
+        wreck.reground = () => {
+          if (!this.world) return;
+          if (wreck.ground) this.world.removeCollider(wreck.ground, false);
+          wreck.ground = groundPatch(R, this.world, u.x, u.y, 60, this.height, patchGroup);
+        };
+        wreck.seat = this.height(u.x, u.y);
         this.scene.add(wreck.doll.root);
       } else if (!this.buildVehicle(u, wreck)) return false;
     } catch (e) {
@@ -238,6 +247,11 @@ export class VehicleWrecks {
     }
     const radius = Math.max(100, span * 2);
     wreck.ground = groundPatch(R, world, u.x, u.y, radius, this.height);
+    wreck.reground = () => {
+      if (!this.world) return;
+      if (wreck.ground) this.world.removeCollider(wreck.ground, false);
+      wreck.ground = groundPatch(R, this.world, u.x, u.y, radius, this.height);
+    };
     for (const [i, part] of parts.entries()) {
       const center = part.box.getCenter(new THREE.Vector3()),
         half = part.box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
@@ -257,7 +271,8 @@ export class VehicleWrecks {
       wreck.pieces.push({
         root,
         body,
-        half: { x: Math.max(0.4, half.x), y: Math.max(0.4, half.y), z: Math.max(0.4, half.z) }
+        half: { x: Math.max(0.4, half.x), y: Math.max(0.4, half.y), z: Math.max(0.4, half.z) },
+        seat: this.height(center.x, center.y)
       });
       world.createCollider(
         R.ColliderDesc.cuboid(Math.max(0.4, half.x), Math.max(0.4, half.y), Math.max(0.4, half.z))
@@ -351,7 +366,7 @@ export class VehicleWrecks {
     for (const { root, body, half } of wreck.pieces) {
       const p = root.position;
       this.world.removeRigidBody(body);
-      rec.pieces.push({ root, half, x: p.x, y: p.y, body: null });
+      rec.pieces.push({ root, half, x: p.x, y: p.y, body: null, seat: this.height(p.x, p.y) });
       sx += p.x;
       sy += p.y;
     }
@@ -375,7 +390,7 @@ export class VehicleWrecks {
   parkScrap(root,pos) {
     const x=pos.x,y=pos.y,half=root.scale.clone();
     root.position.set(x,y,this.height(x,y)+half.z*.65);root.visible=!this.fogged(x,y);root.updateMatrixWorld(true);
-    this.parked.push({pieces:[{root,half,x,y,body:null}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
+    this.parked.push({pieces:[{root,half,x,y,body:null,seat:this.height(x,y)}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
     this.parkedParts++;this.trimParked();
   }
 
@@ -438,15 +453,15 @@ export class VehicleWrecks {
 
   wakePiece(rec, p, mover) {
     const { R, world } = this;
-    const ux = mover.dx / mover.dist,
-      uy = mover.dy / mover.dist,
-      push = 4 + 16 * mover.strength;
+    const ux = mover ? mover.dx / mover.dist : 0,
+      uy = mover ? mover.dy / mover.dist : 0,
+      push = mover ? 4 + 16 * mover.strength : 0;
     const body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(p.root.position.x, p.root.position.y, p.root.position.z)
         .setRotation(p.root.quaternion)
-        .setLinvel(ux * push, uy * push, 1 + 3 * mover.strength)
-        .setAngvel({ x: -uy * 1.1, y: ux * 1.1, z: mover.x > p.x ? -0.6 : 0.6 })
+        .setLinvel(ux * push, uy * push, mover ? 1 + 3 * mover.strength : 0)
+        .setAngvel(mover ? { x: -uy * 1.1, y: ux * 1.1, z: mover.x > p.x ? -0.6 : 0.6 } : { x: 0, y: 0, z: 0 })
         .setAngularDamping(0.45)
         .setCcdEnabled(true)
     );
@@ -478,6 +493,69 @@ export class VehicleWrecks {
     return groundPatch(this.R, this.world, cx, cy, Math.min(300, radius), this.height);
   }
 
+  // A published crater can lower the rendered surface under wreckage that has
+  // already left the solver (or under a live piece's old ground patch). Put the
+  // affected archive back on the new floor, without nudging pieces the crater
+  // did not reach. One pass per crater revision; capped wakes retry as room frees.
+  relevel() {
+    if (!this.world) return;
+    for (const wreck of this.live) {
+      if (wreck.pieces.length) {
+        let dropped = false;
+        for (const piece of wreck.pieces) {
+          const x = piece.root.position.x,
+            y = piece.root.position.y;
+          if (piece.seat === undefined) piece.seat = this.height(x, y);
+          else if (this.height(x, y) < piece.seat - 0.6) {
+            dropped = true;
+            break;
+          }
+        }
+        if (dropped && wreck.reground) {
+          wreck.reground();
+          for (const piece of wreck.pieces) piece.seat = this.height(piece.root.position.x, piece.root.position.y);
+        }
+      } else if (wreck.doll && wreck.reground) {
+        const at = wreck.doll.root.position;
+        if (wreck.seat === undefined) wreck.seat = this.height(at.x, at.y);
+        else if (this.height(at.x, at.y) < wreck.seat - 0.6) {
+          wreck.reground();
+          wreck.seat = this.height(at.x, at.y);
+        }
+      }
+    }
+    for (const rec of this.parked) {
+      let dropped = false;
+      for (const p of rec.pieces)
+        if (p.seat === undefined) p.seat = this.height(p.x, p.y);
+        else if (this.height(p.x, p.y) < p.seat - 0.6) {
+          dropped = true;
+          break;
+        }
+      if (!dropped) continue;
+      if (!rec.awake && this.awake.length >= MAX_AWAKE) {
+        this.pendingRelevel = true;
+        continue;
+      }
+      if (rec.awake && rec.ground) {
+        this.world.removeCollider(rec.ground, false);
+        rec.ground = this.wakeGround(rec);
+      }
+      for (const p of rec.pieces) {
+        if (p.body) {
+          p.seat = this.height(p.x, p.y);
+          continue;
+        }
+        if (this.awakeParts >= MAX_AWAKE_PARTS) {
+          this.pendingRelevel = true;
+          continue;
+        }
+        this.wakePiece(rec, p, null);
+        p.seat = this.height(p.x, p.y);
+      }
+    }
+  }
+
   sleepPiece(rec, p) {
     const body = p.body;
     if (!body) return;
@@ -488,6 +566,7 @@ export class VehicleWrecks {
     p.y = p.root.position.y;
     this.world.removeRigidBody(body);
     p.body = null;
+    p.seat = this.height(p.x, p.y);
     rec.awake -= 1;
     this.awakeParts -= 1;
   }
@@ -532,6 +611,14 @@ export class VehicleWrecks {
     if (units && dt > 0) this.wakeNear(dt, units);
     else if (!(dt>0) && !this.wasPaused) this.movers.reset();
     this.wasPaused=!(dt>0);
+    if (dt > 0) {
+      const rev = this.surfaceRevision();
+      if (rev !== this.surfaceRev || this.pendingRelevel) {
+        this.surfaceRev = rev;
+        this.pendingRelevel = false;
+        this.relevel();
+      }
+    }
     if ((!this.live.length && !this.residue.pieces.length && !this.awake.length) || !(dt > 0)) return;
     this.owed += Math.min(dt, 0.15);
     while (this.owed >= STEP) {

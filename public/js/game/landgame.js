@@ -23,6 +23,7 @@ import { fallbackPortrait, paintPortraitBadge } from './portraitbadge.js';
 import { BattleUnitBadges, remasteredUnitBadges, unitBadgeTop, battleLineMarkers } from './battle-unit-badge.js';
 import { landContactVisible } from './tactical-visibility.js';
 import { tacticalBearing, tacticalViewYaw } from './battleline-map.js';
+import { openingView } from './opening-camera.js';
 import { prepareDetachments } from './skirmishdetachments.js';
 import { prepareBattlePortraits } from './tactical-portrait.js';
 import { db, selectionBoxColors } from '../gamedata.js';
@@ -1529,6 +1530,24 @@ export class LandGame {
       }
       Object.assign(this.view, { x: mixed ? b.x : (a.x + b.x) / 2, y: mixed ? b.y : (a.y + b.y) / 2, dist: infantryEncounter ? 106 : mixed ? 215 : 240, yaw: Math.atan2(b.y-a.y, b.x-a.x) - Math.PI/2, pitch: infantryEncounter ? 0.44 : 0.68 });
       this.paused = true;
+    }
+    // Open looking from the player's own landing zone toward the enemy side, so the
+    // battlefield interior is ahead instead of whatever the last compass heading was.
+    // The stored yaw is authored: the chart turn is removed when the diamond bezel is
+    // mounted, so the displayed view faces the same world bearing under either chart.
+    // A restored view, a staged encounter, a War Game home or the player's own turn
+    // afterwards all keep their own heading.
+    if (!encounter && !(save && save.view && (!setup.net || setup.restoreSlot === this.me))) {
+      const foeSides = sides.filter(o => o !== this.me && !world.ally(o, this.me));
+      if (foeSides.length) {
+        const yaw = openingView(
+          this.view,
+          foeSides.flatMap(o => [homeOf(o), ...(spots[o] || [])]),
+          { x: (world.n * CELL) / 2, y: (world.n * CELL) / 2 },
+          this.ui?.bar?.root?.hasAttribute('data-diamond-radar') === true
+        );
+        if (yaw !== null && yaw !== undefined) this.view.yaw = yaw;
+      }
     }
     this.viewHome = { ...this.view };
     if (!setup.headless) this.bindInput();
@@ -3243,7 +3262,6 @@ export class LandGame {
           if (p.z < 1 && sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) hit.add(u.squad);
         }
         ui.select([...hit], e.shiftKey);
-        if (hit.size) this.audio.playVoice([...hit][0].members[0], [...hit][0].members[0].type.str('SFXEvent_Select'));
         return;
       }
       if (e.target !== el && !dragged) return;
@@ -3284,10 +3302,8 @@ export class LandGame {
               this.ownSquads(q => q.type === u.squad.type && this.onScreen(q)),
               e.shiftKey
             );
-            this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
           } else if (u.side === me || (u.structure && w.ally(u.side, me))) {
             ui.select([u.squad], e.shiftKey && ui.mine().length === ui.selection.length);
-            this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
           } else if (u.side < 0 || w.ally(u.side, me)) ui.select([u.squad]);
         } else if (pad) ui.select([pad]);
         else if (!e.shiftKey) ui.select([]);

@@ -60,6 +60,7 @@ const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStar
 import { fallbackPortrait, markPortrait, paintPortraitBadge } from './portraitbadge.js';
 import { BattleUnitBadges, battleLineMarkers, remasteredUnitBadges, unitBadgeTop } from './battle-unit-badge.js';
 import { diamondRadar, radarFractions, tacticalBearing } from './battleline-map.js';
+import { selectionSpeaker, selectionVoiceName } from './selection-voice.js';
 
 const NO_ARCS = [];
 const TURN_DRAG = 0.005;
@@ -1795,9 +1796,13 @@ export class UI {
     this.selection = next;
     for (const s of next) s.selected = true;
     this.game.tacticalStory?.selected?.(fresh);
-    if (list.length && list[0].player === this.player) {
-      const t = this.voiceOf(list) || list[0].type;
-      this.speak(t.str('SFXEvent_Select'));
+    // A roster card, a hero row or a ship on the field answers with its selection
+    // voice. The wrapper (squadron) is not the speaker: its first live body is.
+    const speaker = selectionSpeaker(list, s => s.player === this.player);
+    if (speaker) {
+      this.speaker = speaker.entry;
+      const voice = selectionVoiceName(speaker);
+      if (voice) this.speak(voice);
     }
     this.selSig = '';
   }

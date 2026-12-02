@@ -105,6 +105,7 @@ import { openLobby as buildLobby } from './game/lobby.js';
 import { openMultiplayer as buildMultiplayer, openPlaylist, mountedRotation } from './game/multiplayer.js';
 import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
+import { openingView } from './game/opening-camera.js';
 import {
   snapshot,
   snapshotNow,
@@ -838,6 +839,27 @@ class Game {
         rig.x = a.x;
         rig.y = a.y;
       }
+    }
+    // Open looking from the player's own start toward the enemy side, so the
+    // battlefield interior is ahead instead of whatever the authored yaw shows.
+    // This is the starting heading only: a restored view, a kept view or the
+    // player's own turn after the battle starts all replace it.
+    if (!this.setup.restore) {
+      const anchors = [];
+      for (const t of world.teams) {
+        if (t === human.team || t.mapSide || !t.players.some(p => p.id >= 0)) continue;
+        if (t.station && !t.station.dead) anchors.push({ x: t.station.x, y: t.station.y });
+        anchors.push(...t.spawnPoints);
+        const fleet = this.instant?.fleets.get(t);
+        if (fleet) anchors.push(fleet.center);
+      }
+      const yaw = openingView(
+        rig,
+        anchors,
+        { x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2 },
+        this.ui?.bar?.root?.hasAttribute('data-diamond-radar') === true
+      );
+      if (yaw !== null && yaw !== undefined) rig.yaw = yaw;
     }
     rig.home = { x: rig.x, y: rig.y, dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch, fovH: rig.fovH };
     if (loaded) restoreView(this, this.setup.restore, loaded.refs);

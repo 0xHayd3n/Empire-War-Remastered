@@ -28,6 +28,7 @@ import { chartTerrain, chartPoint, chartView, diamondRadar, radarFractions, rada
 import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
 import { PICKS_UNIT, SILENT, bribeCost } from './landabilities.js';
+import { selectionSpeaker, selectionVoiceName } from './selection-voice.js';
 
 const $ = id => document.getElementById(id);
 const up = n => String(n).toUpperCase();
@@ -442,7 +443,16 @@ export class LandUI {
     for (const s of this.selection) s.selected = true;
     this.addHeld(before);
     this.game.tacticalStory?.selected?.(this.selection.filter(s => !before.includes(s)));
+    this.selectVoice(list);
     this.game.hudTimer = 0;
+  }
+  // A roster card or a unit on the ground answers with its own selection voice.
+  // One answer per call: field clicks reach this method too, so the click handler
+  // stays silent and the wrapper keeps answering for its live bodies.
+  selectVoice(list) {
+    const speaker = selectionSpeaker(list, s => s.side === this.me);
+    const name = selectionVoiceName(speaker);
+    if (name) this.game.audio.playVoice(speaker.body, name);
   }
   addHeld(before = null) {
     const live = this.selection.filter(s => !s.dead);

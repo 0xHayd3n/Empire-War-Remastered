@@ -6,7 +6,9 @@ export function selectionSpeaker(list, mine) {
   for (const entry of list || []) {
     if (!entry || entry.dead) continue;
     if (mine && !mine(entry)) continue;
-    const bodies = entry.fighters || (entry.isSquad !== false && Array.isArray(entry.members) ? entry.members : null);
+    // Land squads also carry an empty `fighters` array for generic HUD code.
+    const bodies = entry.members?.length ? entry.members : entry.fighters ||
+      (entry.isSquad !== false && Array.isArray(entry.members) ? entry.members : null);
     const body = bodies ? bodies.find(u => u?.type && !u.dead) || bodies.find(u => u && !u.dead) || null : entry;
     if (body) return { entry, body };
   }

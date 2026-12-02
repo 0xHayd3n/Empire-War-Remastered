@@ -4,7 +4,7 @@ const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { launchBrave } = require('./brave-browser.cjs');
-const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE || 'stock';
+const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE || 'stock', worldName = process.env.UI_TEST_WORLD || 'Kuat';
 
 (async () => {
   const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
@@ -28,8 +28,8 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     }
     for (const id of ['TITLE_PLAY', 'IDC_MAIN_MENU_SINGLE_PLAYER_GAMES', 'IDC_SKIRMISH_GAMES_BUTTON'])
       await ui.locator(`.title-menu [data-id="${id}"]`).click({ timeout: 90000 });
-    await ui.locator('.op-setup').getByRole('searchbox').fill(`Kuat ${mode}`);
-    await ui.locator(`[data-world="Kuat"][data-domain="${mode}"][data-source="${profile}"]`).first().click();
+    await ui.locator('.op-setup').getByRole('searchbox').fill(`${worldName} ${mode}`);
+    await ui.locator(`[data-world=${JSON.stringify(worldName)}][data-domain="${mode}"][data-source="${profile}"]`).first().click();
     await ui.locator(`.op-setup[data-profile="${profile}"] .op-go:enabled`).click({ timeout: 60000 });
     const deck = ui.locator('#cmdbar[data-battle-line]');
     await deck.waitFor({ timeout: 130000 });
@@ -74,7 +74,7 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         const me = land ? game.me : ui.player;
         const target = w.units.find(u => !u.dead && (land
           ? u.structure && u.side >= 0 && !w.ally(u.side, me) && u.holder
-          : u.isStructure && u.player.id >= 0 && u.player.team !== me.team && u.obj));
+          : u.isStation && u.player.id >= 0 && u.player.team !== me.team && u.obj));
         if (!target) throw Error('No enemy structure in this battle');
         // Reproduce a previously seen structure now inside the fog without
         // issuing player orders or editing normal game data.
@@ -97,6 +97,28 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         hidden = true;
         game.hudTimer = 0;
         const inFog = await wait(() => !model.visible);
+        let freshModel, chart;
+        if (!land) {
+          const { radar } = ui;
+          const colors = [];
+          const ctx = document.createElement('canvas').getContext('2d');
+          const rect = ctx.rect.bind(ctx);
+          ctx.rect = (x, y, width, height) => {
+            colors.push([Math.round(x), Math.round(y)]);
+            rect(x, y, width, height);
+          };
+          const draw = () => {
+            colors.length = 0;
+            radar.drawIcons(ctx, { ...w, units: [target], squads: [], viewFogged: w.viewFogged }, me, () => 50, () => 50, 100, 100, 1, false, null, me.bit, true);
+            return colors.length;
+          };
+          const hiddenContact = draw();
+          target.visMask = me.bit;
+          freshModel = await wait(() => model.visible && ui.sees(target));
+          const exposedContact = draw();
+          chart = { hiddenContact, exposedContact };
+          target.visMask = undefined;
+        }
         let pickable;
         if (land) {
           const hits = game.iconHits;
@@ -107,9 +129,13 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         hidden = false;
         game.hudTimer = 0;
         const returns = await wait(() => model.visible && (land || ui.sees(target)));
-        return { target: target.type.name, inView, inFog, pickable, returns };
+        return { target: target.type.name, inView, inFog, pickable, returns, freshModel, chart };
       });
       assert(result.inView && result.inFog && !result.pickable && result.returns, JSON.stringify(result));
+      if (mode === 'space') {
+        assert(result.freshModel, 'Live hull sight reveals a station even if its centre fog cell is dark');
+        assert.deepEqual(result.chart, { hiddenContact: 0, exposedContact: 1 }, 'The same sight state controls the station on radar');
+      }
       assert.deepEqual(errors, []);
       console.log(`PASS: ${profile} ${mode} remembered structure model and hit target hide in fog and return on reveal.`, result);
       return;
@@ -154,15 +180,15 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         return { cos };
       });
       assert(opening?.cos > 0.5, `Home camera faces the opposition: ${JSON.stringify(opening)}`);
-      const fieldCard = deck.locator('.deck-roster-field').filter({ hasNotText: /station|building/i });
-      const count = await fieldCard.count();
-      for (let i = 0; i < count && !(await frame.evaluate(() => selectionVoices.length)); i++) {
-        const card = fieldCard.nth(i);
-        if (!await card.isVisible()) break;
-        await card.click();
+      const ids = await deck.locator('.deck-roster-field').evaluateAll(nodes => nodes.map(n => n.dataset.rosterId));
+      for (const id of ids) {
+        if (await frame.evaluate(() => selectionVoices.length)) break;
+        const card = deck.locator(`.deck-roster-field[data-roster-id=${JSON.stringify(id)}]`);
+        if (await card.isVisible()) await card.click();
       }
       const audio = await frame.evaluate(() => ({ events: selectionVoices.slice(), faction: game.ui.player.faction?.detachment?.profile || '',
-        host: document.querySelector('meta[name="swr-pack-revision"]')?.content.split(':')[0] || 'stock' }));
+        host: document.querySelector('meta[name="swr-pack-revision"]')?.content.split(':')[0] || 'stock',
+        bodies: game.setup.mode === 'land' ? game.world.units.filter(u => u.side === game.me && !u.dead).slice(0, 20).map(u => [u.type.name, u.type.str('SFXEvent_Select'), u.type.str('SFXEvent_Fleet_Select')]) : [] }));
       const voices = audio.events;
       if (!audio.faction || audio.faction === audio.host) assert(voices.length, `A roster click routes a mounted selection voice: ${JSON.stringify(audio)}`);
       await frame.evaluate(() => game.ui.select([]));

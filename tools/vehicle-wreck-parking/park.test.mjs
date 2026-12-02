@@ -3,7 +3,7 @@
 // height field. Nothing here mounts the game or touches gameplay state.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Scene } from 'three';
+import { Mesh, MeshBasicMaterial, Scene, TetrahedronGeometry } from 'three';
 import { VehicleWrecks, VEHICLE_WRECK_LIMITS } from '../../public/js/game/vehicle-wrecks.js';
 import { loadWreckPhysics } from '../../public/js/game/rapier-runtime.js';
 import { buildMover, buildVehicle, disposeCount, snapshot } from './fixture.mjs';
@@ -232,6 +232,98 @@ test('only sustained travel toward a piece can shove it; a spawn or pass-by cann
   for (let i = 0; i < 600 && layer.awake.length; i++) layer.update(1 / 60, []);
   assert.ok(empty(layer));
   layer.dispose();
+});
+
+// A parked piece only needs a renderable and a position; this mirrors the
+// archive record a real solved hull leaves behind, without a death animation.
+function scrapLayer() {
+  const { layer, scene } = setup();
+  const root = new Mesh(new TetrahedronGeometry(), new MeshBasicMaterial());
+  root.scale.set(2, 2, 2);
+  scene.add(root);
+  layer.parkScrap(root, { x: 100, y: 100 });
+  return { layer, scene, root, rec: layer.parked[0], piece: layer.parked[0].pieces[0] };
+}
+
+// 14 frames of two world units: past the 20-unit spawn/teleport guard without
+// yet reaching the piece's 13-unit contact reach (9 hit radius + 2 half + 2).
+function warmTowardPiece(layer, u) {
+  layer.update(0.01, [u]);
+  for (let i = 0; i < 14; i++) {
+    u.x += 2;
+    layer.update(0.02, [u]);
+  }
+  assert.equal(layer.awakeParts, 0, 'the warm-up must stop short of contact');
+}
+
+test('a fast hull that crosses a parked piece in one coarse frame still shoves it', async () => {
+  const { layer, scene, root, piece } = scrapLayer();
+  const posed = root.position.clone();
+  const u = buildMover({ x: 58, y: 100, speed: 100, hitRadius: 9 });
+  warmTowardPiece(layer, u);
+
+  // LandGame.frame can hand the cosmetic layer 0.2 s at 2x speed (0.1 s cap),
+  // so a 100 unit/s hull covers 20 units between samples: 86 -> 106 crosses 100.
+  u.x += 20;
+  layer.update(0.2, [u]);
+  assert.equal(layer.awakeParts, 1, 'a crossed piece must wake even when the frame ends past it');
+  assert.ok(piece.body, 'the woken piece must get a real render-only body');
+  assert.ok(layer.world.bodies.len() > 0, 'the shove must enter the real Rapier world');
+  assert.ok(scene.children.includes(root), 'waking must keep the same renderable');
+  assert.ok(Math.abs(root.position.x - posed.x) > 1e-3, 'the contact must move the visual');
+  layer.dispose();
+});
+
+test('a whole-frame crossing wakes, but a lateral, reversing or already-passed frame stays quiet', async () => {
+  // A whole 200 ms move from 58 to 106 passes straight through the piece.
+  {
+    const { layer, piece } = scrapLayer();
+    const u = buildMover({ x: 58, y: 100, speed: 100, hitRadius: 9 });
+    layer.update(0.01, [u]);
+    u.x = 106;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 1, 'the finite travelled segment includes the piece');
+    assert.ok(piece.body);
+    layer.dispose();
+  }
+  // A grounded pass-by 14 units off the hull axis stays outside reach.
+  {
+    const { layer } = scrapLayer();
+    const u = buildMover({ x: 58, y: 114, speed: 100, hitRadius: 9 });
+    warmTowardPiece(layer, u);
+    u.x += 20;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 0, 'a lateral pass-by must not wake the piece');
+    assert.ok(empty(layer));
+    layer.dispose();
+  }
+  // Reversing away in one coarse frame is still not travel toward the piece.
+  {
+    const { layer } = scrapLayer();
+    const u = buildMover({ x: 58, y: 100, speed: 100, hitRadius: 9 });
+    warmTowardPiece(layer, u);
+    u.x -= 20;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 0, 'reversing away must not wake the piece');
+    assert.ok(empty(layer));
+    layer.dispose();
+  }
+  // A frame that starts beyond the piece never reaches back along an infinite line.
+  {
+    const { layer } = scrapLayer();
+    const u = buildMover({ x: 112, y: 100, speed: 100, hitRadius: 9 });
+    layer.update(0.01, [u]);
+    for (let i = 0; i < 14; i++) {
+      u.x += 2;
+      layer.update(0.02, [u]);
+    }
+    assert.equal(layer.awakeParts, 0, 'a frame already past the piece has no contact');
+    u.x += 20;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 0, 'the segment must not extend behind its start');
+    assert.ok(empty(layer));
+    layer.dispose();
+  }
 });
 
 test('the archive is bounded and recycles its oldest record first', async () => {

@@ -6,8 +6,8 @@ export function selectionSpeaker(list, mine) {
   for (const entry of list || []) {
     if (!entry || entry.dead) continue;
     if (mine && !mine(entry)) continue;
-    const bodies = entry.isSquad === false ? null : entry.members || entry.fighters;
-    const body = bodies ? bodies.find(u => u && !u.dead) || null : entry;
+    const bodies = entry.fighters || (entry.isSquad !== false && Array.isArray(entry.members) ? entry.members : null);
+    const body = bodies ? bodies.find(u => u?.type && !u.dead) || bodies.find(u => u && !u.dead) || null : entry;
     if (body) return { entry, body };
   }
   return null;
@@ -16,6 +16,7 @@ export function selectionSpeaker(list, mine) {
 // The response event a speaker uses. The body's own type is preferred because
 // a company wrapper does not carry the unit's SFXEvent list.
 export function selectionVoiceName(speaker) {
-  const name = (speaker?.body?.type || speaker?.entry?.type)?.str?.('SFXEvent_Select');
-  return name || '';
+  const body = speaker?.body?.type, entry = speaker?.entry?.type;
+  return body?.str?.('SFXEvent_Select') || entry?.str?.('SFXEvent_Select') ||
+    body?.str?.('SFXEvent_Fleet_Select') || entry?.str?.('SFXEvent_Fleet_Select') || '';
 }

@@ -128,6 +128,43 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     assert(wide.population[3] >= 25 && wide.population[1] + wide.population[3] <= 900, 'The population badge fits above the bottom edge');
 
     // Locate two actual on-screen contacts through the same pick API as the mouse.
+    if (process.argv.includes('--opening')) {
+      const opening = await frame.evaluate(async () => {
+        const { tacticalViewYaw } = await import('/js/game/battleline-map.js');
+        const { world, view } = game, land = game.setup.mode === 'land';
+        const home = land ? game.viewHome : game.renderer.rig.home;
+        const enemy = land ? world.points.find(p => p.reinforce && p.side >= 0 && !world.ally(p.side, game.me)) :
+          world.units.find(u => u.isStation && u.player.id >= 0 && u.player.team !== game.ui.player.team);
+        if (!home || !enemy) return null;
+        const yaw = tacticalViewYaw(home.yaw, true), dx = enemy.x - home.x, dy = enemy.y - home.y;
+        const cos = -(Math.cos(yaw) * dx + Math.sin(yaw) * dy) / Math.hypot(dx, dy);
+        const audio = game.audio;
+        const native = audio.playVoice;
+        window.selectionVoices = [];
+        audio.playVoice = function (who, name, ...args) {
+          if (name) window.selectionVoices.push(name);
+          return native.call(this, who, name, ...args);
+        };
+        return { cos };
+      });
+      assert(opening?.cos > 0.5, `Home camera faces the opposition: ${JSON.stringify(opening)}`);
+      const fieldCard = deck.locator('.deck-roster-field').filter({ hasNotText: /station|building/i });
+      const count = await fieldCard.count();
+      for (let i = 0; i < count && !(await frame.evaluate(() => selectionVoices.length)); i++) {
+        const card = fieldCard.nth(i);
+        if (!await card.isVisible()) break;
+        await card.click();
+      }
+      const audio = await frame.evaluate(() => ({ events: selectionVoices, selection: game.ui.selection.map(u =>
+        (u.fighters || u.members || [u]).filter(a => a?.type).slice(0, 1).map(a => ({ type: a.type.name,
+          select: a.type.str('SFXEvent_Select'), fleet: a.type.str('SFXEvent_Fleet_Select'), move: a.type.str('SFXEvent_Move') }))) }));
+      const voices = audio.events;
+      assert(voices.length, `A roster click routes a mounted selection voice: ${JSON.stringify(audio)}`);
+      await frame.evaluate(() => game.ui.select([]));
+      await page.mouse.move(700, 155);
+      await deck.locator('.deck-projector-subject[data-signal="idle"]').waitFor({ state: 'attached' });
+      console.log('Opening camera and routed selection voice:', opening.cos, voices[0]);
+    }
     const points = await frame.evaluate(() => {
       const units = new Map(), land = game.setup.mode === 'land';
       for (let y = 175; y < innerHeight - 275; y += 12) for (let x = 72; x < innerWidth - 75; x += 12) {

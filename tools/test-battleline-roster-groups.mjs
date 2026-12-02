@@ -42,7 +42,8 @@ test('the carousel puts the widest, shallowest face at the center, with mirrored
   assert.equal(center.scale, 1);
   assert.equal(left.yaw, -right.yaw);
   assert.equal(left.depth, right.depth);
-  assert(right.depth < center.depth && right.scale < center.scale && right.yaw > 15);
+  assert(right.depth < center.depth && right.scale < center.scale && right.yaw > 5 && right.yaw < 12);
+  assert.match(right.transform, /translate3d\(0, 0, /, 'the lower edge does not wander vertically');
   assert.match(right.transform, /^perspective\(/);
   assert.doesNotMatch(right.transform, /rotateZ/);
 });

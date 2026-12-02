@@ -10,8 +10,8 @@
 // only move while the player is scrolling them, and the CSS contract below has
 // no transition.
 
-const EDGE = (30 * Math.PI) / 180;
-const CAMERA = 1000;
+const EDGE = (12 * Math.PI) / 180;
+const CAMERA = 1350;
 
 const round = (n, digits = 3) => {
   const factor = 10 ** digits;
@@ -41,11 +41,11 @@ export function carouselPose(ratio, width = 0, half = 0) {
     yaw,
     depth,
     scale,
-    transform: `perspective(${CAMERA}px) translate3d(0, ${px(depth * 0.14)}px, ${px(depth)}px) rotateY(${deg(yaw)}deg) scale(${round(scale, 4)})`
+    transform: `perspective(${CAMERA}px) translate3d(0, 0, ${px(depth * 0.32)}px) rotateY(${deg(yaw)}deg) scale(${round(scale, 4)})`
   };
 }
 
-const TARGETS = '.deck-card-slot, .hqueue[data-deck-queue], .deck-roster-ready, .deck-roster-add, .deck-roster-socket';
+const TARGETS = '.deck-card-slot, .hqueue[data-deck-queue], .deck-roster-field, .deck-roster-ready, .deck-roster-socket';
 
 export function mountRosterCarousel(cards) {
   if (!cards?.querySelectorAll) return { refresh() {}, restore() {} };

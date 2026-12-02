@@ -1074,6 +1074,7 @@ export class CommandBar {
         ui.arm(ui.armed === 'special' ? null : 'special');
       }
     });
+    if (sw?.type?.name && /ION[ _-]*CANNON/i.test(sw.type.name)) this.bWeapon.dataset.supportWeapon = 'ion';
     this.bWeapon.classList.add('dis');
     {
       const b = this.bWeapon,
@@ -1418,8 +1419,8 @@ export class CommandBar {
     };
   }
 
-  showInfo(type, { builder = null, pinned = false, flagship = false, reserveLabel = '' } = {}) {
-    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + reserveLabel;
+  showInfo(type, { builder = null, pinned = false, flagship = false, reserveLabel = '', compactBuild = false } = {}) {
+    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (compactBuild ? '|build' : '') + reserveLabel;
     this.infoPinned = pinned;
     const box = this.info;
     if (this.infoKey === key) {
@@ -1466,14 +1467,14 @@ export class CommandBar {
       use = this.world.tacticalPop?.(type) ?? src('Population_Value').num('Population_Value', 0),
       pop = use > 0 ? -use : type.num('Additional_Population_Capacity', 0);
     box.classList.remove('hint');
-    box.innerHTML = `<div class="etop"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
+    box.innerHTML = `<div class="etop${compactBuild ? ' deck-build-preview' : ''}"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
       <div class="ebody"><div class="eclass"><span></span><span class="eabil"></span></div><div class="eline"></div>
       <p class="etext"></p><p class="ewhy"></p>
       <div class="eagainst"><div class="good"><em></em><div class="eframe"></div></div><div class="bad"><em></em><div class="eframe"></div></div></div></div>`;
     const q = sel => box.querySelector(sel);
     q('.etop').style.backgroundImage = css(iconUrl('e_topbar.tga'));
     const icon = q('.eicon');
-    if (this.commandDeck?.hologram?.active) {
+    if (this.commandDeck?.hologram?.active && (!compactBuild || !isUpgradeType(type))) {
       const portrait = el('deck-holo-render', icon);
       icon.classList.add('deck-holo-figure');
       this.paintPortrait(portrait, type, null, true, true);
@@ -1661,7 +1662,7 @@ export class CommandBar {
         : null;
     }
     const hologram = this.commandDeck?.hologram;
-    const target = this.tipTarget || hologram?.controlTip() || (!hologram?.active && this.hoverTip);
+    const target = this.commandDeck?.deployment?.tip() || this.tipTarget || hologram?.controlTip() || (!hologram?.active && this.hoverTip);
     if (hologram?.active && !target && this.tips.popup) this.tips.destroy();
     else if (target || !hinting) this.tips.hover(target);
   }
@@ -2122,6 +2123,7 @@ export class CommandBar {
     }
     const wx = w.weatherNow?.();
     if (wx) rows.unshift({ weather: wx });
+    if (this.root.hasAttribute('data-battle-line')) rows.splice(wx ? 1 : 0);
     const sig = rows.map(r => (r.weather ? 'wx:' + r.weather.icon : r.type.name + (r.it ? '*' : ''))).join();
     if (sig !== this.sideSig) {
       this.sideSig = sig;

@@ -227,7 +227,7 @@ export class CommandDeck {
         this.stanceHost = document.createElement('div');
         this.stanceHost.className = 'deck-stance-host';
         this.banks = banks;
-        if (this.bar.ui && this.bar.world) this.deployment = mountDeploymentBank(this.bar, banks, orders, this.context.cards);
+        if (this.bar.ui && this.bar.world) this.deployment = mountDeploymentBank(this.bar, banks, this.context.cards);
         const { picker, choices, count } = positionPicker(document);
         this.positionPicker = picker;
         this.positionOrders = choices;
@@ -322,7 +322,7 @@ export class CommandDeck {
         };
         const titles = document.createElement('div');
         titles.className = 'deck-command-titles';
-        for (const name of ['Utilities', 'Orders']) {
+        for (const name of ['Orders', 'Utilities']) {
           const label = document.createElement('span');
           label.className = 'deck-bank-label';
           label.setAttribute('aria-hidden', 'true');
@@ -358,6 +358,10 @@ export class CommandDeck {
       else if (main.nextElementSibling !== row) main.after(row);
     }
     const flat = this.mode !== 'galaxy' && layout.composition === 'battleline';
+    if (this.positionPicker) {
+      const bank = flat ? this.rows.get('Orders') : this.utility;
+      if (this.positionPicker.parentElement !== bank) bank.append(this.positionPicker);
+    }
     if (flat !== this.panel.hasAttribute('data-flat')) {
       if (flat) this.compactDeckOpen = this.panel.open;
       this.panel.open = flat || this.compactDeckOpen;

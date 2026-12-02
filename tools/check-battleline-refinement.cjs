@@ -57,6 +57,9 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         comms: root.querySelector('.deck-projector-notices')?.dataset.signal,
         idleGlow: [...root.querySelectorAll('.deck-projector[data-signal="idle"] .deck-projector-stage')].some(n => n.checkVisibility()),
         nativeLeaks: [...root.querySelectorAll('.deck-cards .hslot.build, .deck-cells .hscroll')].filter(n => n.checkVisibility()).length,
+        fieldCards: root.querySelectorAll('.deck-roster-field').length,
+        emitter: getComputedStyle(root.querySelector('.deck-projector-roster'), '::after').content,
+        banks: [...root.querySelectorAll('.deck-bank-label')].map(n => n.textContent),
         population: rect('.deck-resource-readout[data-resource="population"]'),
         pause: document.querySelector('.game-pause-status')?.getBoundingClientRect().toJSON(),
         legend: !!document.querySelector('.space-overview-key')?.checkVisibility() };
@@ -108,7 +111,10 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     console.log('Evidence:', out, JSON.stringify(wide));
     assert(wide.panel[2] >= 340 && wide.radar[2] >= 345, 'The command bank and map are larger at desktop size');
     assert.equal(wide.rosterScroll, 'none', 'Hide the roster scrollbar without clipping its scrollable cards');
-    assert.equal(wide.panelScroll, 'none', 'No command bank scrollbar');
+    assert(wide.panelScroll === 'none' || await deck.locator('.deck-groups').evaluate(n => getComputedStyle(n).overflow === 'visible'), 'No command bank scrollbar');
+    assert(wide.fieldCards > 0, 'Deployed units appear before selection');
+    assert.notEqual(wide.emitter, 'none', 'The physical emitter remains mounted at rest');
+    assert.deepEqual(wide.banks, ['Orders', 'Utilities']);
     assert.equal(wide.idle, 'idle');
     assert.equal(wide.legend, false);
     assert.equal(wide.idleGlow, false);
@@ -163,15 +169,48 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
       assert.equal(await heading.textContent(), chosen, 'Ability preview leaves the selected subject alone');
       await page.screenshot({ path: join(out, 'support.png') });
     }
-    const openBuild = deck.getByRole('button', { name: 'Build units', exact: true });
-    if (await openBuild.isVisible()) await openBuild.click();
-    const build = deck.locator('.deck-deployment:visible');
+    const build = deck.getByRole('region', { name: 'Build', exact: true });
+    assert(await build.isVisible());
+    const orders = deck.locator('.deck-command-banks > .deck-order-grid');
+    const utils = deck.locator('.deck-command-banks > .deck-utility-grid');
+    for (const [bank, cols] of [[orders, 2], [utils, 4]])
+      assert.equal(await bank.evaluate(n => getComputedStyle(n).gridTemplateColumns.split(' ').length), cols);
+    assert.equal(await deck.getByRole('button', { name: 'Build units', exact: true }).count(), 0, 'No Build/Orders mode switch');
+    const tile = build.locator('.deck-build-tile:not([data-research])').first();
     if (mode === 'space') {
-      await build.waitFor();
-      assert(await build.locator('.deck-utility-grid').isVisible() && await build.locator('.deck-order-grid .deck-deployment-tile').first().isVisible());
+      assert(await tile.isVisible() && await orders.isVisible(), 'Build tiles and Orders appear together');
+      await tile.hover();
+      const preview = deck.locator('.deck-projector-details #encyc:has(.deck-build-preview)');
+      await preview.waitFor();
+      assert(await preview.locator('.etop b').textContent(), 'Build preview names the unit');
+      assert.equal(await preview.evaluate(n => getComputedStyle(n).overflow), 'hidden');
+      const portraits = build.locator('.deck-build-tile:not([data-research]) .deck-deployment-art');
+      if (profile === 'stock') {
+        for (const pattern of [/Build TIE Interceptor/i, /Build TIE Bomber/i]) {
+          const art = build.getByRole('button', { name: pattern }).locator('.deck-deployment-art');
+          await art.and(deck.locator('[data-art-source="prepared"], [data-art-source="model"]')).waitFor({ timeout: 75000 });
+        }
+        assert(await build.locator('.deck-build-tile[data-research]').count() > 0, 'Research lives in Build');
+      } else assert(await portraits.count() > 0);
       await page.screenshot({ path: join(out, 'build.png') });
-      await build.getByRole('button', { name: 'Orders', exact: true }).click();
-      await build.waitFor({ state: 'hidden' });
+      if (process.argv.includes('--build-flow')) {
+        const readyCards = deck.locator('.deck-roster-ready');
+        const readyBefore = await readyCards.count();
+        const buildable = build.locator('.deck-build-tile:not([data-research])[aria-disabled="false"]').first();
+        assert(await buildable.isVisible(), 'The opening has an affordable unit');
+        const type = await buildable.getAttribute('data-build-type');
+        await buildable.click();
+        await playback.click();
+        await deck.locator('[data-component="B_FAST_FORWARD_T"]').click();
+        await frame.waitForFunction(type => game.ui.player.reinforcements.some(t => t.name === type), type, { timeout: 90000 });
+        const ready = deck.locator(`.deck-roster-ready[data-reserve-type=${JSON.stringify(type)}]`);
+        await ready.waitFor();
+        assert(await readyCards.count() > readyBefore, 'Finished production becomes a roster deploy card');
+        await ready.click();
+        assert(await frame.evaluate(type => game.ui.placing?.list.includes(game.ui.player.reinforcements.find(t => t.name === type)), type), 'The card arms the original deployment route');
+        await page.keyboard.press('Escape');
+        assert(await frame.evaluate(() => !game.ui.placing), 'Esc cancels deployment');
+      }
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.mouse.move(195, 145);

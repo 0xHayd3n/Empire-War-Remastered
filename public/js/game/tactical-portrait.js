@@ -145,20 +145,30 @@ export class TacticalPortraits {
     // A member icon is a usable placeholder, but the selected type's authored
     // loose texture takes precedence when it isn't in the shared atlas.
     paint(atlas || memberAtlas || fallback, atlas ? 'atlas' : memberAtlas ? 'member-atlas' : type ? 'fallback' : 'empty');
-    if (building && key) {
-      void this.prepareBuildStill(model, key, land)?.then(url => {
-        if (url && !this.dead && this.slots.get(node) === request) paint(url, 'prepared');
+    const liveStill = () => {
+      if (this.dead || this.slots.get(node) !== request || !model) return;
+      (this.stills ||= new SurfacePortraits({ size: SIZE, limit: 24 })).bind(node, model.file, null, model.kind, model.rig, ready => {
+        if (ready === true && this.slots.get(node) === request) paint('', 'model', node.querySelector('.surface-portrait')?.src);
       });
+    };
+    if (building && key) {
+      const task = this.prepareBuildStill(model, key, land);
+      if (task) void task.then(url => {
+        if (this.dead || this.slots.get(node) !== request) return;
+        if (url) paint(url, 'prepared');
+        else liveStill();
+      });
+      else liveStill();
     }
     if (!type || atlas || (memberAtlas && !name)) return;
     const resolve = async () => {
       const url = name && (await this.texture(name));
-      if (this.dead || this.slots.get(node) !== request || node.dataset.artSource === 'prepared') return;
+      if (this.dead || this.slots.get(node) !== request || ['prepared', 'model'].includes(node.dataset.artSource)) return;
       if (url) {
         paint(url, 'texture');
         return;
       }
-      if (memberAtlas || !model || this.prep) return;
+      if (building || memberAtlas || !model || this.prep) return;
       (this.stills ||= new SurfacePortraits({ size: SIZE, limit: 24 })).bind(node, model.file, null, model.kind, model.rig, ready => {
         if (this.slots.get(node) !== request) return;
         if (ready === true) paint('', 'model', node.querySelector('.surface-portrait')?.src);

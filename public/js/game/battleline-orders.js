@@ -28,7 +28,7 @@ export function orderTile(node, id, teamPing = false) {
     'b_special_weapon',
     'b_special_weapon2'
   ].indexOf(id);
-  if (cell >= 0) node.style.setProperty('--order-cell', `${Math.floor(cell / 4) + 1} / ${(cell % 4) + 1}`);
+  if (cell >= 0) node.style.setProperty('--order-cell', `${Math.floor(cell / 2) + 1} / ${(cell % 2) + 1}`);
   const glyph = actionIllustration(node, 'deck-order-glyph', spec[1]);
   const label = tileCaption(node, spec[2]);
   node.dataset.deckCommandHelp = spec[3];

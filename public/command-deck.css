@@ -969,11 +969,12 @@ html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build
   box-shadow: none;
   background-size: calc(var(--tile-size) + var(--tile-gap)) calc(var(--tile-size) + var(--tile-gap));
 }
-#cmdbar[data-battle-line] .deck-utility-grid {
+#cmdbar[data-battle-line] .deck-order-grid {
   --tile-size: var(--utility-tile);
+  order: -1;
   grid-template: repeat(4, var(--tile-size)) / repeat(2, var(--tile-size));
 }
-#cmdbar[data-battle-line] .deck-order-grid {
+#cmdbar[data-battle-line] .deck-utility-grid {
   --tile-size: var(--order-tile);
   grid-template: repeat(3, var(--tile-size)) / repeat(4, var(--tile-size));
 }
@@ -987,9 +988,9 @@ html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build
   grid-area: 3 / 1;
 }
 #cmdbar[data-battle-line] .deck-utility-grid > [data-deck-team-ping] {
-  grid-area: 4 / 2;
-  width: var(--utility-tile) !important;
-  height: var(--utility-tile) !important;
+  grid-area: 2 / 4;
+  width: var(--order-tile) !important;
+  height: var(--order-tile) !important;
 }
 #cmdbar[data-battle-line] .deck-utility-grid > [data-deck-team-ping]:not([data-beacon-available]) {
   display: none;
@@ -1009,7 +1010,7 @@ html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build
   grid-area: 3 / 2;
 }
 [data-utility-tile='screen'] {
-  grid-area: 4 / 1;
+  grid-area: 3 / 3;
 }
 .deck-utility-grid .deck-stance-host,
 .deck-utility-grid .deck-stance-host > .space-stance-panel:not([hidden]),
@@ -1150,11 +1151,19 @@ html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build
 }
 #cmdbar[data-battle-line] .deck-order-grid > [data-deck-action] {
   grid-area: var(--order-cell, auto);
+  width: var(--tile-size) !important;
+  height: var(--tile-size) !important;
+}
+#cmdbar[data-battle-line] .deck-order-grid .deck-position-picker { grid-area: 3 / 1; }
+#cmdbar[data-battle-line] .deck-order-grid .deck-position-picker > summary {
+  width: var(--tile-size);
+  height: var(--tile-size);
+  min-height: 0;
 }
 #cmdbar[data-battle-line] .deck-utility-grid :is(.deck-command-picker > summary, [data-utility-tile]) {
   inset: auto;
-  width: var(--utility-tile);
-  height: var(--utility-tile);
+  width: var(--tile-size);
+  height: var(--tile-size);
   min-height: 0;
   font-size: 0;
   margin: 0;

@@ -1,7 +1,8 @@
 import { lineGlyph } from './battleline-actions.js';
 
-// Original tiny scene illustrations: a ship and beam, a bomber pass, and a
-// generic planetary-defense shot. The native space weapon may supply its own art.
+// Original tiny scene illustrations: a ship and beam, a bomber pass, an
+// emplaced ion cannon firing, and a generic planetary-defense shot. The native
+// space weapon may supply its own art.
 const supportScenes = {
   orbital: [
     'M2 3 22 7 5 8 8 6z M1 21l5-3 5 2 6-1 6 3v1H1z',
@@ -13,8 +14,29 @@ const supportScenes = {
     'm9 12 2 1-1 3-2-1z m5 2 2 1-1 3-2-1z m5 2 2 1-1 3-2-1z',
     'M2 13h3m1 3h1m4 4 2-1'
   ],
-  space: ['M3 18a11 11 0 0 1 16-3 11 11 0 0 1 3 5v3H1z', 'm11 18 1-4 7-9 3-2-2 5-8 9z', 'M4 8h2m1-5v2m10 6 3 2m-13 7 3-2 3 2']
+  space: ['M3 18a11 11 0 0 1 16-3 11 11 0 0 1 3 5v3H1z', 'm11 18 1-4 7-9 3-2-2 5-8 9z', 'M4 8h2m1-5v2m10 6 3 2m-13 7 3-2 3 2'],
+  ion: [
+    'M3 22h18v1H3z M5 22l2-4 2 .5-2 3.5z M19 22l-2-4-2 .5 2 3.5z M7 22l1.4-3h10.2l1.4 3z M9 19v-2a4.5 4.5 0 0 0 9 0v2z M7.5 15l6-1 1 2-6 1z M10.5 3Q-.9 9 10.5 15L10.9 13.6Q4.3 9 10.9 4.4Z',
+    'M9.8 7.8h7.2v2H9.8z M9.3 8.8a1.3 1.3 0 1 0 2.6 0 1.3 1.3 0 1 0-2.6 0z M17.2 6.9l2.5-1.8 1.2 1.5-2.5 1.8z M17.2 10.1l2.5 1.8 1.2-1.5-2.5-1.8z M16.9 8.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0z',
+    'M20.6 6.8l1.8-1.3-.7 1.5 1.6-.5 M20.6 10.2l1.8 1.3-.7-1.5 1.6.5 M21.8 8.5h1.9'
+  ]
 };
+
+// The ion cannon is one native space special weapon among several; the mounted
+// command keeps only its localized title. Read an explicit
+// data-support-weapon="ion" hook when one is set, else that title. Other
+// weapons, and the land bombing run, keep the native artwork.
+const ionTitle = /(?:^|[^a-z])ion(?:[^a-z]|$)|ionen/i;
+
+export function supportArtKind(node, kind) {
+  if (kind !== 'space') return kind;
+  const hook = String(node.dataset.supportWeapon || '').trim().toLowerCase();
+  if (hook) return hook === 'ion' ? 'ion' : kind;
+  const title = [node.title, node.dataset.deckCommandName, node.dataset.swrTip, node.getAttribute('aria-label')]
+    .filter(Boolean)
+    .join(' ');
+  return ionTitle.test(title) ? 'ion' : kind;
+}
 
 // Give native battle support a small tile without replacing its button, its
 // charge widget, or any of its simulation/targeting decisions.
@@ -25,9 +47,10 @@ const supportCopy = {
 };
 
 export function markSupport(node, kind) {
+  const art = supportArtKind(node, kind);
   const [caption, help] = supportCopy[kind];
-  const glyph = lineGlyph(node, 'deck-support-glyph', supportScenes[kind]);
-  node.dataset.supportArt = kind;
+  const glyph = lineGlyph(node, 'deck-support-glyph', supportScenes[art]);
+  node.dataset.supportArt = art;
   node.dataset.deckCommandHelp = help;
   if (!node.title && !node.dataset.swrTip) node.dataset.deckCommandName = caption;
   node.append(glyph);

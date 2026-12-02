@@ -51,10 +51,21 @@ test('hidden footprints, same-cell blast, reveal and JSON resume agree on the tr
     assert.ok(g.restore(wire));
     assert.equal(g.offsetAt(50, 50), f.offsetAt(50, 50));
     assert.equal(g.drawnOffsetAt(50, 50), f.drawnOffsetAt(50, 50));
+    const published = [];
+    const describe = rec => [rec.x, rec.y, !!rec.pad, rec.concealed];
     assert.equal(
-      g.reveal(() => true),
+      g.reveal(() => false, rec => published.push(describe(rec))),
+      0
+    );
+    assert.deepEqual(published, []);
+    assert.equal(
+      g.reveal(() => true, rec => {
+        published.push(describe(rec));
+        assert.ok(Math.abs(g.drawnOffsetAt(rec.x, rec.y) - g.offsetAt(rec.x, rec.y)) < 1e-5);
+      }),
       1
     );
+    assert.deepEqual(published, [[50, 50, true, false]]);
     for (let x = 48; x <= 52; x += 0.25) {
       const h = ray(g, x, 50.25);
       assert.ok(Math.abs(h.point.z - 20 - g.offsetAt(x, 50.25)) < 1e-5);

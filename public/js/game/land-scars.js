@@ -48,17 +48,18 @@ export class LandScars {
       if (i<pad.w && j<pad.w && pad.a[j*pad.w+i] >= heightAt(t,x,y,true,this.pits)) return false;
     }
     if (impact.depth && this.pits.hit(x,y,impact.radius,{depth:impact.depth,concealed})) {
-      if (!concealed) this.burns.settle(x,y,impact.radius+2);
-      // Tracks and painted marks are on the ground too: a bowl that opened under them
-      // must re-seat them, or they stay hanging over where the surface used to be.
-      this.decals?.settle(x,y,impact.radius+2);
+      if (!concealed) {
+        this.burns.settle(x,y,impact.radius+2);
+        this.decals?.settle(x,y,impact.radius+2);
+      }
     } else if (!concealed) this.burns.hit(x,y,Math.min(impact.radius,4));
     return true;
   }
   update() {
     if (this.world.time >= this.nextReveal) {
       this.nextReveal = this.world.time+.3;
-      if (this.pits.reveal((x,y)=>!this.world.viewFogged(x,y)))
+      // Concealed craters change the drawn terrain only once published.
+      if (this.pits.reveal((x,y)=>!this.world.viewFogged(x,y), rec=>this.decals?.settle(rec.x,rec.y,rec.radius+2)))
         for (let i=0;i<this.burns.rows.length;i++) this.burns.place(i);
     }
   }

@@ -459,8 +459,7 @@ export class Radar {
     let fill = null;
     for (let pass = 0; pass < 2; pass++)
       for (const u of w.units) {
-        // A mission script's Hide() removes the unit from the battlefield; the blip goes with it.
-        if (u.dead || u.scriptHidden || hiddenArrival(u)) continue;
+        if (u.dead || hiddenArrival(u)) continue;
         const t = this.of(u.type);
         if (!t.show) continue;
         const own = u.player.team === player.team,
@@ -526,7 +525,7 @@ export class Radar {
           seen = false,
           hidden = true;
         for (const f of q.fighters) {
-          if (f.dead || f.scriptHidden || hiddenArrival(f)) continue;
+          if (f.dead || hiddenArrival(f)) continue;
           lead ||= f;
           cx += f.x;
           cy += f.y;

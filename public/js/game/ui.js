@@ -2019,7 +2019,11 @@ export class UI {
     if (k.has('PageDown')) rig.dist *= Math.exp(dt * 1.5);
     rig.clamp();
 
-    this.selection = this.selection.filter(s => !s.dead && !hiddenFromPlay(s));
+    this.selection = this.selection.filter(s => {
+      if (!s.dead && !hiddenFromPlay(s)) return true;
+      s.selected = false;
+      return false;
+    });
     this.updateHover(m);
     const pointers = (this.pointers ||= new Pointers(this.r.dom));
     if (this.armed?.startsWith('ability:')) {

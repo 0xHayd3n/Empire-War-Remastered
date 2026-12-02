@@ -3,8 +3,7 @@
 // near the screen edge (a 40-degree bearing here) is drawn larger than its straight-line
 // distance suggests; a distance-based radius leaves its outer hull unclickable.
 const assert = require('node:assert/strict');
-const { launchBrave } = require('C:/Users/haydo/.pi/agent/skills/agent-browsers/browser.cjs');
-const { useCheckout } = require('./use-checkout-universal.cjs');
+const { launchBrave, useReviewCheckout } = require('./review-tactical-brave.cjs');
 
 (async () => {
   const brave = await launchBrave({ headless: true });
@@ -12,7 +11,7 @@ const { useCheckout } = require('./use-checkout-universal.cjs');
     const page = await (await brave.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await useCheckout(page, { fiber: true });
+    await useReviewCheckout(page);
     await page.goto('http://127.0.0.1:8590/');
     const frame = page.frameLocator('#game');
     await frame.locator('[data-id="TITLE_PLAY"]:visible').waitFor({ timeout: 120000 });
@@ -24,28 +23,37 @@ const { useCheckout } = require('./use-checkout-universal.cjs');
         if (performance.now() > deadline) return { failed: 'no live space battle' };
         await tick();
       }
-      const g = game, w = g.world, ui = g.ui, cam = g.renderer.camera;
+      const g = game,
+        w = g.world,
+        ui = g.ui,
+        cam = g.renderer.camera;
       g.paused = true;
       await tick();
+      const { Vector3 } = await import('three');
+      const right = new Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
       const rows = [];
       for (const e of w.selectablesInto([])) {
         if (e.isPad || e.dead || e.hyper) continue;
-        const at = ui.iconAt(e),
-          m = cam.matrixWorldInverse.elements,
-          depth = -(m[2] * at.x + m[6] * at.y + m[10] * at.z + m[14]);
-        if (!(depth > 0)) continue;
+        const at = ui.iconAt(e);
         const p = ui.screenOf(e, {});
         if (p.behind || p.x < 0 || p.y < 0 || p.x > innerWidth || p.y > innerHeight) continue;
-        const k = innerHeight / (2 * Math.tan((cam.fov * Math.PI) / 360) * depth),
-          radius = Math.max(12, (e.isSquad ? 80 : e.visualRadius) * k),
-          pick = ui.screenRadius(e);
-        rows.push({ name: e.type?.name, squad: !!e.isSquad, depth: Math.round(depth), pick: Math.round(pick), drawn: Math.round(radius), ratio: +(pick / radius).toFixed(3) });
+        const centre = new Vector3(at.x, at.y, at.z);
+        const edge = centre
+          .clone()
+          .addScaledVector(right, e.isSquad ? 80 : e.visualRadius)
+          .project(cam);
+        const radius = Math.max(12, Math.abs(edge.x - centre.project(cam).x) * g.renderer.width * 0.5);
+        const pick = ui.screenRadius(e);
+        rows.push({ name: e.type?.name, pick: Math.round(pick), projected: Math.round(radius), ratio: +(pick / radius).toFixed(3) });
       }
       rows.sort((a, b) => a.ratio - b.ratio);
-      return { n: rows.length, worst: rows.slice(0, 5), min: rows.length ? rows[0].ratio : null, fiber: g.renderer.renderer.isFiberRenderer === true };
+      const r = g.renderer.renderer;
+      const fiber =
+        r.isFiberRenderer === true && r.getContext() instanceof WebGL2RenderingContext && r.fiberFrames > 0 && r.info.render.calls > 0;
+      return { n: rows.length, worst: rows.slice(0, 5), min: rows[0]?.ratio ?? null, fiber };
     });
     if (out.failed) throw Error(out.failed);
-    console.log('on-screen selectables', out.n, 'worst pick/drawn ratio', out.min, JSON.stringify(out.worst.slice(0, 3)));
+    console.log('on-screen selectables', out.n, 'worst pick/projected ratio', out.min, JSON.stringify(out.worst.slice(0, 3)));
     assert(out.fiber, 'The mounted window must draw on the default Fiber renderer');
     assert(out.n >= 8, 'Expected on-screen space selectables');
     // Allow a pixel of rounding at the 12px floor; the base build measures 0.79 at the edge.

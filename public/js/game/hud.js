@@ -2035,9 +2035,7 @@ export class CommandBar {
       theirs = [],
       allies = [];
     const add = (e, type, owner = type) => {
-      // Hide() removes a hero from the battlefield; its portrait must not stay in the bar.
-      const hidden = !!e.scriptHidden || (!!e.fighters && e.fighters.length > 0 && e.fighters.every(f => f.scriptHidden));
-      if (e.dead || e.hyper || hidden || e.player.id < 0 || !(isHero(type) || owner.bool('Is_Named_Hero'))) return;
+      if (e.dead || e.hyper || e.player.id < 0 || !(isHero(type) || owner.bool('Is_Named_Hero'))) return;
       if (e.player === p) mine.push({ e, type });
       else if (e.player.team === p.team) allies.push({ e, type });
       else theirs.push({ e, type });

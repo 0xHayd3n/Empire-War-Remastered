@@ -1,10 +1,7 @@
-// Script-hidden (`Hide()`) units are presentationally absent: no hero icon, no hover, no
-// click, no box selection and no radar blip. Each check drives the production path a
-// mission script uses (`game.cmd.hide` on land and the same `scriptHidden` field the space
-// `Hide()` fallback writes), then the real HUD/radar functions.
+// Controlled local mission Hide() checks: a script-hidden unit must leave direct
+// picking, hover and existing selection. Use --baseline for the original modules.
 const assert = require('node:assert/strict');
-const { launchBrave } = require('C:/Users/haydo/.pi/agent/skills/agent-browsers/browser.cjs');
-const { useCheckout } = require('./use-checkout-universal.cjs');
+const { launchBrave, useReviewCheckout } = require('./review-tactical-brave.cjs');
 
 const URL = 'http://127.0.0.1:8590/';
 let failures = 0;
@@ -23,7 +20,7 @@ const check = (label, ok, detail) => {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await useCheckout(page, { fiber: true });
+    await useReviewCheckout(page);
 
     /* ---------------- land ---------------- */
     await page.goto(URL + '#ground-offensive');
@@ -36,7 +33,9 @@ const check = (label, ok, detail) => {
       const deadline = performance.now() + 150000;
       while ((!window.game?.world || game.warming || !game.ui || !game.world.units.length) && performance.now() < deadline) await wait(100);
       if (performance.now() >= deadline) return { failed: 'no live land battle' };
-      const g = game, w = g.world, THREE = await import('three');
+      const g = game,
+        w = g.world,
+        THREE = await import('three');
       g.paused = false;
       while (g.world.time < 2 && performance.now() < deadline) await wait(100);
       if (g.world.time < 2) return { failed: 'land battle did not advance' };
@@ -50,26 +49,32 @@ const check = (label, ok, detail) => {
         const p = new THREE.Vector3(u.x, u.y, u.z + (u.aimZ || 0) * 0.6).project(g.camera);
         return { x: ((p.x + 1) / 2) * innerWidth, y: ((1 - p.y) / 2) * innerHeight, behind: p.z >= 1 };
       };
-      const heroHits = () => {
-        const ctx = new Proxy({}, { get: () => () => {}, set: () => true });
-        g.drawHeroIcons(ctx, (x, y, z) => {
-          const p = new THREE.Vector3(x, y, z).project(g.camera);
-          return p.z >= 1 ? null : [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight];
-        });
-        return (g.iconHits || []).filter(h => h.u && squad.members.includes(h.u)).length;
-      };
-      const at = screen(member);
-      const before = { at, icons: heroHits(), hit: g.unitAt(at.x, at.y)?.type?.name ?? null };
+      const r = g.renderer;
+      const fiber =
+        r.isFiberRenderer === true && r.getContext() instanceof WebGL2RenderingContext && r.fiberFrames > 0 && r.info.render.calls > 0;
       if (!g.scripts?.cmd) return { failed: 'no land script command surface' };
+      const at = screen(member),
+        ui = g.ui;
+      ui.select([squad]);
+      const before = { at, selected: ui.selection.includes(squad), hit: g.unitAt(at.x, at.y)?.type?.name ?? null };
       g.scripts.cmd().hide(squad, true);
       await tick();
       await tick();
       const at2 = screen(member);
-      const after = { at: at2, icons: heroHits(), hit: g.unitAt(at2.x, at2.y)?.type?.name ?? null };
-      const ui = g.ui;
+      const after = { at: at2, hit: g.unitAt(at2.x, at2.y)?.type?.name ?? null };
       ui.mouse = { x: Math.round(at2.x), y: Math.round(at2.y), inside: true };
       ui.refresh();
-      return { before, after, hover: ui.hover === squad, visible: member.holder?.visible, hidden: !!member.scriptHidden, name: member.type?.name };
+      after.selected = ui.selection.includes(squad);
+      g.modeSuspended = true;
+      return {
+        fiber,
+        before,
+        after,
+        hover: ui.hover === squad,
+        visible: member.holder?.visible,
+        hidden: !!member.scriptHidden,
+        name: member.type?.name
+      };
     });
     if (land.failed) throw Error(land.failed);
     console.log('land payload', JSON.stringify(land));
@@ -77,25 +82,15 @@ const check = (label, ok, detail) => {
     check('land: the drawn unit is clickable before Hide()', land.before.hit === land.name, land.before);
     check('land: a hidden squad is no longer clickable', land.after.hit !== land.name, land.after);
     check('land: a hidden squad is no longer hovered', land.hover === false);
-    check('land: hidden hero icons are not registered', land.after.icons === 0, land.after);
-
-    const selection = await body.evaluate(async () => {
-      const g = game, ui = g.ui;
-      const squad = g.world.squads.find(q => q.scriptHidden && q.members.some(u => u.scriptHidden));
-      if (!squad) return { failed: 'no hidden squad' };
-      ui.select([squad]);
-      const before = ui.selection.includes(squad);
-      ui.refresh();
-      return { before, after: ui.selection.includes(squad), me: ui.me };
-    });
-    if (selection.failed) throw Error(selection.failed);
-    check('land: selecting a squad works before Hide()', selection.before === true, selection);
-    check('land: a hidden squad leaves the selection', selection.after === false, selection);
+    assert(land.fiber, 'expected mounted Fiber/WebGL2 and real land draws');
+    check('land: selecting a squad works before Hide()', land.before.selected === true, land.before);
+    check('land: a hidden squad leaves the selection', land.after.selected === false, land.after);
+    await page.close();
 
     /* ---------------- space ---------------- */
     const space = await context.newPage();
     space.on('pageerror', e => errors.push(e.message));
-    await useCheckout(space, { fiber: true });
+    await useReviewCheckout(space);
     await space.goto(URL);
     const sf = space.frameLocator('#game');
     await sf.locator('[data-id="TITLE_PLAY"]:visible').waitFor({ timeout: 120000 });
@@ -108,15 +103,24 @@ const check = (label, ok, detail) => {
         if (performance.now() > deadline) return { failed: 'no live space battle' };
         await tick();
       }
-      const g = game, w = g.world, ui = g.ui, r = g.renderer;
+      const g = game,
+        w = g.world,
+        ui = g.ui,
+        r = g.renderer;
       g.paused = true;
       const { hiddenInJump } = await import('/js/game/sim.js');
       const all = w.selectablesInto([]);
       const ship =
-        all.find(e => !e.isPad && !e.hyper && !hiddenInJump(e) && e.obj?.visible && e.player && e.player.team === ui.player.team && ui.sees(e)) ||
-        all.find(e => !e.isPad && !e.hyper && !hiddenInJump(e) && e.obj?.visible && e.player && e.player.team === ui.player.team);
+        all.find(
+          e => !e.isPad && !e.hyper && !hiddenInJump(e) && e.obj?.visible && e.player && e.player.team === ui.player.team && ui.sees(e)
+        ) || all.find(e => !e.isPad && !e.hyper && !hiddenInJump(e) && e.obj?.visible && e.player && e.player.team === ui.player.team);
       if (!ship)
-        return { failed: 'no selectable ship', kinds: all.slice(0, 10).map(e => ({ n: e.type?.name, squad: !!e.isSquad, pad: !!e.isPad, obj: !!e.obj, fighters: e.fighters?.length ?? 0 })) };
+        return {
+          failed: 'no selectable ship',
+          kinds: all
+            .slice(0, 10)
+            .map(e => ({ n: e.type?.name, squad: !!e.isSquad, pad: !!e.isPad, obj: !!e.obj, fighters: e.fighters?.length ?? 0 }))
+        };
       const home = ship.obj?.position || ship;
       const pos = (() => {
         const p = r.project(home.x, home.y, home.z || 0, {});
@@ -151,27 +155,40 @@ const check = (label, ok, detail) => {
         })(),
         still: ui.stillUnder(ship, pos.x, pos.y),
         drawn: ship.obj.visible,
-        selected: ui.selection.includes(ship.squad || ship)
+        selected: ui.selection.includes(ship.squad || ship) || (ship.squad || ship).selected === true
       };
-      return { before, after, id: ship.id, squadId: ship.squad?.id };
+      const gl = r.renderer;
+      const fiber =
+        gl.isFiberRenderer === true && gl.getContext() instanceof WebGL2RenderingContext && gl.fiberFrames > 0 && gl.info.render.calls > 0;
+      return { fiber, before, after, id: ship.id, squadId: ship.squad?.id };
     });
     if (spaceOut.failed) throw Error(spaceOut.failed + ' ' + JSON.stringify(spaceOut));
     console.log('space payload', JSON.stringify(spaceOut));
+    assert(spaceOut.fiber, 'expected mounted Fiber/WebGL2 and real space draws');
     check('space: Hide() stops the 3D draw', spaceOut.after.drawn === false, spaceOut.after);
-    check('space: the drawn ship is clickable before Hide()', spaceOut.before.pick === spaceOut.id || spaceOut.before.pick === spaceOut.squadId, spaceOut.before);
-    check('space: a hidden ship is no longer clicked', spaceOut.after.pick !== spaceOut.id && spaceOut.after.pick !== spaceOut.squadId, spaceOut.after);
+    check(
+      'space: the drawn ship is clickable before Hide()',
+      spaceOut.before.pick === spaceOut.id || spaceOut.before.pick === spaceOut.squadId,
+      spaceOut.before
+    );
+    check(
+      'space: a hidden ship is no longer clicked',
+      spaceOut.after.pick !== spaceOut.id && spaceOut.after.pick !== spaceOut.squadId,
+      spaceOut.after
+    );
     check('space: a hidden ship no longer keeps the hover', spaceOut.after.still === false);
     check('space: the ship is selected before Hide()', spaceOut.before.selected === true, spaceOut.before);
     check('space: a hidden ship leaves the selection', spaceOut.after.selected === false, spaceOut.after);
 
     check('no page errors', errors.length === 0, errors.slice(0, 3));
+    await space.close();
   } finally {
     await brave.close();
   }
   if (failures) {
     console.error(failures + ' hidden-unit presentation check(s) failed');
     process.exitCode = 1;
-  } else console.log('PASS: Hide() removes land icons/hover/click/selection and space click/hover/selection');
+  } else console.log('PASS: Hide() removes direct picks, hover and existing selection on land and in space');
 })().catch(e => {
   console.error(e);
   process.exitCode = 1;

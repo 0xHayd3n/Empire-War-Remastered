@@ -1248,7 +1248,9 @@ export class LandGame {
           f.rot = 0;
           f.scale = 1;
           f.vx = f.vy = 0;
-          return !u.dead && world.time < until;
+          // The model is hidden by shroud, a transport or a script; its attached
+          // emitter must not keep announcing the unit from inside the fog.
+          return !u.dead && world.time < until && !world.viewFogged(u.x, u.y) && (u.holder ? u.holder.visible !== false : true);
         },
         { maxEmit: 4 }
       );

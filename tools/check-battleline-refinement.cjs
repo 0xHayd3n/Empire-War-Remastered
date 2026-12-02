@@ -147,11 +147,23 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     assert(wide.panelScroll === 'none' || await deck.locator('.deck-groups').evaluate(n => getComputedStyle(n).overflow === 'visible'), 'No command bank scrollbar');
     assert(wide.fieldCards > 0, 'Deployed units appear before selection');
     assert.notEqual(wide.emitter, 'none', 'The physical emitter remains mounted at rest');
-    assert.deepEqual(wide.banks, [], 'No Orders or Utilities titles when nothing is selected');
-    assert.equal(wide.commandMode, 'idle');
     const orders = deck.locator('.deck-command-pair .deck-order-grid');
     const utils = deck.locator('.deck-command-pair .deck-utility-grid');
-    assert(!await orders.isVisible() && !await utils.isVisible(), 'An empty selection exposes no command tiles');
+    const assertIdleBanks = async () => {
+      const idle = await geometry();
+      assert.equal(idle.commandMode, 'idle');
+      assert.deepEqual(idle.banks, ['Orders', 'Utilities']);
+      const grids = await Promise.all([orders, utils].map(async bank => {
+        assert(await bank.isVisible(), 'The empty grid stays visible');
+        return bank.evaluate(grid => {
+          const { gridTemplateColumns, gridTemplateRows } = getComputedStyle(grid);
+          if ([...grid.children].some(child => getComputedStyle(child).display !== 'none')) return null;
+          return [gridTemplateColumns.split(' ').length, gridTemplateRows.split(' ').length];
+        });
+      }));
+      assert.deepEqual(grids, [[2, 4], [4, 3]], 'All empty slots stay visible without command buttons');
+    };
+    await assertIdleBanks();
     assert.equal(wide.idle, 'idle');
     assert.equal(wide.legend, false);
     assert.equal(wide.idleGlow, false);
@@ -228,7 +240,10 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     assert.equal(await heading.textContent(), chosen, 'Battlefield hover does not replace the selected subject');
     assert.equal(await subject.getAttribute('data-signal'), 'selection');
     await deck.locator('xpath=self::*[@data-deck-command-mode="command"]').waitFor();
-    assert.deepEqual((await geometry()).banks, ['Orders', 'Utilities']);
+    const selected = await geometry();
+    assert.deepEqual(selected.banks, ['Orders', 'Utilities']);
+    assert(await deck.locator('.deck-command-pair [data-deck-action]:visible').count() > 0, 'Selection activates command tiles');
+    assert(selected.panel.every((value, i) => Math.abs(value - wide.panel[i]) < 1), 'Selection does not move or resize the desktop panel');
     assert.equal(await deck.locator('.deck-projector-details').getAttribute('data-signal'), 'idle', 'Unit hover never fills the command preview');
     await page.screenshot({ path: join(out, 'selection.png') });
 
@@ -347,6 +362,11 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     await opener.click();
     assert.deepEqual(await slots(...buildBanks), narrowSlots, 'Bank geometry matches on narrow screens too');
     await page.screenshot({ path: join(out, 'narrow-build.png') });
+    await page.keyboard.press('Escape');
+    await frame.evaluate(() => game.ui.select([]));
+    await deck.locator('xpath=self::*[@data-deck-command-mode="idle"]').waitFor();
+    await assertIdleBanks();
+    await page.screenshot({ path: join(out, 'narrow-idle.png') });
     assert.deepEqual(errors, []);
     console.log(`PASS: ${profile} ${mode} Battle Line layout, ${points.length ? 'battlefield hover' : 'roster selection'}, stable selection, and narrow screen.`, { build: mode === 'space', support: !!(await support.count()) });
   } catch (error) {

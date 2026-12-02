@@ -795,7 +795,10 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
   width: 90%;
   height: 90%;
 }
-#cmdbar[data-deck-command-mode]:not([data-deck-command-mode='command']) :is(.deck-command-pair, .deck-support, .deck-plan-drafts) {
+/* Keep the framed recesses at rest, but take their live controls out of layout and tab order. */
+#cmdbar[data-deck-command-mode='idle'] .deck-command-pair .deck-bank-grid > *,
+#cmdbar[data-deck-command-mode='build'] .deck-command-pair,
+#cmdbar[data-deck-command-mode]:not([data-deck-command-mode='command']) :is(.deck-support, .deck-plan-drafts) {
   display: none !important;
 }
 #cmdbar[data-battle-line] .shared-command-deck > .deck-groups {

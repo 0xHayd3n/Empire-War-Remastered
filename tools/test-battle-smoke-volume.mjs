@@ -24,7 +24,26 @@ function harness(land = true) {
   return { scene, world, camera, up, smoke: new BattleSmokeVolume(scene, land) };
 }
 
+// A Z-up space camera parked above the field and looking down: every plume in
+// the eviction cases below starts inside the frustum, so "retained" and
+// "renderable" are the same question.
+function levelCamera() {
+  const camera = new T.PerspectiveCamera(55, 16 / 9, 1, 20000);
+  camera.up.set(0, 1, 0);
+  camera.position.set(0, 0, 200);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  return camera;
+}
+
 const cards = smoke => smoke.plumes.filter(p => p.active).flatMap(p => p.cards);
+const slotX = smoke => smoke.plumes.map(p => (p.active ? p.x : null));
+const liveX = smoke =>
+  slotX(smoke)
+    .filter(x => x !== null)
+    .sort((a, b) => a - b);
 const translation = card => new T.Vector3().setFromMatrixPosition(card.mesh.matrixWorld);
 const lum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 // The module clamps a step to 0.1 s so a hitch cannot restart a plume, so tests
@@ -76,6 +95,67 @@ test('the pool is capped and exhausts by recycling, never by refusing the newest
   );
   smoke.frame(0.016, camera, world, new T.Vector3(0, 0, 1));
   assert.ok(smoke.stats().drawn <= 18);
+});
+
+test('a full pool recycles the oldest live blast, not the newest, after out-of-order expiries', () => {
+  // Space, camera above the field looking down; eight blasts in emit order free
+  // slots out of order, two refills reuse those slots, then the pool overfills.
+  const smoke = new BattleSmokeVolume(new T.Scene());
+  const camera = levelCamera();
+  const world = { viewFogged: () => false };
+  const sun = new T.Vector3(0, 0, -1);
+
+  for (let x = 0; x <= 7; x++) assert.equal(smoke.emit(x, 0, 0, 10), true);
+  assert.deepEqual(slotX(smoke), [6, 7, 2, 3, 4, 5], 'the pool filled, then recycled its two oldest slots');
+
+  for (let i = 0; i < 12; i++) smoke.frame(0.1, camera, world, sun);
+  const expired = slotX(smoke).filter(x => x === null).length;
+  assert.equal(expired, 1, 'seeded lives retire one plume out of slot order before the refill');
+
+  assert.equal(smoke.emit(8, 0, 0, 10), true, 'a freed slot is reused');
+  assert.equal(smoke.emit(9, 0, 0, 10), true, 'the next blast recycles the oldest survivor');
+  assert.deepEqual(liveX(smoke), [4, 5, 6, 7, 8, 9], 'no blast younger than an evicted one is dropped');
+
+  // Slot order no longer carries emission order, and the surviving old blasts all
+  // share one age, so only the emission ordinal can pick the victim.
+  const ages = smoke.plumes.filter(p => p.active).map(p => p.age);
+  assert.equal(new Set(ages.filter(a => a > 1)).size, 1, 'the old survivors are tied in age: ' + ages.join(','));
+
+  assert.equal(smoke.emit(10, 0, 0, 10), true);
+  assert.deepEqual(liveX(smoke), [5, 6, 7, 8, 9, 10], 'x=4 is the oldest live blast and the one evicted');
+  assert.deepEqual(slotX(smoke), [6, 7, 9, 8, 10, 5], "the newest blast takes the oldest blast's slot");
+  assert.equal(smoke.stats().plumes, 6, 'still six plumes and no more');
+
+  // The recycle must be visible smoke, not just bookkeeping: the newest blast
+  // draws (a plume fades in from age 0, so advance one presentation step) and the
+  // evicted blast is no longer in the pool at all.
+  assert.ok(smoke.frame(0.1, camera, world, sun) >= 3, 'the pool draws after the recycle');
+  const newest = smoke.plumes.find(p => p.active && p.x === 10);
+  assert.ok(
+    newest.cards.every(c => c.mesh.visible && c.material.opacity > 0),
+    'the recycled plume renders its three cards'
+  );
+  assert.equal(
+    smoke.plumes.some(p => p.active && p.x === 4),
+    false,
+    'the evicted blast left no stale plume behind'
+  );
+});
+
+test('a reused free slot does not reorder eviction: a tie breaks on emission order', () => {
+  const { smoke } = harness();
+  for (let x = 0; x < 6; x++) smoke.emit(x, 0, 0, 60);
+  smoke.emit(6, 0, 0, 60); // full: recycles slot 0
+  assert.deepEqual(slotX(smoke), [6, 1, 2, 3, 4, 5]);
+  smoke.retire(smoke.plumes[1]); // x=1 expires under the pointer
+  assert.equal(smoke.emit(7, 0, 0, 60), true);
+  assert.deepEqual(slotX(smoke), [6, 7, 2, 3, 4, 5], 'a stale slot is refilled; slot order is now untrustworthy');
+
+  // Every age is still tied, so the oldest emission must win: x=2 at slot 2, not
+  // the fresher x=7 the stale pointer has moved onto.
+  assert.equal(smoke.emit(8, 0, 0, 60), true);
+  assert.deepEqual(slotX(smoke), [6, 7, 8, 3, 4, 5], 'the oldest emission at slot 2 was recycled, not fresh x=7');
+  assert.deepEqual(liveX(smoke), [3, 4, 5, 6, 7, 8]);
 });
 
 test('seeding is deterministic: same events, same card matrices, colours and textures', () => {

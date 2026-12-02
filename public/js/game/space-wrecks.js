@@ -9,7 +9,14 @@ import { HullCuts } from './hull-cut-cache.js';
 const MAX = 64,
   PER_SHIP = 6,
   LIFE = 48,
-  STEP = 1 / 60;
+  STEP = 1 / 60,
+  // The battle view clamps a real frame to 0.1 s, then scales it by the tactical speed
+  // (0.5-2x), so 0.2 s of game time is the largest honest frame. Render-only debris must
+  // advance its visible lifetime and its Rapier motion by the same accepted slice: capping
+  // only the physics accumulator made slow frames at 2x cut travel in half while debris
+  // still expired on schedule. The cap is a ceiling, not a backlog. (main.js clamps the
+  // real frame; galacticspeed.js bounds the speed.)
+  MAX_FRAME = 0.2;
 export class SpaceWrecks {
   constructor(R, scene) {
     this.R = R;
@@ -126,15 +133,16 @@ export class SpaceWrecks {
   }
   step(dt, world) {
     if ((!this.pieces.length && !this.residue.pieces.length) || !(dt > 0)) return;
-    this.owed += Math.min(dt, 0.1);
+    const t = Math.min(dt, MAX_FRAME);
+    this.owed += t;
     while (this.owed >= STEP) {
       this.world.step();
       this.owed -= STEP;
     }
-    this.residue.sync(dt, world && ((x, y) => world.viewFogged(x, y)));
+    this.residue.sync(t, world && ((x, y) => world.viewFogged(x, y)));
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const p = this.pieces[i];
-      p.age += dt;
+      p.age += t;
       if (p.age > LIFE) {
         this.remove(i);
         continue;

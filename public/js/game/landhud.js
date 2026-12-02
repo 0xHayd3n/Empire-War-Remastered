@@ -23,6 +23,7 @@ import { CELL } from './terrain.js';
 import { contactSymbol } from './radarcontacts.js';
 import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { Radar } from './radar.js';
+import { landContactVisible } from './tactical-visibility.js';
 import { chartTerrain, chartPoint, chartView, diamondRadar, radarFractions, radarPlane } from './battleline-map.js';
 import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
@@ -940,7 +941,7 @@ export class LandUI {
     };
     if (S)
       for (const u of w.units) {
-        if (u.dead || u.inside) continue;
+        if (u.dead || u.inside || u.scriptHidden || u.netHidden) continue;
         const q = u.squad,
           many = q && q.members.length > 1;
         if (many && done.has(q)) continue;
@@ -950,6 +951,7 @@ export class LandUI {
         const own = u.side === me || (u.side >= 0 && w.ally(u.side, me)),
           enemy = !own && u.side >= 0;
         if (enemy && (!t.enemy || u.cloaked || (!radar && !u.capturable && u.seen === false))) continue;
+        if (chart && enemy && !this.seeAll && !landContactVisible(w, me, u)) continue;
         if (!own && !this.seeAll && u.seen === false && !t.fogged) continue;
         if (many) done.add(q);
         draw(t, u.x, u.y, u.heading || 0, u.side, q?.native);

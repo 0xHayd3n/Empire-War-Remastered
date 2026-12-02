@@ -61,6 +61,49 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         pause: document.querySelector('.game-pause-status')?.getBoundingClientRect().toJSON(),
         legend: !!document.querySelector('.space-overview-key')?.checkVisibility() };
     });
+    if (process.argv.includes('--fog')) {
+      const result = await frame.evaluate(async () => {
+        const { world: w, ui } = game, land = game.setup.mode === 'land';
+        const me = land ? game.me : ui.player;
+        const target = w.units.find(u => !u.dead && (land
+          ? u.structure && u.side >= 0 && !w.ally(u.side, me) && u.holder
+          : u.isStructure && u.player.id >= 0 && u.player.team !== me.team && u.obj));
+        if (!target) throw Error('No enemy structure in this battle');
+        // Reproduce a previously seen structure now inside the fog without
+        // issuing player orders or editing normal game data.
+        const original = w.viewFogged.bind(w), model = target.holder || target.obj;
+        let hidden = false;
+        game.setup.fog = w.fog = true;
+        w.viewFogged = (x, y) => x === target.x && y === target.y ? hidden : original(x, y);
+        if (land) target.everSeen = target.seen = true;
+        else target.seenBy |= me.bit;
+        const wait = async predicate => {
+          const limit = performance.now() + 6000;
+          while (!predicate() && performance.now() < limit) await new Promise(requestAnimationFrame);
+          return predicate();
+        };
+        game.hudTimer = 0;
+        const inView = await wait(() => model.visible && (land || ui.sees(target)));
+        hidden = true;
+        game.hudTimer = 0;
+        const inFog = await wait(() => !model.visible);
+        let pickable;
+        if (land) {
+          const hits = game.iconHits;
+          game.iconHits = [{ u: target, x: 100, y: 100, r: 15 }];
+          try { pickable = game.markerAt(100, 100) === target; }
+          finally { game.iconHits = hits; }
+        } else pickable = ui.sees(target);
+        hidden = false;
+        game.hudTimer = 0;
+        const returns = await wait(() => model.visible && (land || ui.sees(target)));
+        return { target: target.type.name, inView, inFog, pickable, returns };
+      });
+      assert(result.inView && result.inFog && !result.pickable && result.returns, JSON.stringify(result));
+      assert.deepEqual(errors, []);
+      console.log(`PASS: ${profile} ${mode} remembered structure model and hit target hide in fog and return on reveal.`, result);
+      return;
+    }
     const wide = await geometry();
     console.log('Evidence:', out, JSON.stringify(wide));
     assert(wide.panel[2] >= 340 && wide.radar[2] >= 345, 'The command bank and map are larger at desktop size');

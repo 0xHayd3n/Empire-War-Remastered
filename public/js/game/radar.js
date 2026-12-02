@@ -1,5 +1,6 @@
 import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { contactSymbol } from './radarcontacts.js';
+import { spaceContactVisible } from './tactical-visibility.js';
 import { drawTacticalLayers } from './tactical-map-layers.js';
 import { chartPoint, chartView, diamondRadar, radarPlane } from './battleline-map.js';
 import { db } from '../gamedata.js';
@@ -460,7 +461,7 @@ export class Radar {
     let fill = null;
     for (let pass = 0; pass < 2; pass++)
       for (const u of w.units) {
-        if (u.dead || hiddenArrival(u)) continue;
+        if (u.dead || u.scriptHidden || u.netHidden || hiddenArrival(u)) continue;
         const t = this.of(u.type);
         if (!t.show) continue;
         const own = u.player.team === player.team,
@@ -468,6 +469,7 @@ export class Radar {
         // without a radar source an enemy still shows while the side can see it (as the original in campaign battles,
         // where neither side has one): only enemies out of sight need the radar
         if (isEnemy && (!t.enemy || u.cloaked || (!radar && !u.capture && w.fog && !(u.seenBy & bit)))) continue;
+        if (chart && isEnemy && !this.seeAll && !spaceContactVisible(w, player, u)) continue;
         if (!own && w.fog && !this.seeAll && !(u.seenBy & bit) && !t.fogged) continue;
         // A built-on pad gives way to what stands on it, unless the viewer cannot see that: then the pad stays, in the
         // colour the viewer last saw.
@@ -530,7 +532,8 @@ export class Radar {
           seen = false,
           hidden = true;
         for (const f of q.fighters) {
-          if (f.dead || hiddenArrival(f)) continue;
+          if (f.dead || f.scriptHidden || f.netHidden || hiddenArrival(f)) continue;
+          if (chart && !this.seeAll && q.player.team !== player.team && !spaceContactVisible(w, player, f)) continue;
           lead ||= f;
           cx += f.x;
           cy += f.y;

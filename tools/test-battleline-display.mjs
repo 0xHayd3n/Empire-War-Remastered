@@ -3,6 +3,19 @@ import { hologramSignal } from '../public/js/game/battleline-hologram.js';
 import { abilityFace, actionImage } from '../public/js/game/battleline-actions.js';
 import { actionScenes } from '../public/js/game/battleline-art.js';
 import { objectiveTimeouts, battleObjectiveView } from '../public/js/game/battleline-objectives.js';
+import { landContactVisible, spaceContactVisible } from '../public/js/game/tactical-visibility.js';
+
+const viewer = { id: 0, team: 0, bit: 1 };
+const contact = { player: { id: 1, team: 1 }, side: 1, x: 60, y: 60, seen: true, seenBy: 1 };
+const fog = { fog: true, ally: (a, b) => a === b, viewFogged: x => x >= 50 };
+assert(!landContactVisible(fog, 0, contact), 'A remembered ground structure in fog is not a live contact');
+assert(!spaceContactVisible(fog, viewer, contact), 'A remembered orbital structure is not a live contact');
+assert(!spaceContactVisible(fog, viewer, { isSquad: true, fighters: [contact] }));
+const visible = { ...contact, x: 40 };
+assert(landContactVisible(fog, 0, visible));
+assert(spaceContactVisible(fog, viewer, { isSquad: true, fighters: [contact, visible] }));
+assert(spaceContactVisible({ ...fog, reveal: true }, viewer, contact));
+assert(!spaceContactVisible({ ...fog, reveal: true }, viewer, { ...contact, scriptHidden: true }));
 
 assert.equal(hologramSignal({}), 'idle');
 const custom = { kind: 'CUSTOM_FIELD', label: 'Gravity well', icon: 'mod_well.tga' };

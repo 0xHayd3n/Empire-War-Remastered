@@ -197,7 +197,7 @@ export class TacticalDesk {
           }
         }
       },
-      ...this.layerToggles.map(entry => ({ ...entry, dest: map })),
+      ...this.layerToggles.filter(entry => entry.key !== 'layer-contacts').map(entry => ({ ...entry, dest: map })),
       { key: 'objectives', label: 'Jump to objective', nodes: [this.objectiveList], dest: map, flyout: map }
     ];
     if (this.land) entries.push({ key: 'foliage', label: 'Clear foliage in front of selection', toggle: this.canopy, dest: map });

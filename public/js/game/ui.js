@@ -50,6 +50,7 @@ import { FleetStances } from './fleet-stances.js';
 import { AbilityGroupPanel } from './group-abilities.js';
 import { TacticalPlan } from './tactical-plan.js';
 import { LastKnownContacts } from './last-known-contacts.js';
+import { spaceContactVisible } from './tactical-visibility.js';
 import { SpaceOverview, SpaceFormation, SpaceProduction, formationOrders, drawFormationPlan } from './space-command-view.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -2093,7 +2094,7 @@ export class UI {
   }
 
   sees(s) {
-    return this.game.observer ? this.world.viewerSees(s) : this.world.canSee(this.player, s);
+    return spaceContactVisible(this.world, this.game.observer ? this.world.viewer : this.player, s);
   }
 
   drawOverlay(g) {
@@ -2145,7 +2146,7 @@ export class UI {
     this.overlayFrame = (this.overlayFrame || 0) + 1;
     const shown = this.world.selectablesInto((this.shown ||= []));
     const badgeStyle = remasteredUnitBadges(), compactMarkers = badgeStyle && battleLineMarkers(this.bar);
-    if (this.contactMemory && (prefs.lastKnownContacts || this.tacticalDesk?.layers.contacts)) {
+    if (!this.bar?.root.hasAttribute('data-battle-line') && this.contactMemory && (prefs.lastKnownContacts || this.tacticalDesk?.layers.contacts)) {
       this.contactMemory.update(this, shown);
       if (prefs.lastKnownContacts && this.spaceOverview.active) this.contactMemory.draw(g, this);
     } else this.contactMemory?.clear();

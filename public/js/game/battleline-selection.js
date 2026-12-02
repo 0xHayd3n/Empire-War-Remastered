@@ -3,6 +3,7 @@ import { portraitClassLabel } from './portraitbadge.js';
 import { lineGlyph } from './battleline-actions.js';
 import { decorateBattleLineClass } from './battleline-roster.js';
 import { hologramSignal } from './battleline-hologram.js';
+import { landContactVisible } from './tactical-visibility.js';
 
 const rangeText = (unit, space) => {
   const actors = (unit.members || unit.fighters || [unit]).filter(u => !u.dead);
@@ -86,7 +87,11 @@ export function mountSelectionProfile(bar, body) {
   }
   const members = stat('Squad');
   let subject, type, lastSignal, count;
-  const usable = u => u?.type && !u.dead && !u.gone && !u.scriptHidden && !u.netHidden && u.seen !== false;
+  const usable = u => {
+    if (!u?.type || u.dead || u.gone || u.scriptHidden || u.netHidden || u.seen === false) return false;
+    if (bar.game.setup?.mode === 'land') return !u.members?.length || u.members.some(m => !m.dead && landContactVisible(bar.game.world, bar.game.me, m));
+    return bar.ui.sees?.(u) ?? true;
+  };
   function update(enabled, hover = null, onlyChanged = false) {
     if (!enabled || !bar.ui) {
       panel.hidden = true;

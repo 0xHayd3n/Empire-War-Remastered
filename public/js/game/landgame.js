@@ -21,6 +21,7 @@ import { mpBattleParent } from './galacticmpbattle.js';
 import * as THREE from 'three';
 import { fallbackPortrait, paintPortraitBadge } from './portraitbadge.js';
 import { BattleUnitBadges, remasteredUnitBadges, unitBadgeTop, battleLineMarkers } from './battle-unit-badge.js';
+import { landContactVisible } from './tactical-visibility.js';
 import { tacticalBearing, tacticalViewYaw } from './battleline-map.js';
 import { prepareDetachments } from './skirmishdetachments.js';
 import { prepareBattlePortraits } from './tactical-portrait.js';
@@ -370,7 +371,7 @@ function readyDrawsOnly(R, mustDraw) {
 // Selection marks stand for a model on the field, not for simulation membership: fog, script Hide and a net-replaced
 // model conceal it without clearing selection. Mirrors the holder visibility rule so a hidden unit never leaves a
 // floating ring or shifts its squad anchor away from the members a player can see.
-const markOnField = u => !u.dead && !u.inside && u.seen !== false && !u.scriptHidden && !u.netHidden;
+const markOnField = (u, world, side) => !u.dead && !u.inside && landContactVisible(world, side, u);
 
 const LAND_BOLT = { radius: 45, power: 0.9, blast: 110, blastPower: 1.6, blastTime: 0.18 };
 const LOAD_WAIT = { first: 20000, after: 2000 },
@@ -3401,7 +3402,7 @@ export class LandGame {
     // topmost marker, which was drawn last.
     for (let i = (hits?.length || 0) - 1; i >= 0; i--) {
       const { x, y, r, u } = hits[i];
-      if (!u || u.dead || u.seen === false || u.scriptHidden || u.netHidden) continue;
+      if (!u || !markOnField(u, this.world, this.me)) continue;
       const dx = sx - x, dy = sy - y;
       if (Math.abs(dx) > r || Math.abs(dy) > r) continue;
       const d = dx * dx + dy * dy;
@@ -3416,7 +3417,7 @@ export class LandGame {
     const marker = this.markerAt(sx, sy);
     if (marker) return marker.squad === squad;
     for (const u of squad.members || [])
-      if (!u.dead && u.seen !== false && !u.inside && !u.structure && !u.scriptHidden && !u.netHidden && this.standHit(u, sx, sy) < 1) return true;
+      if (markOnField(u, this.world, this.me) && !u.structure && this.standHit(u, sx, sy) < 1) return true;
     return false;
   }
 
@@ -3430,7 +3431,7 @@ export class LandGame {
       bd = 1;
     const boxedBuilding = u => u.structure && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || u.scriptHidden) continue;
+      if (!markOnField(u, this.world, this.me)) continue;
       if (boxedBuilding(u)) continue;
       const score = this.standHit(u, sx, sy);
       if (score < bd) {
@@ -3441,7 +3442,7 @@ export class LandGame {
     let boxed = null,
       area = Infinity;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || u.scriptHidden || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
+      if (!markOnField(u, this.world, this.me) || u.structure || !u.inView || !u.inst?.box || u.inst.box.isEmpty()) continue;
       const b = u.inst.box,
         m = u.holder.matrixWorld;
       let x0 = Infinity,
@@ -3484,7 +3485,7 @@ export class LandGame {
     let near = null,
       nd = Infinity;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || !boxedBuilding(u)) continue;
+      if (!markOnField(u, this.world, this.me) || !boxedBuilding(u)) continue;
       inv.copy(u.holder.matrixWorld).invert();
       const r = ray.ray.copy(r0).applyMatrix4(inv);
       if (!r.intersectBox(u.inst.box, hit)) continue;
@@ -3499,7 +3500,7 @@ export class LandGame {
     const g = this.groundAt(sx, sy);
     if (g)
       for (const u of this.world.units)
-        if (u.structure && !u.dead && !u.scriptHidden && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
+        if (u.structure && markOnField(u, this.world, this.me) && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
           return u;
     return best;
   }
@@ -3824,7 +3825,7 @@ export class LandGame {
       this.ui.refresh();
       if (this.setup.fog !== false && !this.reveal && !this.tacticalCinematics?.on) {
         w.updateSight(this.me);
-        for (const u of w.units) u.holder.visible = u.seen && !u.inside && !u.scriptHidden && !u.netHidden && !this.vehicleWrecks?.replaced.has(u);
+        for (const u of w.units) u.holder.visible = !u.inside && landContactVisible(w, this.me, u) && !this.vehicleWrecks?.replaced.has(u);
         paintFog(this.terrain, w.eyes, true, this.paused ? 0 : 0.25 * (this.speed || 1), db.constants.num('LandFOWRegrowTime', 6));
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;
       } else {
@@ -5307,7 +5308,7 @@ export class LandGame {
       n = 0,
       top = 0;
     for (const m of q.members)
-      if (markOnField(m)) {
+      if (markOnField(m, this.world, this.me)) {
         x += m.x;
         y += m.y;
         z += m.z;
@@ -5330,7 +5331,7 @@ export class LandGame {
       R.begin();
       const teams = new Set();
       for (const u of this.endScreen || this.track?.on ? [] : w.units) {
-        if (!u.squad.selected || !markOnField(u)) continue;
+        if (!u.squad.selected || !markOnField(u, w, me)) continue;
         const own = u.side === me;
         const tm = this.teamMark(u.squad);
         if (tm) {
@@ -5397,7 +5398,7 @@ export class LandGame {
       for (const u of w.units) {
         if (n >= 600) break;
         if(contact && (u.air || u.scriptHidden || !u.holder?.visible || (u.lift||0)>3))continue;
-        if (u.dead || (!contact && u.structure) || u.inside || u.seen === false || (L && (u.x - L.x) ** 2 + (u.y - L.y) ** 2 > r2)) continue;
+        if ((!contact && u.structure) || !markOnField(u, w, this.me) || (L && (u.x - L.x) ** 2 + (u.y - L.y) ** 2 > r2)) continue;
         if (u.shadow === undefined) {
           const sc = u.type
             .str('Blob_Shadow_Scale')
@@ -5554,7 +5555,7 @@ export class LandGame {
         const on = !u.dead && !!u.dome.on;
         const c = u.dome.color.split(/[\s,]+/).map(Number);
         for (const o of u.dome.meshes) {
-          o.visible = (on || !!this.warmDomes) && u.seen !== false;
+          o.visible = (on || !!this.warmDomes) && landContactVisible(w, this.me, u);
           (o.material.uniforms.tint || o.material.uniforms.shieldColor)?.value.setRGB(c[0] || 0.2, c[1] || 0.2, c[2] ?? 0.8);
           if (o.visible) {
             const s = o.userData.src;
@@ -5585,7 +5586,7 @@ export class LandGame {
         scene.add(d);
         this.domes.set(u, d);
       }
-      d.visible = !u.dead && (!!u.dome.on || !!this.warmDomes) && u.seen !== false;
+      d.visible = !u.dead && (!!u.dome.on || !!this.warmDomes) && landContactVisible(w, this.me, u);
       if (d.userData.color !== u.dome.color) {
         d.userData.color = u.dome.color;
         const c = u.dome.color.split(/[\s,]+/).map(Number);
@@ -5617,7 +5618,7 @@ export class LandGame {
       e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
     for (const u of w.units) {
       if (u.dead || u.inside || u.scriptHidden || !u.holder) continue;
-      const want = !on || u.seen !== false ? 1 : 0;
+      const want = !on || landContactVisible(w, this.me, u) ? 1 : 0;
       if (u.fogA === undefined) {
         u.fogA = want;
         u.fogV = 0;
@@ -5718,7 +5719,7 @@ export class LandGame {
     const badges = this.drawHeroIcons(g, at);
     const teamBars = new Set();
     for (const u of w.units) {
-      if (u.dead || u.seen === false || u.inside) continue;
+      if (!markOnField(u, w, me)) continue;
       const tm = this.teamMark(u.squad);
       if (tm) {
         if (teamBars.has(u.squad)) continue;
@@ -5909,7 +5910,7 @@ export class LandGame {
         top = 0;
       if (host.members) {
         for (const m of host.members)
-          if (!m.dead && !m.inside && m.seen !== false && !m.scriptHidden && !m.netHidden) {
+          if (markOnField(m, w, me)) {
             x += m.x;
             y += m.y;
             z += m.z;

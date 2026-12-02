@@ -2,6 +2,7 @@ import { viewOptions } from './viewpreferences.js';
 import { tacticalViewYaw } from './battleline-map.js';
 import { spaceBattleLook } from '../battlelook.js';
 import { battlePrefs, hasBattleAtmosphere } from '../battlerealism.js';
+import { spaceContactVisible } from './tactical-visibility.js';
 import { CloseSubject } from './close-subject.js';
 import { planetDisk, bindPlanetDisk, dominantDisk, readPlanetAlbedo } from './planetdisk.js';
 import { bindOrbitProbe, clearOrbitProbes, finishProbe } from './orbitprobe.js';
@@ -2196,12 +2197,12 @@ export class Renderer {
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
-        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden;
+        let seen = spaceContactVisible(world, world.viewer, u);
         // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
         // asteroid stays in view as the viewer last saw it.
         if (seen && u.isPad && u.padChild) {
           const c = u.padChild;
-          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && c.player.team !== world.viewer.team && !(c.seenBy & viewer));
+          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && !spaceContactVisible(world, world.viewer, c));
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;

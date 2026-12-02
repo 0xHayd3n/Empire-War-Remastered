@@ -224,28 +224,144 @@ async function probe(page) {
     const centre = new Uint8Array(4);
     gl.readPixels(160, 100, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, centre);
     results.centrePixel = [...centre];
+    const settle = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const drawCalls = (target, targetScene = scene) => {
+      target.info.autoReset = false;
+      target.info.reset();
+      target.render(targetScene, camera);
+      const calls = target.info.render.calls;
+      target.info.autoReset = true;
+      return calls;
+    };
 
     // Caller canvas survives fiberUnmount, and native renders still work.
     await renderer.fiberUnmount();
     const framesAfterUnmount = renderer.fiberFrames;
-    renderer.render(scene, camera);
     results.unmount = {
       framesStable: renderer.fiberFrames === framesAfterUnmount,
       stillConnected: canvas.isConnected && canvas.parentElement !== null,
       unmounted: renderer.fiberUnmounted === true,
-      canvas: renderer.domElement === canvas
+      canvas: renderer.domElement === canvas,
+      // A partial teardown must leave the context alive so native rendering continues.
+      contextLost: gl.isContextLost(),
+      suppressed: renderer.fiberContextLossSuppressed || 0,
+      nativeCalls: drawCalls(renderer)
     };
+    // R3F's teardown runs after React's effect cleanups, so also observe it once the
+    // browser has had a turn. The module must have made the promise mean "teardown done".
+    await settle(100);
+    results.unmount.contextLostSettled = gl.isContextLost();
+    results.unmount.nativeCallsSettled = drawCalls(renderer);
+    // Native rendering after a partial teardown is still the r182 renderer drawing the
+    // game's r169 objects, so the texture bridge must survive the unmount.
+    if (window.OLD) {
+      const OLD = window.OLD;
+      const oldScene = new OLD.Scene();
+      oldScene.background = new OLD.Color(0x050510);
+      const oldMap = new OLD.DataTexture(new Uint8Array(16).fill(200), 2, 2, OLD.RGBAFormat);
+      oldMap.needsUpdate = true;
+      delete oldMap.updateRanges;
+      oldMap.addUpdateRange = undefined;
+      oldMap.clearUpdateRanges = undefined;
+      oldScene.add(new OLD.Mesh(new OLD.BoxGeometry(1, 1, 1), new OLD.MeshBasicMaterial({ map: oldMap })));
+      let oldError = null;
+      try {
+        drawCalls(renderer, oldScene);
+      } catch (error) {
+        oldError = String(error && error.message ? error.message : error);
+      }
+      results.unmount.r169AfterUnmount = {
+        error: oldError,
+        ranges: Array.isArray(oldMap.updateRanges),
+        clear: typeof oldMap.clearUpdateRanges === 'function'
+      };
+    }
     await renderer.dispose();
-    results.dispose = { disposed: renderer.fiberDisposed === true, canvasKept: canvas.isConnected };
+    results.dispose = {
+      disposed: renderer.fiberDisposed === true,
+      canvasKept: canvas.isConnected,
+      // No caller context was supplied, so the module owns the context and loses it.
+      contextLost: gl.isContextLost()
+    };
 
-    // A self-created canvas is removed by dispose.
+    // A self-created canvas is removed by dispose, and its context is really lost.
     const owned = await window.createFiberRenderer({ size: { width: 64, height: 64 }, dpr: 1, timeout: 20000 });
     const ownedCanvas = owned.domElement;
+    const ownedContext = owned.getContext();
     document.body.appendChild(ownedCanvas);
     owned.render(scene, camera);
     const ownedFrames = owned.fiberFrames;
     await owned.dispose();
-    results.ownedCanvas = { owns: owned.fiberOwnsCanvas === true, frames: ownedFrames, removed: !ownedCanvas.isConnected };
+    await settle(100);
+    results.ownedCanvas = {
+      owns: owned.fiberOwnsCanvas === true,
+      frames: ownedFrames,
+      removed: !ownedCanvas.isConnected,
+      contextLost: ownedContext.isContextLost()
+    };
+
+    // A caller-provided WebGL2 context belongs to the caller. R3F's own unmount
+    // unconditionally force-loses whatever renderer instance it was configured with, so
+    // both the partial unmount and a dispose that did not ask for a loss must keep it.
+    const callerCanvas = document.createElement('canvas');
+    callerCanvas.width = 96;
+    callerCanvas.height = 64;
+    const callerContext = callerCanvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true, stencil: true });
+    const caller = await window.createFiberRenderer({
+      canvas: callerCanvas,
+      context: callerContext,
+      size: { width: 96, height: 64, top: 0, left: 0 },
+      dpr: 1,
+      timeout: 20000
+    });
+    caller.render(scene, camera);
+    await caller.fiberUnmount();
+    results.callerContext = {
+      sameContext: caller.getContext() === callerContext,
+      suppressed: caller.fiberContextLossSuppressed || 0,
+      aliveAfterUnmount: callerContext.isContextLost() === false
+    };
+    await settle(100);
+    results.callerContext.aliveAfterUnmountSettled = callerContext.isContextLost() === false;
+    results.callerContext.nativeFrameAfterUnmount = drawCalls(caller) > 0;
+    await caller.dispose();
+    await settle(100);
+    results.callerContext.aliveAfterDispose = callerContext.isContextLost() === false;
+    if (!callerContext.isContextLost()) callerContext.getExtension('WEBGL_lose_context')?.loseContext();
+
+    // The nested renderer options are also a supported way to supply a context.
+    const nestedCanvas = document.createElement('canvas');
+    const nestedContext = nestedCanvas.getContext('webgl2');
+    const nested = await window.createFiberRenderer({
+      canvas: nestedCanvas,
+      gl: { context: nestedContext },
+      size: { width: 32, height: 32 }
+    });
+    await nested.dispose();
+    results.nestedCallerContext = {
+      sameContext: nested.getContext() === nestedContext,
+      aliveAfterDispose: !nestedContext.isContextLost()
+    };
+    if (!nestedContext.isContextLost()) nestedContext.getExtension('WEBGL_lose_context')?.loseContext();
+
+    // An explicit forceContextLoss:true is still honoured for a caller context.
+    const optInCanvas = document.createElement('canvas');
+    optInCanvas.width = 64;
+    optInCanvas.height = 48;
+    const optInContext = optInCanvas.getContext('webgl2', { antialias: false, alpha: false, stencil: true });
+    const optIn = await window.createFiberRenderer({
+      canvas: optInCanvas,
+      context: optInContext,
+      forceContextLoss: true,
+      size: { width: 64, height: 48, top: 0, left: 0 },
+      dpr: 1,
+      timeout: 20000
+    });
+    optIn.render(scene, camera);
+    await optIn.dispose();
+    await settle(100);
+    results.callerContextOptIn = { contextLost: optInContext.isContextLost() === true };
+    if (!optInContext.isContextLost()) optInContext.getExtension('WEBGL_lose_context')?.loseContext();
 
     // A rejected context must fail cleanly instead of leaking a root.
     const broken = document.createElement('canvas');
@@ -331,11 +447,34 @@ async function main() {
     assert.equal(result.unmount.framesStable, true, 'native renders after unmount do not count as Fiber frames');
     assert.equal(result.unmount.stillConnected, true, 'unmount never removes a caller canvas');
     assert.equal(result.unmount.canvas, true, 'domElement stays the caller canvas');
+    assert.equal(result.unmount.contextLost, false, 'fiberUnmount must not lose the context');
+    assert.equal(result.unmount.contextLostSettled, false, 'fiberUnmount waits for R3F teardown before resolving');
+    assert.equal(result.unmount.suppressed >= 1, true, "R3F's own unmount context loss is intercepted");
+    assert.equal(result.unmount.nativeCalls > 0, true, 'native rendering still reaches the GPU after unmount');
+    assert.equal(result.unmount.nativeCallsSettled > 0, true, 'native rendering survives R3F teardown');
+    if (result.unmount.r169AfterUnmount) {
+      assert.equal(result.unmount.r169AfterUnmount.error, null, 'r169 textures still draw natively after unmount');
+      assert.deepEqual(
+        [result.unmount.r169AfterUnmount.ranges, result.unmount.r169AfterUnmount.clear],
+        [true, true],
+        'the r169 texture bridge survives a partial teardown'
+      );
+    }
     assert.equal(result.dispose.disposed, true);
     assert.equal(result.dispose.canvasKept, true, 'dispose never removes a caller canvas');
+    assert.equal(result.dispose.contextLost, true, 'dispose loses a module-owned context by default');
     assert.equal(result.ownedCanvas.owns, true);
     assert.equal(result.ownedCanvas.frames >= 1, true);
     assert.equal(result.ownedCanvas.removed, true, 'dispose removes a self-created canvas');
+    assert.equal(result.ownedCanvas.contextLost, true, 'dispose loses a self-created context');
+    assert.equal(result.callerContext.sameContext, true, 'the caller WebGL2 context is adopted as-is');
+    assert.equal(result.callerContext.suppressed >= 1, true, "R3F's unmount context loss is intercepted");
+    assert.equal(result.callerContext.aliveAfterUnmount, true, 'a caller context survives fiberUnmount');
+    assert.equal(result.callerContext.aliveAfterUnmountSettled, true, 'a caller context survives deferred R3F teardown');
+    assert.equal(result.callerContext.nativeFrameAfterUnmount, true, 'native rendering continues on the caller context');
+    assert.equal(result.callerContext.aliveAfterDispose, true, 'a caller context survives dispose without forceContextLoss');
+    assert.deepEqual(result.nestedCallerContext, { sameContext: true, aliveAfterDispose: true }, 'nested gl options preserve a caller context too');
+    assert.equal(result.callerContextOptIn.contextLost, true, 'forceContextLoss:true still loses a caller context');
     assert.match(result.failure, /WebGL/i, 'a missing WebGL2 context rejects cleanly');
 
     console.log('PASS renderer-stack runtime: WebGL2 r182, real Fiber frames, re-entrancy guard, texture bridge, teardown.');

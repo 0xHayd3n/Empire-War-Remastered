@@ -26,7 +26,8 @@
  *     });
  *
  * All other native methods and options are untouched (`setSize` only keeps the caller's
- * CSS when the caller supplied the canvas; `dispose` also tears Fiber down). DPR,
+ * CSS when the caller supplied the canvas; `dispose` also tears Fiber down; R3F's own
+ * unmount context loss is muted so a partial teardown leaves the context alive). DPR,
  * output color space, tone mapping and canvas ownership stay with the caller.
  *
  * r169 -> r182 texture bridge: r182's texture uploader reads `texture.updateRanges` and
@@ -39,7 +40,7 @@
  * No game simulation, save data or option state is read or written here.
  */
 import { Fragment, createElement, useLayoutEffect } from 'react';
-import { createRoot, useFrame } from '@react-three/fiber';
+import { createRoot, unmountComponentAtNode, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
 // WebGLRenderer constructor parameters. Everything else on the options object is either
@@ -57,6 +58,10 @@ const GL_PARAMS = [
   'failIfMajorPerformanceCaveat',
   'logarithmicDepthBuffer'
 ];
+
+// R3F reports root teardown completion promptly; this only stops a lost callback from
+// hanging dispose.
+const UNMOUNT_FALLBACK_MS = 5000;
 
 function nowSeconds() {
   const now = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
@@ -212,7 +217,9 @@ function compatScene(scene) {
  * @param {boolean} [options.disposeScene] Let R3F dispose the adopted scene on unmount.
  *   Defaults to false when the caller supplied one.
  * @param {boolean} [options.disposeCanvas=true] Remove a self-created canvas on dispose.
- * @param {boolean} [options.forceContextLoss=true] Lose the context after dispose.
+ * @param {boolean} [options.forceContextLoss=true] Lose the context when the renderer is
+ *   disposed. A root unmount never loses it: the caller keeps a live canvas and context,
+ *   and the module applies this option itself when `dispose` runs.
  * @param {string} [options.outputColorSpace] Output colour space after R3F's configure pass.
  * @param {number} [options.toneMapping] Tone mapping after R3F's configure pass.
  * @returns {Promise<THREE.WebGLRenderer>} the live renderer, with Fiber handles attached.
@@ -224,14 +231,16 @@ export async function createFiberRenderer(options = {}) {
   const framePriority = Number.isFinite(options.framePriority) ? Math.max(1, options.framePriority) : 1;
   const disposeScene = options.disposeScene !== undefined ? !!options.disposeScene : !options.scene;
   const preserveCanvasStyle = options.preserveCanvasStyle !== undefined ? !!options.preserveCanvasStyle : !ownsCanvas;
-  // A caller-provided WebGL context belongs to the caller; only lose one we created.
-  const loseContext = options.forceContextLoss !== undefined ? !!options.forceContextLoss : !options.context;
+  const params = glProps(options);
+  // Use the same flattened options as Three so nested caller contexts are also preserved.
+  const loseContext = options.forceContextLoss !== undefined ? !!options.forceContextLoss : !params.context;
 
-  const renderer = new THREE.WebGLRenderer({ ...glProps(options), canvas });
+  const renderer = new THREE.WebGLRenderer({ ...params, canvas });
   const nativeRender = renderer.render;
   const nativeRenderBufferDirect = renderer.renderBufferDirect;
   const nativeSetSize = renderer.setSize;
   const nativeDispose = renderer.dispose;
+  const nativeForceContextLoss = renderer.forceContextLoss;
 
   // --- Fiber state ---------------------------------------------------------
   const root = createRoot(canvas);
@@ -248,6 +257,11 @@ export async function createFiberRenderer(options = {}) {
   let pending = null;
   let last = null;
   let fiberFrames = 0;
+  // R3F's root teardown always force-loses the context of the renderer instance it was
+  // configured with, caller-provided or not, and it runs after React's effect cleanups.
+  // The module owns context lifetime (`loseContext`), so it is muted for the teardown.
+  let unmounting = false;
+  let suppressedContextLoss = 0;
   let resolveReady;
   let rejectReady;
   const ready = new Promise((resolve, reject) => {
@@ -389,6 +403,7 @@ export async function createFiberRenderer(options = {}) {
   renderer.fiberCamera = null;
   renderer.fiberUnmounted = false;
   renderer.fiberDisposed = false;
+  renderer.fiberContextLossSuppressed = 0;
   renderer.renderNative = nativeRender;
   renderer.disposeNative = nativeDispose;
   renderer.fiberSetChildren = children => {
@@ -416,6 +431,9 @@ export async function createFiberRenderer(options = {}) {
     prepareTexture(texture);
     return nativeInitTexture.call(this, texture);
   };
+  // Kept until dispose, not just until unmount: after `fiberUnmount` the caller can keep
+  // drawing its r169 objects natively through the r182 renderer, and those uploads still
+  // need the members r182 reads.
   renderer.renderBufferDirect = function renderBufferDirect(camera, scene, geometry, material, object, group) {
     compatMaterial(material, prepareTexture);
     compatScene(scene);
@@ -425,6 +443,19 @@ export async function createFiberRenderer(options = {}) {
   renderer.render = function render(scene, camera) {
     if (!active || disposed) return nativeRender.call(renderer, scene, camera);
     return fiberRender(scene, camera);
+  };
+
+  // React Three Fiber's root teardown force-loses the context of the renderer instance it
+  // was configured with, including one the caller supplied and one created with
+  // `forceContextLoss: false`. That teardown runs after React's effect cleanups. Mute only
+  // that window; callers and this module's own `dispose` still reach the native method.
+  renderer.forceContextLoss = function forceContextLoss() {
+    if (unmounting) {
+      suppressedContextLoss += 1;
+      renderer.fiberContextLossSuppressed = suppressedContextLoss;
+      return;
+    }
+    return nativeForceContextLoss.apply(this, arguments);
   };
 
   if (preserveCanvasStyle && canvas && canvas.style) {
@@ -458,24 +489,56 @@ export async function createFiberRenderer(options = {}) {
     } catch {}
   }
 
+  /**
+   * Unmount the React root and wait for R3F's teardown. `root.unmount()` has no completion
+   * signal and tears down after React's effect cleanups, which is why the exported
+   * `unmountComponentAtNode` (same pinned root map) supplies the callback. Waiting keeps
+   * the context-loss mute above in place for the whole teardown instead of racing it.
+   */
+  function unmountRoot() {
+    return new Promise(resolve => {
+      let settled = false;
+      let fallback = null;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (fallback) clearTimeout(fallback);
+        resolve();
+      };
+      fallback = setTimeout(() => {
+        if (settled) return;
+        console.warn('Fiber: root unmount did not report completion; continuing teardown.');
+        finish();
+      }, UNMOUNT_FALLBACK_MS);
+      try {
+        unmountComponentAtNode(canvas, finish);
+      } catch (error) {
+        console.warn('Fiber: root unmount failed.', error);
+        finish();
+      }
+    });
+  }
+
   async function unmountFiber(removeCanvasNow) {
     if (!active) return;
     active = false;
     pending = null;
     frameBlock = null;
+    unmounting = true;
     try {
       detachAdoptedScene();
-      root.unmount();
+      await unmountRoot();
     } catch (error) {
       console.warn('Fiber: root unmount failed.', error);
+    } finally {
+      unmounting = false;
+      renderer.render = nativeRender;
+      renderer.setSize = nativeSetSize;
+      renderer.fiberUnmounted = true;
+      store = null;
+      renderer.fiberStore = null;
+      if (removeCanvasNow) removeCanvas();
     }
-    renderer.render = nativeRender;
-    renderer.renderBufferDirect = nativeRenderBufferDirect;
-    renderer.setSize = nativeSetSize;
-    renderer.fiberUnmounted = true;
-    store = null;
-    renderer.fiberStore = null;
-    if (removeCanvasNow) removeCanvas();
   }
 
   async function disposeFiber(removeCanvasNow) {
@@ -486,6 +549,7 @@ export async function createFiberRenderer(options = {}) {
       try {
         renderer.render = nativeRender;
         renderer.renderBufferDirect = nativeRenderBufferDirect;
+        renderer.initTexture = nativeInitTexture;
         renderer.setSize = nativeSetSize;
         nativeDispose.call(renderer);
       } catch (error) {

@@ -3412,11 +3412,11 @@ export class LandGame {
 
   // Whether the screen point is still on a member of this squad: its icon, or the member itself.
   squadUnder(squad, sx, sy) {
-    if (!squad || squad.dead) return false;
+    if (!squad || squad.dead || squad.scriptHidden) return false;
     const marker = this.markerAt(sx, sy);
     if (marker) return marker.squad === squad;
     for (const u of squad.members || [])
-      if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
+      if (!u.dead && u.seen !== false && !u.inside && !u.structure && !u.scriptHidden && !u.netHidden && this.standHit(u, sx, sy) < 1) return true;
     return false;
   }
 
@@ -3430,7 +3430,7 @@ export class LandGame {
       bd = 1;
     const boxedBuilding = u => u.structure && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead) continue;
+      if (u.seen === false || u.inside || u.dead || u.scriptHidden) continue;
       if (boxedBuilding(u)) continue;
       const score = this.standHit(u, sx, sy);
       if (score < bd) {
@@ -3441,7 +3441,7 @@ export class LandGame {
     let boxed = null,
       area = Infinity;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
+      if (u.seen === false || u.inside || u.dead || u.scriptHidden || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
       const b = u.inst.box,
         m = u.holder.matrixWorld;
       let x0 = Infinity,
@@ -3499,7 +3499,7 @@ export class LandGame {
     const g = this.groundAt(sx, sy);
     if (g)
       for (const u of this.world.units)
-        if (u.structure && !u.dead && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
+        if (u.structure && !u.dead && !u.scriptHidden && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
           return u;
     return best;
   }

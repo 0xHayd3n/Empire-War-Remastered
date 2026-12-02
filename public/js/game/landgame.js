@@ -429,6 +429,7 @@ export class LandGame {
     this.vehicleWrecks = null;
     this.scenery?.dispose();
     this.modelDetail?.dispose();
+    this.fx?.dispose();
     this.dropGroundShadow();
     if(this.cast){const t=this.cast.target;if(lighting.shadowMap.value===t.depthTexture){lighting.shadowOn.value=0;lighting.shadowMap.value=this.noShadow;}
       this.cast.renderer?.releaseTarget?.(t);t.depthTexture.dispose();t.dispose();this.cast=null;}

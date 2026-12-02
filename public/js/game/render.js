@@ -722,6 +722,7 @@ export class Renderer {
     this.modelDetail?.dispose();
     this.planetLight=null;
     this.spaceBackdrop.dispose();
+    this.fxParticles.dispose();
     this.destroyerLook?.dispose();
     this.hullWorkshop?.dispose();
     this.hullDamage?.clear();

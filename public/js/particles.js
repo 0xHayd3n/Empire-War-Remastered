@@ -490,6 +490,15 @@ export class Batch {
     this.mesh.geometry = geo;
     old.dispose();
   }
+  // The texture belongs to the load cache and can be shared by a batch per blend
+  // mode, so only what this batch allocated is released here.
+  dispose() {
+    liveBatches.delete(this);
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    this.count = 0;
+  }
   set(count, center, tint, cell, slot, dir) {
     this.peak = Math.max(this.peak, count);
     // a batch grown by a big fight shrinks back once a while has passed using a quarter of it or less, so its buffers
@@ -581,9 +590,31 @@ export class ParticleManager {
     this.worker.onerror = e => console.warn('particles: the thread failed', e.message || e);
   }
 
+  // Leaving a battle must take its particle thread with it: the manager owns the
+  // worker, its simulation and every batch drawn for this scene.
+  dispose() {
+    this.worker.onmessage = this.worker.onerror = null;
+    this.worker.terminate();
+    for (const b of this.batches.values()) b.dispose();
+    this.batches.clear();
+    for (const b of this.kept || []) b.dispose();
+    this.kept = null;
+    this.systems.length = 0;
+    this.byId.clear();
+    this.sent.clear();
+    this.freeSlots.length = 0;
+    this.spare = null;
+    this.framesSpare = null;
+    this.frameTex.dispose();
+    this.keptTex?.dispose();
+    this.heatScene = null;
+    this.busy = false;
+    this.total = 0;
+  }
+
   prepare(renderer, camera) {
     if (this.kept) return;
-    const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    const tex = (this.keptTex = new THREE.DataTexture(new Uint8Array(4), 1, 1));
     tex.needsUpdate = true;
     this.kept = [
       [false, false],

@@ -116,8 +116,10 @@ function groundPatch(R, world, x, y, radius, height, groups = 0x00010002) {
 }
 
 export class VehicleWrecks {
-  constructor(R, scene, height, fogged, keepBodies = () => false) {
+  constructor(R, scene, height, fogged, keepBodies = () => false, surfaceRevision = () => 0) {
     this.keepBodies = keepBodies;
+    this.surfaceRevision = surfaceRevision;
+    this.surfaceRev = -1;
     this.settled = [];
     this.R = R;
     this.scene = scene;
@@ -378,7 +380,7 @@ export class VehicleWrecks {
     for (const { root, body, half } of wreck.pieces) {
       const p = root.position;
       this.world.removeRigidBody(body);
-      rec.pieces.push({ root, half, x: p.x, y: p.y, body: null });
+      rec.pieces.push({ root, half, x: p.x, y: p.y, body: null, seat: this.height(p.x, p.y) });
       sx += p.x;
       sy += p.y;
     }
@@ -420,7 +422,7 @@ export class VehicleWrecks {
   parkScrap(root,pos) {
     const x=pos.x,y=pos.y,half=root.scale.clone();
     root.position.set(x,y,this.scrapCentreZ(root,x,y));root.visible=!this.fogged(x,y);root.updateMatrixWorld(true);
-    this.parked.push({pieces:[{root,half,x,y,body:null}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
+    this.parked.push({pieces:[{root,half,x,y,body:null,seat:this.height(x,y)}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
     this.parkedParts++;this.trimParked();
   }
 
@@ -494,15 +496,15 @@ export class VehicleWrecks {
 
   wakePiece(rec, p, mover) {
     const { R, world } = this;
-    const ux = mover.dx / mover.dist,
-      uy = mover.dy / mover.dist,
-      push = 4 + 16 * mover.strength;
+    const ux = mover ? mover.dx / mover.dist : 0,
+      uy = mover ? mover.dy / mover.dist : 0,
+      push = mover ? 4 + 16 * mover.strength : 0;
     const body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(p.root.position.x, p.root.position.y, p.root.position.z)
         .setRotation(p.root.quaternion)
-        .setLinvel(ux * push, uy * push, 1 + 3 * mover.strength)
-        .setAngvel({ x: -uy * 1.1, y: ux * 1.1, z: mover.x > p.x ? -0.6 : 0.6 })
+        .setLinvel(ux * push, uy * push, mover ? 1 + 3 * mover.strength : 0)
+        .setAngvel(mover ? { x: -uy * 1.1, y: ux * 1.1, z: mover.x > p.x ? -0.6 : 0.6 } : { x: 0, y: 0, z: 0 })
         .setAngularDamping(0.45)
         .setCcdEnabled(true)
     );
@@ -534,6 +536,42 @@ export class VehicleWrecks {
     return groundPatch(this.R, this.world, cx, cy, Math.min(300, radius), this.height);
   }
 
+  // A published crater can lower the drawn floor under an archived wreck.
+  // Wake the hull as a group so stacked sections can settle together. One pass
+  // per terrain revision; capped wakes retry as room frees up.
+  relevel() {
+    for (const rec of this.parked) {
+      let dropped = false;
+      for (const p of rec.pieces)
+        if (p.seat === undefined) p.seat = this.height(p.x, p.y);
+        else if (this.height(p.x, p.y) < p.seat - 0.6) {
+          dropped = true;
+          break;
+        }
+      if (!dropped) continue;
+      if (!rec.awake && this.awake.length >= MAX_AWAKE) {
+        this.pendingRelevel = true;
+        continue;
+      }
+      if (rec.awake && rec.ground) {
+        this.world.removeCollider(rec.ground, false);
+        rec.ground = this.wakeGround(rec);
+      }
+      for (const p of rec.pieces) {
+        if (p.body) {
+          p.seat = this.height(p.x, p.y);
+          continue;
+        }
+        if (this.awakeParts >= MAX_AWAKE_PARTS) {
+          this.pendingRelevel = true;
+          continue;
+        }
+        this.wakePiece(rec, p, null);
+        p.seat = this.height(p.x, p.y);
+      }
+    }
+  }
+
   sleepPiece(rec, p) {
     const body = p.body;
     if (!body) return;
@@ -544,6 +582,7 @@ export class VehicleWrecks {
     p.y = p.root.position.y;
     this.world.removeRigidBody(body);
     p.body = null;
+    p.seat = this.height(p.x, p.y);
     rec.awake -= 1;
     this.awakeParts -= 1;
   }
@@ -592,6 +631,14 @@ export class VehicleWrecks {
     if (units && dt > 0) this.wakeNear(dt, units);
     else if (!(dt>0) && !this.wasPaused) this.movers.reset();
     this.wasPaused=!(dt>0);
+    if (dt > 0) {
+      const rev = this.surfaceRevision();
+      if (rev !== this.surfaceRev || this.pendingRelevel) {
+        this.surfaceRev = rev;
+        this.pendingRelevel = false;
+        this.relevel();
+      }
+    }
     if ((!this.live.length && !this.residue.pieces.length && !this.awake.length) || !(dt > 0)) return;
     this.owed += Math.min(dt, 0.15);
     while (this.owed >= STEP) {

@@ -552,3 +552,57 @@ test('a section still falling past the deadline keeps falling while the baked wr
   assert.equal(v.u.holder.visible, false);
   layer.dispose();
 });
+
+test('a later crater under an archived hull puts every piece back on the rendered surface', async () => {
+  const scene = new Scene();
+  let floor = 0,
+    revision = 0;
+  const layer = new VehicleWrecks(
+    R,
+    scene,
+    () => floor,
+    () => false,
+    () => false,
+    () => revision
+  );
+  const { wreck } = spawn(layer);
+  const rec = parkByPhysics(layer, wreck);
+  assert.ok(rec, 'the hull must be archived first');
+  const clearance = p => p.root.position.z - floor;
+  const before = rec.pieces.map(clearance);
+  assert.ok(
+    before.every(z => z > -0.5 && z < 30),
+    'the archived pose must start on the flat floor'
+  );
+  assert.ok(rec.pieces.every(p => p.body === null));
+
+  // A concealed crater can publish a new revision without moving the drawn
+  // surface. That must not disturb a settled hull.
+  revision++;
+  layer.step(1 / 60);
+  assert.equal(layer.awake.length, 0, 'a revision with the same floor must not wake the hull');
+
+  // A drawn crater drops the rendered surface by four world units under the hull.
+  floor = -4;
+  revision++;
+  layer.step(1 / 60);
+  assert.ok(
+    rec.pieces.some(p => p.body),
+    'a hull above the new crater floor must regain bodies'
+  );
+  for (let i = 0; i < 900 && layer.awake.length; i++) layer.step(1 / 60);
+  assert.equal(layer.awake.length, 0, 'the hull must settle back into the archive');
+  assert.ok(empty(layer), 're-settling must release its bodies and ground patch');
+  const after = rec.pieces.map(clearance);
+  after.forEach((z, i) => {
+    assert.ok(
+      Math.abs(z - before[i]) < 2.5,
+      `piece ${i} must end near its original clearance over the crater: ${before[i].toFixed(2)} -> ${z.toFixed(2)}`
+    );
+  });
+  assert.ok(
+    rec.pieces.every(p => Math.abs(p.root.position.z - floor) < 30),
+    'no piece may stay floating above the crater'
+  );
+  layer.dispose();
+});

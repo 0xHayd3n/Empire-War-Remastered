@@ -925,7 +925,7 @@ export class LandGame {
             ? setup.restore ? (setup.restore.battle?.formationAvoidance || 0) : setup.replay ? 1 : 2
             : 0;
         }
-        if (!this.life.signal.aborted) this.vehicleWrecks = new VehicleWrecks(R, scene, this.scars.visibleZ, (x, y) => world.viewFogged(x, y), () => gfx.keepInfantryBodies === true);
+        if (!this.life.signal.aborted) this.vehicleWrecks = new VehicleWrecks(R, scene, this.scars.visibleZ, (x, y) => world.viewFogged(x, y), () => gfx.keepInfantryBodies === true, () => this.scars?.pits.revision ?? 0);
       }).catch(e => console.warn('Using stock vehicle deaths:', e));
     }
     world.campaign = !!setup.campaign;
@@ -1271,7 +1271,9 @@ export class LandGame {
           f.rot = 0;
           f.scale = 1;
           f.vx = f.vy = 0;
-          return !u.dead && world.time < until;
+          // The model is hidden by shroud, a transport or a script; its attached
+          // emitter must not keep announcing the unit from inside the fog.
+          return !u.dead && world.time < until && !world.viewFogged(u.x, u.y) && (u.holder ? u.holder.visible !== false : true);
         },
         { maxEmit: 4 }
       );
@@ -1414,6 +1416,10 @@ export class LandGame {
     world.onFx = (name, x, y, z, emitParticles = true, soilMarked = false) => {
       if (!soilMarked) scorch(decals, name, x, y);
       if (!emitParticles) return;
+      // Damage smoke, crash explosions and corpse end effects use this dispatch.
+      // A shroud-covered point must not advertise the event; its terrain scorch
+      // above stays recorded for when the cell is revealed.
+      if (world.viewFogged(x, y)) return;
       const t = db.type(name);
       burst(t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name, x, y, z);
     };

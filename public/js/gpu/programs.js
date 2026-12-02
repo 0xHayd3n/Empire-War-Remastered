@@ -882,8 +882,9 @@ ${SOFT_WGSL}
     let v = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
     let sp = length(v.xy);
     if (sp > 0.0) {
-      let c0 = P.proj * mv; let c1 = P.proj * vec4f(mv.xyz + normalize(v) * 100.0, 1.0);
-      let d = (c1.xy / c1.w - c0.xy / c0.w) / vec2f(P.proj[0][0], P.proj[1][1]);
+      // Homogeneous delta: a fixed 100-unit endpoint can pass behind the eye and flip the axis.
+      let c0 = P.proj * mv; let cv = P.proj * vec4f(normalize(v), 0.0);
+      let d = (cv.xy * c0.w - c0.xy * cv.w) / vec2f(P.proj[0][0], P.proj[1][1]);
       let dl = length(d);
       if (dl > 0.0) {
         let u = d / dl; let w = vec2f(u.y, -u.x);

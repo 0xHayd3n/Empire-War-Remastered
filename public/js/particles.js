@@ -434,8 +434,10 @@ export class Batch {
             vec3 v = mat3(viewMatrix) * dir.xyz;
             float sp = length(v.xy);
             if (sp > 0.0) {
-              vec4 c0 = projectionMatrix * mv, c1 = projectionMatrix * vec4(mv.xyz + normalize(v) * 100.0, 1.0);
-              vec2 d = (c1.xy / c1.w - c0.xy / c0.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+              // A fixed 100-unit endpoint falls behind the eye up close, so dividing by its clip w flipped the axis.
+              // The projected direction is a homogeneous delta, so no finite endpoint is needed.
+              vec4 c0 = projectionMatrix * mv, cv = projectionMatrix * vec4(normalize(v), 0.0);
+              vec2 d = (cv.xy * c0.w - c0.xy * cv.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
               float dl = length(d);
               if (dl > 0.0) {
                 vec2 u = d / dl, w = vec2(u.y, -u.x);

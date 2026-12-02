@@ -3643,6 +3643,10 @@ export class LandGame {
       v = this.view,
       k = this.keys,
       dt = this.warming || this.paused || this.defensePlan || this.over || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
+    // One presentation clock for world-space effects, advanced before this frame's world step so a
+    // blast born below starts at full strength. It freezes with a paused battle and follows the speed
+    // setting, so a blast light cannot outlive (or out-fade) the explosion it belongs to.
+    this.presentClock = (this.presentClock || 0) + dt;
     if (!this.menus.open && !this.controlsLocked) {
       const sp = v.dist * 1.1 * real * scrollScale() * prefs.pan * (k.has('ShiftLeft') || k.has('ShiftRight') ? 2.6 : 1),
         fx = -Math.cos(v.yaw),
@@ -4562,7 +4566,7 @@ export class LandGame {
     const c = s.w && s.w.proj ? categoryOf(s.w.proj) : -1;
     if (c !== CAT.ROCKET && c !== CAT.MPTL_ROCKET && c !== CAT.MISSILE && c !== CAT.GRENADE && c !== CAT.BOMB) return;
     const list = (this.blasts ||= []);
-    list.push({ x: s.ax ?? s.x, y: s.ay ?? s.y, z: (s.z ?? heightAt(this.terrain, s.ax ?? s.x, s.ay ?? s.y)) + 6, until: performance.now() + LAND_BOLT.blastTime * 1000 });
+    list.push({ x: s.ax ?? s.x, y: s.ay ?? s.y, z: (s.z ?? heightAt(this.terrain, s.ax ?? s.x, s.ay ?? s.y)) + 6, born: this.presentClock || 0 });
     if (list.length > 6) list.shift();
   }
 
@@ -4578,12 +4582,13 @@ export class LandGame {
     const F = (this.boltFeed ||= new BoltFeed(8)),
       fr = (this.boltFrustum ||= new THREE.Frustum()),
       at = (this.boltAt ||= new THREE.Vector3()),
-      now = performance.now();
+      clock = this.presentClock || 0;
     fr.setFromProjectionMatrix((this.boltPm ||= new THREE.Matrix4()).multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     F.begin(cam.position.x, cam.position.y, cam.position.z);
     if (this.blasts) {
-      this.blasts = this.blasts.filter(b => now < b.until);
-      for (const b of this.blasts) F.add(b.x, b.y, b.z, LAND_BOLT.blast, 1, 0.7, 0.35, LAND_BOLT.blastPower * ((b.until - now) / (LAND_BOLT.blastTime * 1000)));
+      this.blasts = this.blasts.filter(b => clock - b.born < LAND_BOLT.blastTime);
+      for (const b of this.blasts)
+        F.add(b.x, b.y, b.z, LAND_BOLT.blast, 1, 0.7, 0.35, LAND_BOLT.blastPower * Math.max(0, 1 - (clock - b.born) / LAND_BOLT.blastTime));
     }
     for (const s of w.shots) {
       if (s.done || s.hidden || !s.w || !s.w.proj) continue;

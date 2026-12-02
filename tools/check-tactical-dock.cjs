@@ -3905,19 +3905,29 @@ const quickToolKeys = {
         await page.screenshot({ path: join(evidence, 'battle-line.png') });
         const receipt = await frame.evaluate(async () => {
           const { loadContent } = await import('/js/content.js');
+          const { BATTLE_PHYSICS_RULE, LAND_BATTLE_PHYSICS_RULE } = await import('/js/game/battle-physics.js');
           const content = await loadContent();
           const renderer = game.renderer?.renderer || game.renderer;
+          const land = game.setup.mode === 'land';
+          const wrecks = land ? game.vehicleWrecks : game.renderer.spaceWrecks;
+          const { world, mirror } = game;
           return {
             map: game.setup.mapFile,
             edition: content.edition,
             order: content.mods.map(mod => String(mod.workshop)).reverse(),
             fiber: !!renderer?.isFiberRenderer,
+            physics: mirror?.battlePhysicsRule ?? world.battlePhysicsRule,
+            currentPhysics: land ? LAND_BATTLE_PHYSICS_RULE : BATTLE_PHYSICS_RULE,
+            movement: mirror ? mirror.ready && mirror.ramRule === 1 : !!world.weaponCasts && (!land || !!world.ramImpacts?.terrain),
+            rapier: wrecks?.R.version(),
             revision: document.querySelector('meta[name="swr-pack-revision"]')?.content || 'stock'
           };
         });
         assert.equal(receipt.edition, 'foc');
         assert.deepEqual(receipt.order, profile === 'stock' ? [] : [profile]);
         assert(receipt.fiber, 'The HUD must run on the mounted Fiber renderer');
+        assert.equal(receipt.physics, receipt.currentPhysics, 'Solo battles start with the current physics rule');
+        assert(receipt.movement && receipt.rapier, 'The tactical and wreck physics paths are live');
         await layoutField('Presentation', 'shared', 'original');
         assert.equal(await dock.count(), 0, 'Switching back restores the authored HUD');
         await checkMap();

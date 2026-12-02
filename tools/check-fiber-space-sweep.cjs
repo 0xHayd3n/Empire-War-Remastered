@@ -10,6 +10,7 @@ const { launchBrave } = require('./brave-browser.cjs');
 const { PNG } = require('pngjs');
 const { imageStats, listen, readBattle, verifyOrbital } = require('./check-fiber-mod-orbits.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
+const { observeReveal, readReveal, checkReveal } = require('./remaster/first-battlefield.cjs');
 
 const count = Number(process.env.ORBIT_MAPS || 10);
 const workers = Number(process.env.ORBIT_JOBS || 3);
@@ -23,6 +24,8 @@ assert.equal(mountedUrl.hostname, '127.0.0.1', 'Use a local mounted Universal ho
 const built = process.argv.includes('--built');
 if (built) assert(process.env.ORBIT_BASE_URL, 'Point ORBIT_BASE_URL at a Universal server launched with --built');
 assert(['land', 'space'].includes(domain), 'ORBIT_DOMAIN must be land or space');
+const expectRemaster = process.argv.includes('--expect-remaster');
+if (expectRemaster) assert(domain === 'land' && exactMap, 'Pin the released land map with ORBIT_MAP');
 assert(Number.isInteger(count) && count >= 1 && count <= 20, 'ORBIT_MAPS must be 1–20');
 assert(Number.isInteger(workers) && workers >= 1 && workers <= 5, 'ORBIT_JOBS must be 1–5');
 const bootTimeout = Number(process.env.ORBIT_TIMEOUT || 90000);
@@ -61,6 +64,7 @@ async function client(context, url, edition, mapFile, custom = false) {
       else if (mapFile)
         localStorage.setItem('swr-instant-setup', JSON.stringify({ mapFile, turn: 0, budget: 8500, fog: false }));
     }, { edition, mapFile, domain, custom });
+    if (expectRemaster && mapFile) await page.addInitScript(observeReveal);
     const log = { errors: [], fallbacks: [] };
     listen(page, log);
     const launch = new URL(url);
@@ -275,6 +279,10 @@ async function play(context, url, mount, row, out) {
     });
     const ev = domain === 'land' ? await readGround(frame) : await readBattle(frame);
     if (domain === 'land') row.draw = ev;
+    if (expectRemaster) {
+      row.firstVisible = await readReveal(frame.locator('body'));
+      checkReveal(row.firstVisible, { file: row.map, mode: 'remaster', backend: 'webgl', width: 2048 });
+    }
     assert.equal(ev.map.toUpperCase(), row.map.toUpperCase(), 'The battle is on the selected exact TED');
     assert.equal(ev.edition, mount.edition, 'Wrong game edition');
     assert.deepEqual(ev.mounts, mount.order.slice().reverse(), 'Wrong mounted source order');
@@ -370,7 +378,7 @@ async function main() {
   const out = mkdtempSync(join(tmpdir(), `ew-fiber-${domain}-sweep-`));
   console.log('Evidence:', out);
   let next = 0;
-  const report = { domain, sampleSize: count, exactMap, physics, built, route: 'Mounted Universal or isolated playset game server, real battle UI', mounts };
+  const report = { domain, sampleSize: count, exactMap, physics, built, expectRemaster, route: 'Mounted Universal or isolated playset game server, real battle UI', mounts };
   const save = () => writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
   report.browser = browser.version();
@@ -398,7 +406,8 @@ async function main() {
           mount.eligible = new Set(names.map(n => n.toUpperCase())).size;
           const selected = sampleMaps(names, count);
           if (!selected.length) throw Error(exactMap ? `Map not eligible on this route: ${exactMap}` : `No eligible ${domain} battlefields on this route`);
-          const prior = (resume?.domain || 'space') === domain && !!resume?.built === built && !!resume?.physics === physics && resume?.mounts?.find(m => m.key === mount.key && m.edition === mount.edition &&
+          const prior = (resume?.domain || 'space') === domain && !!resume?.built === built && !!resume?.physics === physics &&
+            !!resume?.expectRemaster === expectRemaster && resume?.mounts?.find(m => m.key === mount.key && m.edition === mount.edition &&
             JSON.stringify(m.revisions) === JSON.stringify(mount.revisions) && m.packRevision === mount.packRevision);
           const previous = new Map((prior?.maps || []).filter(r => r.status === 'PASS' &&
             (domain !== 'land' || r.groundPixelShare > 0.08 && r.draw?.groundTriangles > 0)).map(r => [r.map.toUpperCase(), r]));

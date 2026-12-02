@@ -2,6 +2,12 @@
 
 `nightly` is the default branch of **this fork** and the branch to use for Universal development. It includes unfinished source and experiments, not just release candidates. [`remastered`](https://github.com/0xHayd3n/Empire-War-Remastered/tree/remastered) remains the earlier checkpoint; the sibling classic edition is not the Nightly upload source.
 
+## What ships by default
+
+Finished features and fixes ship enabled on the normal player route. Keep explicit saved choices, supported fallbacks, and replay or multiplayer rules intact. Leave previews opt-in until their feature or map passes its release checks; call out anything still waiting for sign-off.
+
+Before handing back, start from the mounted Universal title (normally `http://127.0.0.1:8590/`) in a fresh browser profile. Check the first visible state before changing Settings or adding a URL flag. Confirm the host is serving the checkout or production build you intend to test. For shared tactical changes, repeat in Land and Space on both stock and a representative Workshop mount. Then check that switching back to the original still works. A direct `play.html` URL, the classic checkout, or a manually enabled preview is not evidence of the default.
+
 ## Incoming Browser Edition changes
 
 [Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours, or on **Run workflow → nightly**. It tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards the public branch to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The job does not rebase, force-push, change upstream, deploy a server, or download game data.

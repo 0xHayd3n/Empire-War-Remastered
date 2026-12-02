@@ -1,6 +1,6 @@
 Use the `nightly` branch for Universal development. For publishing, sync failures or upstream conflicts, see [Nightly sync](docs/nightly.md).
 
-The redesigned Universal UI is the default target for player-facing changes. Verify through the mounted Universal window (http://127.0.0.1:8590/); direct `play.html` and the sibling classic checkout are not substitutes.
+Ship finished Universal features and fixes as the Nightly default. Verify the normal player route in a fresh profile before changing Settings or adding preview flags. Preserve explicit player choices and compatibility fallbacks. See [the default-on check](docs/nightly.md#what-ships-by-default).
 
 For menus, setup, loading, deployment, settings, or HUD visual changes, follow [Remastered UI](.agents/skills/remastered-ui/SKILL.md).
 

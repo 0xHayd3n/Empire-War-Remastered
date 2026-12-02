@@ -9,7 +9,7 @@
 // spawned system stays visible after the unit is fogged; after it, the system is
 // suppressed while the emitter and the battle keep drawing.
 const assert = require('node:assert/strict');
-const { launchBrave } = require('C:/Users/haydo/.pi/agent/skills/agent-browsers/browser.cjs');
+const { launchBrave } = require('./launch-mounted-brave.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 const ORIGIN = 'http://127.0.0.1:8590/';

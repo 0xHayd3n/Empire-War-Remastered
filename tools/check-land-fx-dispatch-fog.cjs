@@ -8,7 +8,7 @@
 // control must create a particle system; the fogged dispatch must not. The scrolled
 // terrain scorch is a decal and is intentionally left to the fog overlay.
 const assert = require('node:assert/strict');
-const { launchBrave } = require('C:/Users/haydo/.pi/agent/skills/agent-browsers/browser.cjs');
+const { launchBrave } = require('./launch-mounted-brave.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 const ORIGIN = 'http://127.0.0.1:8590/';

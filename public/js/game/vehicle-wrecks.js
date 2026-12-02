@@ -180,14 +180,7 @@ export class VehicleWrecks {
         const group = isolated ? ((slot << 16) | slot) >>> 0 : 0x00020001;
         wreck.doll = infantryRagdoll(R, world, u, this.height, group);
         if (!wreck.doll) return false;
-        const patchGroup = isolated ? group : 0x00010002;
-        wreck.ground = groundPatch(R, world, u.x, u.y, 60, this.height, patchGroup);
-        wreck.reground = () => {
-          if (!this.world) return;
-          if (wreck.ground) this.world.removeCollider(wreck.ground, false);
-          wreck.ground = groundPatch(R, this.world, u.x, u.y, 60, this.height, patchGroup);
-        };
-        wreck.seat = this.height(u.x, u.y);
+        wreck.ground = groundPatch(R, world, u.x, u.y, 60, this.height, isolated ? group : 0x00010002);
         this.scene.add(wreck.doll.root);
       } else if (!this.buildVehicle(u, wreck)) return false;
     } catch (e) {
@@ -247,11 +240,6 @@ export class VehicleWrecks {
     }
     const radius = Math.max(100, span * 2);
     wreck.ground = groundPatch(R, world, u.x, u.y, radius, this.height);
-    wreck.reground = () => {
-      if (!this.world) return;
-      if (wreck.ground) this.world.removeCollider(wreck.ground, false);
-      wreck.ground = groundPatch(R, this.world, u.x, u.y, radius, this.height);
-    };
     for (const [i, part] of parts.entries()) {
       const center = part.box.getCenter(new THREE.Vector3()),
         half = part.box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
@@ -271,8 +259,7 @@ export class VehicleWrecks {
       wreck.pieces.push({
         root,
         body,
-        half: { x: Math.max(0.4, half.x), y: Math.max(0.4, half.y), z: Math.max(0.4, half.z) },
-        seat: this.height(center.x, center.y)
+        half: { x: Math.max(0.4, half.x), y: Math.max(0.4, half.y), z: Math.max(0.4, half.z) }
       });
       world.createCollider(
         R.ColliderDesc.cuboid(Math.max(0.4, half.x), Math.max(0.4, half.y), Math.max(0.4, half.z))
@@ -493,37 +480,10 @@ export class VehicleWrecks {
     return groundPatch(this.R, this.world, cx, cy, Math.min(300, radius), this.height);
   }
 
-  // A published crater can lower the rendered surface under wreckage that has
-  // already left the solver (or under a live piece's old ground patch). Put the
-  // affected archive back on the new floor, without nudging pieces the crater
-  // did not reach. One pass per crater revision; capped wakes retry as room frees.
+  // A published crater can lower the drawn floor under an archived wreck.
+  // Wake the hull as a group so stacked sections can settle together. One pass
+  // per terrain revision; capped wakes retry as room frees up.
   relevel() {
-    if (!this.world) return;
-    for (const wreck of this.live) {
-      if (wreck.pieces.length) {
-        let dropped = false;
-        for (const piece of wreck.pieces) {
-          const x = piece.root.position.x,
-            y = piece.root.position.y;
-          if (piece.seat === undefined) piece.seat = this.height(x, y);
-          else if (this.height(x, y) < piece.seat - 0.6) {
-            dropped = true;
-            break;
-          }
-        }
-        if (dropped && wreck.reground) {
-          wreck.reground();
-          for (const piece of wreck.pieces) piece.seat = this.height(piece.root.position.x, piece.root.position.y);
-        }
-      } else if (wreck.doll && wreck.reground) {
-        const at = wreck.doll.root.position;
-        if (wreck.seat === undefined) wreck.seat = this.height(at.x, at.y);
-        else if (this.height(at.x, at.y) < wreck.seat - 0.6) {
-          wreck.reground();
-          wreck.seat = this.height(at.x, at.y);
-        }
-      }
-    }
     for (const rec of this.parked) {
       let dropped = false;
       for (const p of rec.pieces)

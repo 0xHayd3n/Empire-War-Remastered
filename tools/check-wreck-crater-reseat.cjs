@@ -9,7 +9,7 @@
 // archived originals keep their floating height; after it the affected pieces
 // regain bodies, fall onto the cratered ground and settle back into the archive.
 const assert = require('node:assert/strict');
-const { launchBrave } = require('C:/Users/haydo/.pi/agent/skills/agent-browsers/browser.cjs');
+const { launchBrave } = require('./launch-mounted-brave.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 const ORIGIN = 'http://127.0.0.1:8590/';
@@ -86,6 +86,7 @@ const ORIGIN = 'http://127.0.0.1:8590/';
       if (!piece) throw Error('No archived piece could take a published crater');
       const before = rec.pieces.map(clearance);
       const surfaceDrop = floorBefore - floorAfter;
+      const pieceAt = piece.root.position.clone();
 
       let woke = 0;
       for (let i = 0; i < 2100; i++) {
@@ -104,6 +105,8 @@ const ORIGIN = 'http://127.0.0.1:8590/';
         pieces: rec.pieces.length,
         published,
         surfaceDrop,
+        pieceDrop: pieceAt.z - piece.root.position.z,
+        pieceTravel: pieceAt.distanceTo(piece.root.position),
         before,
         after,
         clearanceGain: after.map((z, i) => z - before[i]),
@@ -120,7 +123,9 @@ const ORIGIN = 'http://127.0.0.1:8590/';
     assert(report.framesGrew, 'the Fiber frame counter did not advance');
     assert(report.published, 'the crater fixture must publish');
     assert(report.pieceVisible, 'the archived piece must still be in the drawn scene');
-    assert.ok(report.woke > 0, 'the crater must put the buried piece back into the solver');
+    assert.ok(report.woke > 0, 'the crater must put the archived piece back into the solver');
+    // A section can slide toward a rim; it need not drop the full sampled depth.
+    assert.ok(report.pieceTravel > 0.2, 'the section above the crater must change its displayed position: ' + report.pieceTravel);
     assert.equal(report.awakeLeft, 0, 'the reseated hull must settle again');
     const worst = Math.max(...report.clearanceGain);
     assert.ok(worst < 2.5, `an archived piece still floats over the crater by ${worst.toFixed(2)} world units`);

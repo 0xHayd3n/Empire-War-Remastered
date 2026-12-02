@@ -839,6 +839,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     const key = JSON.stringify([i, view.filter, p.kind, p.peer, p.team, p.faction, p.army, p.budget, edit, colorOf(p, i), nameOf(p, i)]);
     if (key === armyKey) return;
     armyKey = key;
+    const held = heldFocus();
     armyCol.style.setProperty('--pc', colorOf(p, i));
     armyCol.classList.toggle('watch', watching(p));
     orders.replaceChildren();
@@ -860,6 +861,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         el('p', '', 'Pick a team number instead to fight with a fleet of your own.')
       );
       catalog.replaceChildren(info);
+      restoreHeldFocus(held);
       return;
     }
     armyTitle.textContent = `${nameOf(p, i)} — ${fLabel(p.faction)}`;
@@ -1005,6 +1007,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       catalog.appendChild(row);
     }
     catalog.scrollTop = scroll;
+    restoreHeldFocus(held);
     function add(r, times = 1) {
       let put = 0;
       for (; put < times && canAdd(roster, p.army, p.budget, r); put++) p.army.push(r.name);

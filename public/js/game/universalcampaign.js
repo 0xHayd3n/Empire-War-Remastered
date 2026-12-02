@@ -1,3 +1,4 @@
+import { campaignCaps, capText } from './campaigncaps.js';
 import { campaignFactionCards } from './campaignfactions.js';
 import { conditionNames, conditionPrefs, eligibleConditions } from './startingconditions.js';
 import { openingDefaults } from './openingpreferences.js';
@@ -5,8 +6,10 @@ import {startingDifficulty} from './battledrafts.js';
 import { activeLanguage } from '../language.js';
 import { appearances, appearanceEligible } from './appearancechoices.js';
 import { canonEligible, fractalEligible, envoyStart, equalFootingStart } from './universaleligibility.js';
+import { frontier, frontierBrief, frontierEligible } from './frontiermission.js';
 import { ruleFields, rescueCampaign } from './universalrules.js';
 import { campaignFields, campaignPreferences, eligibleCampaignPreferences } from './campaignpreferences.js';
+import { startCard, matchStartCard, campaignStartCards } from './campaign-start-card.js';
 import { ruleChoices, rulePresets } from './universalrulemenu.js';
 import { eraTimeline, periodOf, startWithin } from './universaltimeline.js';
 import { mapStart, techCalendar } from './universalmaplist.js';
@@ -24,6 +27,9 @@ export function campaignChoices(campaigns, factionOf) {
 }
 const cached = new Map(),
   opt = (value, label) => ({ value, label });
+const battleLimits = campaignCaps.map(({ key, label, step, max }) => ({
+  key, label, rows: Array.from({ length: max / step + 1 }, (_, i) => opt(i * step, capText(i * step)))
+}));
 async function request(path, body) {
   const r = await fetch('/api/universal/atlas' + path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
   if (!r.ok) throw Error(await r.text());
@@ -48,7 +54,7 @@ export function campaignOpening(data, origin) {
   const initial = era?.first && (families(era).find(f => f.p.id === origin) || era.first);
   return { eras, era, initial };
 }
-export async function openUniversalCampaign({ start, back, profileId = 'stock', host }) {
+export async function openUniversalCampaign({ start, back, profileId = 'stock', host, survey = false }) {
   const origin = profileId || 'stock',
     language = activeLanguage,
     preferred = campaignPreferences(), touched = new Set(), preferredConditions=conditionPrefs(), editedConditions=new Set();
@@ -85,10 +91,15 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
         for (const k of Object.keys(campaignFields)) touched.add(k); // Reset means authored defaults, not the stored preselection.
         choose(family, mapStart(family, null, faction), true);
       }
-    }
+    },
+    { survey }
   );
   ui.allow(false);
   ui.status.textContent = 'Reading the local campaign atlas…';
+  campaignStartCards(ui.status.parentElement, () => {
+    if (!v || busy || closed) throw Error('Choose a campaign and faction before exporting.');
+    return startCard(p, { row: row.id, target: v.id, difficulty, ...options, settings });
+  }, () => data?.profiles || [], card => launchWith(card));
   function finish(remember = false) {
     closed = true;
     removeEventListener('message', error);
@@ -106,22 +117,29 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
   }
   addEventListener('message', error);
   async function launch() {
-    if (!v || busy || closed) return;
+    if (!v) return;
+    return launchWith();
+  }
+  async function launchWith(card) {
+    if (busy || closed) return;
+    const selected = card ? matchStartCard(card, data?.profiles || []) : p;
+    if (!selected) { ui.status.textContent = 'The original profile revision is not available.'; return; }
+    const choice = card?.variant || { row: row.id, target: v.id, difficulty, ...options, settings };
     busy = ui.panel.inert = true;
     ui.allow(false);
-    ui.status.textContent = 'Opening ' + p.name + '…';
+    ui.status.textContent = 'Opening ' + selected.name + '…';
     window.universalLaunch?.begin(
-      family.title,
-      [p.name, period.scenario ? 'Scenario' : period.label, p.facts[faction]?.label || faction].join(' · ')
+      card ? 'Campaign start card' : options.frontier ? frontier.title : family.title,
+      card ? selected.name : [p.name, period.scenario ? 'Scenario' : period.label, p.facts[faction]?.label || faction].join(' · ')
     );
     try {
-      const plan = await request('/start', { profile: p.id, language, row: row.id, target: v.id, difficulty, ...options, settings });
-      if (p.id === origin) {
+      const plan = await request('/start', { profile: selected.id, language, ...choice });
+      if (selected.id === origin) {
         const setup = await request('/consume', { ticket: plan.ticket });
         finish();
         start(setup);
       } else if (window.parent !== window) {
-        window.parent.postMessage({ kind: 'universal-start', id: p.id, ticket: plan.ticket }, host);
+        window.parent.postMessage({ kind: 'universal-start', id: selected.id, ticket: plan.ticket }, host);
       } else throw Error('Open the Universal game window to launch another storyline.');
     } catch (e) {
       busy = ui.panel.inert = false;
@@ -147,6 +165,7 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
       if (s.row.scripted) delete options.payAsYouGo;
       if (!s.row.eraProgression || !row?.eraProgression) delete options.progressive;
     }
+    if (s.variant !== v || s.row !== row) delete options.frontier;
     if (s.variant !== v) {
       delete options.canonUnits;
       delete options.fractal;
@@ -154,7 +173,8 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
       delete options.envoy;
       delete options.convoy;
       delete options.recovery;
-      for (const k of ['mercenaries', 'fighterSupport', ...Object.keys(appearances)]) delete options[k];
+      delete options.relief;
+      for (const k of ['mercenaries', 'fighterSupport', 'supplyLanes', 'orbitalRecon', 'rebuild', 'raids', 'veteranCrews', 'fightingRetreat', 'blockades', 'frontTruce', ...Object.keys(appearances)]) delete options[k];
       delete options.flagship;
       delete options.expedition;
       delete options.heroRescue;
@@ -348,7 +368,15 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
     else ui.hide('flagship');
     for (const [k, title, label] of [
       ['mercenaries', 'Mercenary contracts', 'Bespin corvette hire · 750 credits / 120s'],
-      ['fighterSupport', 'Emergency fighter support', 'Station defense · 1,500 credits / 20s']
+      ['fighterSupport', 'Emergency fighter support', 'Station defense · 1,500 credits / 20s'],
+      ['supplyLanes', 'Fleet supply lanes', 'Connected home port · isolated shipyards build ships at half speed'],
+      ['orbitalRecon', 'Orbital support', 'Choose recon for an invasion after an orbital victory'],
+      ['rebuild', 'Post-conquest priorities', 'Choose a two-cycle rebuilding priority in the Droid Log'],
+      ['raids', 'Surface raids', 'Raids delay enemy fighter launches in the next orbit battle there'],
+      ['veteranCrews', 'Veteran flagship crew', 'Commission a flagship separately; earn shield recharge by surviving battles'],
+      ['fightingRetreat', 'Fighting retreat', 'Allow selected ships to withdraw while escorts stay'],
+      ['blockades', 'Orbital blockades', 'Suspend local trade income while your fleet holds hostile orbit'],
+      ['frontTruce', 'Limited ceasefire', 'One temporary local truce for a frontier world']
     ]) {
       if (equalFootingStart(p, row, v))
         ui.field(k, title, [opt('', 'Campaign default'), opt('offer', label)], options[k] ? 'offer' : '', value => {
@@ -372,8 +400,9 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
       else ui.hide(k);
     }
     const paths = [opt('', 'Authored objectives')];
+    if (frontierEligible(p, row, v)) paths.push(opt('frontier', frontier.title));
     if (equalFootingStart(p, row, v))
-      paths.push(opt('convoy', 'Freight charter · Hoth to Bespin'), opt('recovery', 'Derelict recovery · Sullust'));
+      paths.push(opt('convoy', 'Freight charter · Hoth to Bespin'), opt('recovery', 'Derelict recovery · Sullust'), opt('relief', 'Operation Relief Line · Sullust and a follow-up battle'));
     if (envoyStart(p, row, v)) paths.push(opt('envoy', 'Mon Mothma · diplomatic envoy'));
     if (p.combat?.rescue && v?.id === rescueCampaign) paths.push(opt('rescue', 'Rescue Han and Chewbacca'));
     if (p.id !== '3417277973' && v?.sites.length && data.profiles.some(p => p.donor?.hasSearch))
@@ -382,21 +411,15 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
       'path',
       'Objective',
       paths,
-      options.recovery
-        ? 'recovery'
-        : options.convoy
-          ? 'convoy'
-          : options.envoy
-            ? 'envoy'
-            : options.heroRescue
-              ? 'rescue'
-              : options.expedition
-                ? 'expedition'
-                : '',
+      paths.find(({ value }) => value === (options.frontier ? 'frontier' : options.relief ? 'relief' : options.recovery ? 'recovery' : options.convoy ? 'convoy' : options.envoy ? 'envoy' : options.heroRescue ? 'rescue' : options.expedition ? 'expedition' : ''))?.value || '',
       value => {
+        delete options.frontier;
+        if (value === 'frontier') options.frontier = true;
         delete options.envoy;
         delete options.convoy;
         delete options.recovery;
+        delete options.relief;
+        if (value === 'relief') options.relief = true;
         if (value === 'recovery') options.recovery = true;
         if (value === 'convoy') options.convoy = true;
         if (value === 'envoy') options.envoy = true;
@@ -409,7 +432,13 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
     );
   }
   function note() {
-    ui.status.textContent = options.recovery
+    if (options.frontier) {
+      ui.status.textContent = frontierBrief;
+      return;
+    }
+    ui.status.textContent = options.relief
+      ? 'Fight at Sullust, then attack the Empire over another world. A Sullust victory deploys a repair shipyard for the follow-up.'
+      : options.recovery
       ? 'Assign a boarding team at Hoth. Secure one derelict during a manual space battle at Sullust and tow it back for an optional paid refit.'
       : options.convoy
         ? 'Review a 1,500-credit charter in the log. Escort the loaned freighter to collect; a lost ship earns nothing.'
@@ -444,6 +473,16 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
     roster.show(era, period, family, date, v);
     ui.el.dataset.profile = family ? p.id : '';
     ui.el.dataset.campaign = v?.id || '';
+    if (survey) {
+      const worlds = v ? p.maps[v.map].worlds : [];
+      const factionName = v && (p.facts[faction]?.label || faction);
+      const controlled = worlds.filter(([, owner]) => owner === faction).length;
+      ui.setSurveyBrief(v ? family.title : '', v && [
+        p.name,
+        row.scripted ? `${worlds.length} setup ${worlds.length === 1 ? 'world' : 'worlds'} · campaign script sets the final galaxy`
+          : `${worlds.length} ${worlds.length === 1 ? 'world' : 'worlds'} · ${factionName} controls ${controlled} at the start`
+      ].join(' / '));
+    }
     ui.allow(!!v);
     if (!family) {
       const first = period.maps.keys().next().value;
@@ -497,6 +536,14 @@ export async function openUniversalCampaign({ start, back, profileId = 'stock', 
       );
     else ui.hide('progression');
     drawRules();
+    for (const { key, label, rows } of battleLimits) {
+      const show = () => ui.slider(key, label, rows, options[key] || 0, value => {
+        if (+value) options[key] = +value;
+        else delete options[key];
+        show();
+      });
+      show();
+    }
     for (const [k, title] of Object.entries({
       credits: 'Starting credits',
       tech: 'Starting tech',

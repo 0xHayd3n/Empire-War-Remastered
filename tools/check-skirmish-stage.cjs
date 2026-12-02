@@ -3,9 +3,9 @@
 // The directory is one exact roster per profile/faction key; picking one previews
 // that member inside its family ring and never assigns a seat.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1366, height: 850 }, hasTouch: true });
     const errors = [];

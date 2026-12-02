@@ -162,3 +162,53 @@ test('an interrupted reflected sky restores the oblique camera projection and in
     assert(eye.projectionMatrixInverse.equals(inverse));
   });
 });
+test('a wider drawing buffer refreshes the mirror before the new pixels are sampled', () => {
+  const camera = new T.PerspectiveCamera(60, 1, 0.1, 500),
+    buffer = { x: 128, y: 128 },
+    wetsheet = buildWater(field(17, 17, () => -5)),
+    spy = {
+      target: {},
+      getDrawingBufferSize: s => s.set(buffer.x, buffer.y),
+      getRenderTarget() {
+        return this.target;
+      },
+      setRenderTarget(t) {
+        this.target = t;
+      },
+      state: { buffers: { depth: { setMask() {} } } },
+      clear() {}
+    };
+  camera.position.set(160, 160, 50);
+  camera.lookAt(160, 160, 0);
+  camera.updateMatrixWorld();
+  const { uniforms } = wetsheet.children.find(m => m.material.uniforms.reflection).material,
+    image = uniforms.reflection.value.image;
+  // Where the shader would sample the shore at world (200,160,0), in texture space.
+  const sampleU = () => {
+    const v = new T.Vector4(200, 160, 0, 1).applyMatrix4(uniforms.mirror.value);
+    return v.x / v.w;
+  };
+  let draws = 0;
+  const frame = () => wetsheet.userData.mirror(spy, camera, () => draws++);
+  frame();
+  assert.deepEqual([draws, image.width, image.height], [1, 64, 64], 'first frame mirrors at half resolution');
+  assert(Math.abs(sampleU() - -0.19282032) < 1e-8, `narrow sample ${sampleU()}`);
+  buffer.x = 256;
+  buffer.y = 128;
+  camera.aspect = 2;
+  camera.updateProjectionMatrix();
+  frame();
+  assert.deepEqual([draws, image.width, image.height], [2, 128, 64], 'a resize cannot reuse the stale, narrower reflection');
+  assert(Math.abs(sampleU() - 0.15358984) < 1e-8, `wide sample ${sampleU()}`);
+  const u = sampleU();
+  assert(u >= 0 && u <= 1, `in-range sample ${u}`);
+  frame();
+  assert.equal(draws, 2, 'half rate resumes on the frame after the refresh');
+  frame();
+  assert.equal(draws, 3);
+  buffer.x = 128;
+  buffer.y = 64;
+  frame();
+  assert.deepEqual([draws, image.width, image.height], [4, 64, 32], 'a buffer-only resize refreshes too');
+  assert.equal(sampleU(), u, 'the view did not move');
+});

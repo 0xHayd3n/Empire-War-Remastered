@@ -2,6 +2,9 @@
 import { operationProfiles } from './universaloperationprofiles.js';
 import { openChoiceSheet } from './universaldialog.js';
 import { isLoadMode } from './modesaves.js';
+import { askDesk } from './commandui.js';
+import { readReplayFile, replayContentWarning, startReplay, REPLAY_EXT } from './replay.js';
+import { replayComparePanel } from './replay-compare.js';
 const names = {
   conquest: 'Galactic Conquest',
   story: 'Story campaign',
@@ -84,9 +87,9 @@ export function universalModeNavigation({ setup, current, host }) {
     for (const [mode, name] of Object.entries(names)) button(d.querySelector('.era-choices'), name, () => pick(mode, localModes));
     button(d.querySelector('footer'), 'Main menu', () => home());
   };
-  const pick = async (mode, back = localModes) => {
+  const pick = async (mode, back = localModes, presentation) => {
     if (!eraMode(mode)) return;
-    if (mode === 'conquest' || operation(mode)) return run(mode, back);
+    if (mode === 'conquest' || operation(mode)) return run(mode, back, null, presentation);
     close();
     let selected,
       closed = false,
@@ -162,7 +165,7 @@ export function universalModeNavigation({ setup, current, host }) {
       if (!closed) sheet.info(e.message);
     }
   };
-  const run = async (mode, back = () => home(mode === 'continue' ? 'title' : 'modes'), selection = null) => {
+  const run = async (mode, back = () => home(mode === 'continue' ? 'title' : 'modes'), selection = null, presentation) => {
     close();
     const again = () => pick(mode, back);
     const returnTo = mode === 'conquest' || operation(mode) ? back : again;
@@ -170,7 +173,7 @@ export function universalModeNavigation({ setup, current, host }) {
     // inside the host's newly mounted frame, never a native staging redirect.
     const profiles = operation(mode) ? ui => operationProfiles(ui, { current, mode, host, selection }) : undefined;
     try {
-      const ok = await setup(mode, returnTo, profiles);
+      const ok = await setup(mode, returnTo, profiles, presentation);
       if (ok !== false) return true;
     } catch (e) {
       console.warn('Universal mode setup', e);
@@ -179,9 +182,56 @@ export function universalModeNavigation({ setup, current, host }) {
     d.querySelector('[role=status]').textContent =
       mode === 'continue' ? 'No readable Galactic Conquest checkpoint remains in this era.' : `This era could not open ${modeName(mode)}.`;
   };
+  function addArchiveReplayActions(d) {
+    const footer = d.querySelector('footer');
+    footer.classList.add('era-archive-actions');
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.className = 'era-replay-status';
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = REPLAY_EXT;
+    file.hidden = true;
+    d.insertBefore(status, footer);
+    d.append(file);
+    let reading = false;
+    const start = async replay => {
+      if (!d.open || panel !== d) return;
+      try {
+        await startReplay(replay);
+        if (panel === d) close();
+      } catch (e) {
+        status.textContent = e.message;
+      }
+    };
+    file.onchange = async () => {
+      const picked = file.files[0];
+      file.value = '';
+      if (!picked || reading) return;
+      reading = true;
+      status.textContent = 'Reading replay…';
+      try {
+        const replay = await readReplayFile(picked);
+        if (!replay) throw Error(`Choose a ${REPLAY_EXT} file.`);
+        const warning = await replayContentWarning(replay);
+        if (!d.open || panel !== d) return;
+        status.textContent = '';
+        if (warning) askDesk(d, warning, { label: 'Play replay', run: () => start(replay) });
+        else await start(replay);
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        reading = false;
+      }
+    };
+    button(footer, 'Import replay', () => { if (!reading) file.click(); });
+    button(footer, 'Compare replays', () => { if (!reading) replayComparePanel(d, readReplayFile); });
+  }
   const saves = (rows, load, back, mode = 'load') => {
     const d = open('UNIVERSAL · SAVE ARCHIVE', modeName(mode), back),
       list = rows.filter(r => !r.mp);
+    d.setAttribute('aria-label', modeName(mode));
+    if (mode === 'load') addArchiveReplayActions(d);
     if (!list.length) d.querySelector('[role=status]').textContent = 'No matching single-player saves in this era.';
     for (const sv of list)
       button(d.querySelector('.era-choices'), sv.name || sv.id, () => {

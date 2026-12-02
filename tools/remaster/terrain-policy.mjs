@@ -18,7 +18,7 @@ export function completeTerrain(job, brief) {
     slots = {},
     proof = {};
   for (const spec of review.families) {
-    const { id, asset, role, regular, why, evidence, tileMeters } = spec,
+    const { id, asset, role, regular, why, evidence, tileMeters, albedoTone } = spec,
       pack = spec.reuse || review.pack;
     if (
       ![id, asset, pack].every(s => typeof s === 'string' && key.test(s)) ||
@@ -53,6 +53,11 @@ export function completeTerrain(job, brief) {
     if (pack === 'endor-terrain') index.push(json(new URL('endor-terrain/paving.json', art)));
     const row = index.find(r => r.id === id && r.asset === asset);
     if (!row || row.tileMeters !== tileMeters || (row.role || row.id) !== role) throw Error('Wrong cooked terrain row: ' + id);
+    if (albedoTone !== undefined && (!albedoTone || spec.reuse || role !== 'rock' ||
+        Object.keys(albedoTone).length!==2 || !Number.isInteger(albedoTone.gain) || albedoTone.gain<80 || albedoTone.gain>120 ||
+        !Array.isArray(albedoTone.lift) || albedoTone.lift.length!==3 || albedoTone.lift.some(n=>!Number.isInteger(n)||n<0||n>30)))
+      throw Error('Need a bounded albedo tone on an owned rock donor: ' + id);
+    if (JSON.stringify(row.albedoTone)!==JSON.stringify(albedoTone)) throw Error('Changed albedo tone: ' + id);
     for (const k of ['color', 'surface']) {
       const b = fs.readFileSync(new URL(`${pack}/${id}-${k}.dds`, art)),
         d = parseDDS(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
@@ -110,7 +115,13 @@ export function completeTerrain(job, brief) {
   const composition=review.composition;
   validatePatchReview(composition,brief);
   if(composition.variation||job.id!=='d96aa07683839825c24b8653663e554a88948f6d4e2ff1a198d77b426f1bb03e')validateVariation(composition,slots,brief);
-  return { policy: review.policy, donors, slots, proof, zones, composition, stamp: sha(JSON.stringify([review, brief, lock, donors])) };
+  const approvalReview = structuredClone(review);
+  if (approvalReview.binding) delete approvalReview.binding.release;
+  return {
+    policy: review.policy, donors, slots, proof, zones, composition, detail: review.binding?.detail,
+    stamp: sha(JSON.stringify([review, brief, lock, donors])),
+    approvalStamp: sha(JSON.stringify([approvalReview, brief, lock, donors]))
+  };
 }
 export function checkMountedTerrain(compiled, report) {
   const a = report.terrainSources,

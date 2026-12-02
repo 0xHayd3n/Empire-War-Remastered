@@ -1,8 +1,8 @@
 // Exercise the mounted Settings and their input, renderer and mixer consumers in one solo Instant Battle.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }),
       errors = [];
@@ -34,10 +34,10 @@ const { chromium } = require('playwright-core');
     await field('Direct-control camera transition time').selectOption('0');
     if (process.env.SWR_ORDERS_SHOT) await page.screenshot({ path: process.env.SWR_ORDERS_SHOT });
     await tab('Gameplay');
-    await s.getByLabel(/direct control of a unit/i).check();
+    await require('./gameplay-test-fields.cjs').topic(s,'orders');await s.getByLabel(/direct control of a unit/i).check();
     await tab('HUD');
     await field('Weapon firing arcs').selectOption('outline');
-    await field('Direct-control sight size').selectOption('2');
+    await require('./gameplay-test-fields.cjs').stepTo(s,'Direct-control sight size',2);
     await field('Show direct-control mouse reminder').uncheck();
     await s.getByRole('button', { name: 'Back', exact: true }).click();
     if (process.argv.includes('--land')) {

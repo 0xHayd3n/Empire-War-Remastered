@@ -104,7 +104,9 @@ export class SpaceMirror {
         this.saves.delete('r' + m.id);
         s?.res(m);
       } else if (m.k === 'replayed') game.replayFinished?.(m);
-      else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
+      else if (m.k === 'result') {
+        if (!game.ui?.dropResult?.(m.cmd.receipt, m.why)) game.commandResult(m.cmd, { why: m.why });
+      }
       else if (m.k === 'vfs') SpaceMirror.answerFile(this.worker, m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
@@ -132,6 +134,7 @@ export class SpaceMirror {
       battlePhysicsRule: game.setup.battlePhysicsRule,
       // Forward visual impact coordinates only if the page has a consumer.
       presentArmorHits: !!w.presentArmorHits,
+      spaceShowcase: !!w.spaceShowcase,
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs'),
       pageroutes: new URLSearchParams(location.search).has('pageroutes')
@@ -286,7 +289,7 @@ export class SpaceMirror {
     if (!this.ready) return;
     if (g.lock) this.lockFrame(real);
     else {
-      const pace = (g.paused || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
+      const pace = (g.paused || g.replayTakeoverWaiting || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
       if (pace !== this.pace) {
         this.pace = pace;
         this.worker.postMessage({ k: 'pace', speed: g.speed, paused: pace[0] === 'p' });
@@ -450,10 +453,12 @@ export class SpaceMirror {
   applyProps(m) {
     const w = this.world,
       player = id => (id < 0 ? w.neutral : w.players.find(p => p.id === id) || w.neutral),
-      order = o =>
-        o
-          ? { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target: o[3] >= 0 ? this.byW.get(o[3]) || null : null }
-          : { kind: 'idle' };
+      order = o => {
+        if (!o) return { kind: 'idle' };
+        const target = o[3] >= 0 ? this.byW.get(o[3]) || null : null;
+        const hp = target?.hardpoints?.[o[4]];
+        return { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target, ...(hp ? { hp } : {}) };
+      };
     for (const [wid, v] of m.props || []) {
       const e = this.byW.get(wid);
       if (!e || e.dead) continue;
@@ -638,6 +643,7 @@ export class SpaceMirror {
       e.cloaked = !!(flags & 8);
       if (flags & 32) e.flip = true;
       e.seenBy = U[o + 13] | seeAll;
+      e.visMask = Number.isNaN(U[o + 16]) ? undefined : U[o + 16] | seeAll;
       e.target = U[o + 14] >= 0 ? this.byW.get(U[o + 14]) || null : null;
       e.aim = Number.isNaN(U[o + 15]) ? undefined : U[o + 15];
     }

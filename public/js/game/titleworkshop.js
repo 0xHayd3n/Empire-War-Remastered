@@ -3,6 +3,8 @@ import { categoryDesk } from './workshopcategories.js';
 import { sourceDesk } from './workshopsources.js';
 import { archiveRows, importDesk, archiveActions } from './workshopimports.js';
 import { describeContent, loadContent } from '../content.js';
+import { recoveryDesk } from './playset-recovery.js';
+import { playsetExchange } from './playset-lockfile.js';
 
 const api = '/api/title-workshop/',
   store = 'swr-workshop-playset-v1',
@@ -52,6 +54,7 @@ export async function workshopDesk(root) {
     const mounted = el('details', 'wx-mounted');
     mounted.append(el('summary', '', 'Mounted content'));
     tools.after(mounted);
+    recoveryDesk(mounted, async file => (await import('./savegame.js')).readSaveFile(file));
     void loadContent().then(content => mounted.append(el('p', '', describeContent(content))));
   }
   let rows = [],
@@ -238,6 +241,9 @@ export async function workshopDesk(root) {
       )
         throw Error('Unexpected game address.');
       if (ticket === revision) {
+        const params = new URLSearchParams(location.search), backend = params.get('renderer');
+        if (['native', 'legacy', 'webgl', 'fiber'].includes(backend)) u.searchParams.set('renderer', backend);
+        for (const flag of ['webgl', 'worker']) if (params.has(flag)) u.searchParams.set(flag, '');
         prepared = u.href;
         note.textContent = 'Playset ready. Open the game in a new tab.';
       }
@@ -265,6 +271,7 @@ export async function workshopDesk(root) {
     const sel = dock.querySelector('select'),
       opt = [...sel.options].find(o => o.textContent === activeSet);
     if (opt) sel.value = opt.value;
+    playsetExchange(dock, ids.slice());
     if (!ids.length) {
       dock.append(el('p', '', 'Add an installed item from its dossier, or use a collection’s order.'));
       return;
@@ -307,6 +314,30 @@ export async function workshopDesk(root) {
     });
     dock.append(ol);
     const problem = validation();
+    const preview = el('div', 'wx-conflicts');
+    const msg = el('p', '', '');
+    msg.setAttribute('role', 'status');
+    const inspect = action(preview, 'Inspect file conflicts', async () => {
+      const ticket = revision;
+      inspect.disabled = true;
+      msg.textContent = 'Checking the current order…';
+      output.replaceChildren();
+      try {
+        const r = await fetch(api + 'conflicts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+        if (!r.ok) throw Error(await r.text());
+        const { total, rows } = await r.json();
+        if (ticket !== revision || !preview.isConnected) return;
+        msg.textContent = total ? `${total} shared paths · showing ${rows.length}. Changing the order clears this result.` : 'No shared file paths in this order.';
+        for (const { file, ids: layers, masked } of rows) {
+          output.append(el('li', '', `${file} · ${name(layers[0])} ${masked ? 'masks this file' : 'wins'} over ${layers.slice(1).map(name).join(', ')}`));
+        }
+      } catch (e) { if (ticket === revision) msg.textContent = e.message; }
+      finally { inspect.disabled = false; }
+    });
+    inspect.disabled = !!problem || ids.length < 2;
+    const output = el('ul', 'wx-file-conflicts');
+    preview.append(msg, output);
+    dock.append(preview);
     dock.append(el('p', problem ? 'desk-warn' : '', problem || 'Opens a separate local game. Saves stay with this exact order.'));
     if (prepared && !problem) key(link(dock, 'Open playset game ↗', prepared, 'cmd-primary'), 'prepare');
     else

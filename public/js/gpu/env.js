@@ -5,6 +5,12 @@ export const webkit = /AppleWebKit/.test(ua) && !/Chrome\/|Chromium\/|Edg\//.tes
 
 const DROPPED = 'swr-webgpu-dropped';
 
+// Private direct-renderer experiment. No storage access is required on workers.
+export const compactParticleDirection = (() => {
+  try { return globalThis.sessionStorage?.getItem('swr-webgpu-particle-compact-direction') === '1'; }
+  catch { return false; }
+})();
+
 const dropped = () => {
   try {
     return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DROPPED) === '1';
@@ -14,12 +20,9 @@ const dropped = () => {
 };
 
 export function wantGPU() {
-  return (
-    typeof navigator !== 'undefined' &&
-    !!navigator.gpu &&
-    !(typeof location !== 'undefined' && /[?&]webgl(&|$)/.test(location.search)) &&
-    !dropped()
-  );
+  if (typeof navigator === 'undefined' || !navigator.gpu || dropped()) return false;
+  const params = new URLSearchParams(globalThis.location?.search);
+  return !params.has('webgl') && params.get('renderer') !== 'webgl';
 }
 
 let dropping = false;

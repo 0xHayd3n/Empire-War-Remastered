@@ -1,9 +1,9 @@
 // Two isolated browser stores; only replace the wire, not Instant Battle's ready/start handlers.
-// Run with the same mounted server, Chrome and NODE_PATH as test-army-painter-browser.cjs.
+// Run with the same mounted server, Brave and NODE_PATH as test-army-painter-browser.cjs.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+  const b = await launchBrave();
   try {
     const pages = await Promise.all([b.newPage(), b.newPage()]),
       states = [];

@@ -388,6 +388,7 @@ input[type='range'] {
   text-align: center;
   pointer-events: none;
 }
+#messages .deck-comms-speaker { display: none; }
 #messages div {
   margin: calc(var(--unit) * 2) 0;
   padding: calc(var(--unit) * 3) calc(var(--unit) * 10);
@@ -396,12 +397,333 @@ input[type='range'] {
   color: var(--ink);
   animation: fade 6s forwards;
 }
+#messages.combat-readable div {
+  background: #08111d;
+  color: #fff !important;
+  padding: 4px 8px;
+  font: 700 17px/1.3 system-ui, sans-serif;
+  max-width: min(480px, calc(100vw - 30px));
+}
+#messages.combat-readable [data-alert]::before { content: attr(data-alert); color: #ffe0a1; }
+.galactic-supply-status {
+  position: absolute;
+  top: 72px;
+  left: 12px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 6px 10px;
+  background: #101b28;
+  color: #fcf1df;
+  border-left: 3px solid #9feaff;
+  font: 600 14px/1.3 system-ui, sans-serif;
+  pointer-events: none;
+}
+.unit-compare table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.unit-compare :is(td, th) { padding: 5px; border-bottom: 1px solid #71829a; overflow-wrap: anywhere; text-align: left; }
 #messages div.bad {
   color: var(--bad);
 }
 #messages div.good {
   color: var(--good);
 }
+
+.fleet-readiness {
+  position: fixed;
+  top: 68px;
+  left: 12px;
+  display: grid;
+  gap: 4px;
+  width: min(270px, calc(100vw - 24px));
+  max-height: 36vh;
+  overflow: hidden;
+  pointer-events: none;
+  padding: 8px 11px;
+  border-left: 3px solid #9feaff;
+  background: #101b28;
+  color: #fcf1df;
+  font: 600 14px/1.3 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.battle-risk { left: auto; right: 12px; }
+.landing-wave { pointer-events: auto; }
+.landing-wave label { display: grid; gap: 4px; }
+.landing-wave select { max-width: 100%; }
+@media (max-width: 620px) {
+  .battle-risk { top: auto; bottom: 100px; }
+}
+.replay-takeover {
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(340px, calc(100vw - 28px));
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-left: 3px solid #9feaff;
+  background: #101b28;
+  color: #fcf1df;
+  font: 600 14px/1.3 system-ui, sans-serif;
+  pointer-events: none;
+}
+.replay-takeover button { pointer-events: auto; justify-self: start; }
+.replay-desk, .delayed-watch { top: 3rem; right: .65rem; pointer-events:auto; padding:.5rem; background:#101b28; color:#e0f3ff; width:min(290px, calc(100vw - 2rem)); max-height:55vh; overflow:auto; }
+.delayed-watch { top: 8rem; }
+.convoy-run-readout .delayed-watch { width: auto; }
+.replay-desk summary, .delayed-watch summary { cursor:pointer; }
+.replay-desk label { display:block; }
+.replay-desk input[type=range], .delayed-watch input { width:95%; }
+.convoy-run-readout {
+  top: 48px;
+  right: 12px;
+  width: min(220px, calc(100vw - 24px));
+  display: grid;
+  gap: 4px;
+  padding: 8px 11px;
+  border-left: 3px solid #9feaff;
+  color: #fcf1df;
+  background: #101b28;
+  font: 600 14px/1.3 system-ui, sans-serif;
+  pointer-events: none;
+}
+@media (max-width: 620px) {
+  .convoy-run-readout { top: 8px; font-size: 13px; }
+}
+.convoy-run-readout button { pointer-events: auto; }
+.war-game-picker:not([hidden]) { margin-bottom: .75rem; padding: .5rem; border: 1px solid #52718b; }
+.war-game-picker summary { cursor: pointer; font-weight: 600; }
+.war-game-picker fieldset:not([hidden]) { display: grid; gap: .25rem; }
+.war-game-picker fieldset input { width: 4rem; }
+.war-game-readout button { justify-self: start; }
+.war-game-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.field-repair {
+  position: absolute;
+  top: 4rem;
+  right: 1rem;
+  pointer-events: auto;
+  padding: .45rem .7rem;
+  color: #dbe9f8;
+  background: #142331;
+  border: 1px solid #7892a9;
+}
+.field-repair:disabled { color: #a1adba; }
+.land-route-preview, .land-tactical-utility { top: 7rem; right: 1rem; pointer-events: auto; background: #142331; color: #dbe9f8; padding: .4rem .55rem; }
+.land-tactical-utility { top: 9.5rem; display: flex; gap: .4rem; }
+.land-tactical-utility[hidden] { display: none; }
+.land-doctrine { position:absolute; top:12.25rem; right:1rem; pointer-events:auto; padding:.4rem .55rem; background:#142331; color:#dbe9f8; }
+.land-doctrine button, .doctrine-panel button { display:block; width:100%; margin-top:.2rem; }
+.land-doctrine summary, .doctrine-panel summary { cursor:pointer; pointer-events:auto; min-height:24px; }
+.space-showcase .doctrine-panel { display:block; }
+.doctrine-panel:not([open]) > button { display:none; }
+.replay-compare { width: min(620px, calc(100vw - 2rem)); max-height: 85vh; overflow: auto; padding: 1rem; background: #142331; color: #e2f2ff; border: 1px solid #8ab7d4; }
+.replay-compare::backdrop { background: #050b13bb; }
+.replay-compare label { display: block; margin: .55rem 0; }
+.replay-compare div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.combat-caption { top: 22%; left: 50%; transform: translateX(-50%); pointer-events: none; color: #f1f6ff; background: #101b28; border: 1px solid #91abc0; border-radius: .25rem; padding: .4rem .8rem; }
+.space-support-order, .space-hardpoint-priority, .reserve-budget, .reserve-budget input { pointer-events: auto; }
+.tactical-desk { pointer-events: auto; max-width: min(22rem, calc(100vw - 2rem)); }
+.tactical-desk > div { max-height: min(43vh, 24rem); overflow: auto; padding: .4rem .5rem; }
+.tactical-desk label { display: block; }
+.tactical-desk button { margin: .15rem; }
+#hud > .tactical-desk { top: 12.5rem; right: 1rem; width: fit-content; background: #142331; color: #dbe9f8; border: 1px solid #7892a9; }
+.tactical-desk[hidden] { display: none !important; }
+.reserve-budget label { display: block; }
+.reserve-budget input { width: 4rem; }
+.fighting-retreat summary { pointer-events: auto; cursor: pointer; }
+.fighting-retreat[open] { min-width: 235px; }
+.fighting-retreat:not([open]) > :not(summary) { display: none; }
+.coop-plan { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.coop-plan select { pointer-events: auto; }
+.coop-plan span { flex-basis: 100%; }
+.drill-power-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.drill-power-actions button[aria-pressed='true'] { outline: 2px solid #9feaff; }
+.op-check[hidden] { display: none; }
+.space-showcase {
+  top: max(var(--showcase-top, 48px), env(safe-area-inset-top));
+  left: max(var(--showcase-left, 12px), env(safe-area-inset-left));
+  width: min(290px, calc(100vw - 24px));
+  pointer-events: none;
+}
+/* Empty live regions remain available to assistive technology without taking HUD space. */
+.space-stance-panel,
+.space-production,
+.space-overview-key,
+.space-formation-readout,
+.space-fleet-panel,
+.space-command-feedback,
+.space-order-readout,
+.space-showcase-readout {
+  --showcase-signal: #9feaff;
+  display: grid;
+  gap: 2px;
+  margin-bottom: 5px;
+  padding: 8px 11px;
+  border-left: 3px solid var(--showcase-signal);
+  border-block: 1px solid #3a5267;
+  background: #101b28;
+  color: #fcf1df;
+  font: 600 max(14px, 0.875rem)/1.3 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.space-arrival-order {
+  display: block;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 5px 9px;
+  border: 1px solid #7795a9;
+  background: #101b28;
+  color: #fcf1df;
+  font: 600 14px/1.25 system-ui, sans-serif;
+  pointer-events: auto;
+}
+.space-arrival-order[aria-pressed='true'] { border-color: #9feaff; background: #245064; }
+.space-arrival-order:focus-visible { outline: 2px solid #ffe1a2; outline-offset: 2px; }
+.space-production {
+  --showcase-signal: #8da4b9;
+  display: block;
+}
+.space-production summary {
+  pointer-events: auto;
+  cursor: pointer;
+  min-height: 26px;
+  padding-block: 4px;
+}
+.space-production summary:focus-visible {
+  outline: 2px solid #9feaff;
+  outline-offset: 2px;
+}
+.space-production-body {
+  pointer-events: auto;
+  overflow: auto;
+  max-height: min(30vh, 230px);
+  font-size: 13px;
+  padding-block: 5px;
+}
+.space-production-body strong { color: #c9d9e8; }
+.space-production-body ul { margin: 2px 0 7px; padding-left: 18px; }
+.space-overview-key,
+.space-formation-readout { font-size: 13px; }
+.space-overview-symbols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 9px;
+  color: #c9d9e8;
+}
+.space-stance-panel[hidden],
+.space-production[hidden],
+.space-formation-readout[hidden],
+.space-overview-key[hidden],
+.space-fleet-panel [hidden],
+.space-fleet-panel[hidden],
+.space-command-feedback[hidden],
+.space-order-readout[hidden],
+.space-showcase-readout[hidden] {
+  display: none;
+}
+.space-order-readout {
+  --showcase-signal: #8da4b9;
+}
+.space-order-readout[data-intent='append'] {
+  --showcase-signal: #9feaff;
+}
+.space-order-readout strong {
+  color: #c9d9e8;
+  font-size: 0.875rem;
+}
+.space-order-readout small {
+  color: #c9d9e8;
+  font-size: max(13px, 0.8125rem);
+}
+.space-fleet-panel {
+  --showcase-signal: #8da4b9;
+  gap: 6px;
+}
+.space-fleet-filters,
+.space-fleet-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.space-stance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.space-stance-panel small { color: #c9d9e8; }
+.group-ability-panel summary, .tactical-plan summary { cursor: pointer; pointer-events: auto; }
+.tactical-plan ol { padding-left: 22px; margin: 0; max-height: 24vh; overflow-y: auto; pointer-events: auto; }
+.tactical-plan li { margin: 4px 0; }
+.tactical-plan li button { margin-left: 3px; }
+.group-ability-panel > div { display: grid; gap: 4px; max-height: min(24vh, 190px); overflow: auto; pointer-events: auto; }
+.group-ability-panel > div > div { display: grid; gap: 2px; }
+.group-ability-panel summary:focus-visible { outline: 2px solid #ffe1a2; }
+.space-stance-panel button:disabled { opacity: 0.6; }
+.space-stance-panel button,
+.space-fleet-panel button {
+  pointer-events: auto;
+  min-height: 30px;
+  border: 1px solid #698499;
+  border-radius: 2px;
+  padding: 4px 6px;
+  background: #15293b;
+  color: #f0f5fa;
+  font: inherit;
+  font-size: 13px;
+}
+.space-stance-panel button:not(:disabled):hover,
+.space-fleet-panel button:hover {
+  background: #234760;
+}
+.space-fleet-panel button[aria-pressed='true'] {
+  background: #234760;
+  border-color: #b9e4f6;
+  box-shadow: inset 0 -2px #b9e4f6;
+}
+.space-stance-panel button:focus-visible,
+.space-fleet-panel button:focus-visible {
+  outline: 2px solid #9feaff;
+  outline-offset: 1px;
+}
+.space-fleet-panel :is(strong, small),
+.space-command-feedback small {
+  color: #c9d9e8;
+  font-size: max(13px, 0.8125rem);
+}
+.space-fleet-filters strong {
+  flex-basis: 100%;
+}
+.space-fleet-panel small {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.space-command-feedback {
+  --showcase-signal: #ffad9e;
+}
+.space-command-feedback[data-ready='true'] {
+  --showcase-signal: #9feaff;
+}
+.space-command-feedback strong {
+  color: var(--showcase-signal);
+}
+.space-showcase-readout[data-kind='disabled'] {
+  --showcase-signal: #ffd691;
+}
+.space-showcase-readout[data-kind='lost'] {
+  --showcase-signal: #ffad9e;
+}
+.space-showcase-readout strong {
+  color: var(--showcase-signal);
+  font-size: max(13px, 0.8125rem);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+@media (max-width: 800px) {
+  /* Below the central advisor and pause control; clear of the right-side production rail. */
+  .space-showcase {
+    top: max(var(--showcase-top, 110px), calc(env(safe-area-inset-top) + 52px));
+  }
+}
+
 @keyframes fade {
   0%,
   75% {
@@ -853,6 +1175,13 @@ button.ab.cmd {
   margin-top: 2px;
 }
 
+body.chase-view canvas { cursor: none !important; }
+.chase-reticle { position: fixed; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 50; pointer-events: none; color: #d8e6f4; }
+.chase-reticle[data-state="in"] { color: #ff7a3a; }
+.chase-reticle svg { width: 100%; height: 100%; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000); }
+.chase-note[hidden] { display: none !important; }
+.chase-note { position: fixed; left: 50%; top: 104px; transform: translateX(-50%); z-index: 50; pointer-events: none; font: 12px "Segoe UI", sans-serif; color: #ffd76a; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+
 body:not(.original-hud) #cmdbar,
 body:not(.original-hud) #reinforceWin,
 body:not(.original-hud) #sidebar,
@@ -1140,6 +1469,17 @@ body:not(.original-hud) .heroframe {
   inset: 0;
   background: center/100% 100% no-repeat;
 }
+.hslot .ic > .surface-portrait {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.hslot .ic > .portrait-insignia {
+  z-index: 1;
+}
 .hslot .pad {
   /* 56px pad around a 50px icon, as the engine draws them */
   inset: -6%;
@@ -1293,7 +1633,6 @@ body:not(.original-hud) .heroframe {
 }
 .heroslot.mine {
   cursor: pointer;
-  pointer-events: auto;
 }
 .heroslot i {
   position: absolute;
@@ -1719,6 +2058,12 @@ body:not(.original-hud) .heroframe {
 .cinematic #buildTag {
   display: none !important;
 }
+/* The direct-control sight sits on body, outside #hud, so a shot cannot hide it
+   through the rule above. Direct control stays available while a shot runs. */
+.cinematic .chase-reticle,
+.cinematic .chase-note {
+  display: none !important;
+}
 .cinematic #view canvas.overlay {
   display: none;
 }
@@ -1995,6 +2340,14 @@ body.attract #buildTag {
 /* the game draws a disabled button's label dimmed, so a Start Game the chosen side cannot play reads as off */
 .dlg-btn.off > span {
   filter: grayscale(1) brightness(0.35);
+}
+/* Keyboard focus only: the engine's own windows gave a mouse user no frame, but a keyboard player needs the target. */
+.dlg-btn:focus-visible,
+.dlg-radio:focus-visible,
+.dlg-check:focus-visible,
+.dlg-native-row:focus-visible {
+  outline: 2px solid #ffe1a2;
+  outline-offset: -2px;
 }
 .dlg-slider .dlg-tab {
   cursor: pointer;
@@ -2403,10 +2756,6 @@ body.attract #buildTag {
 .galactic-story-summary.modal {
   background: none;
 }
-.galactic-story-summary .dlg-btn,
-.galactic-story-summary .dlg-radio {
-  outline: none;
-}
 .script-shell[hidden],
 .script-button[hidden] {
   display: none;
@@ -2604,7 +2953,35 @@ body.attract #buildTag {
   display: none;
   will-change: transform;
 }
+/* Keep the mounted pointer on HTML controls as well as on the 3D canvas.
+   Real text fields keep their editing caret. Camera modes can still hide it.
+   With Hardware Mouse off the drawn pointer owns the cursor instead of these images. */
+html.swr-game-pointer:not(.soft-cursor) :where(body, body *):not(:where(
+  textarea, [contenteditable], [contenteditable] *,
+  input:not([type]), input:is([type=text], [type=search], [type=password], [type=number], [type=email], [type=url], [type=tel])
+)) {
+  cursor: var(--swr-action-cursor, var(--swr-normal-cursor)) !important;
+}
+html.swr-game-pointer:not(.soft-cursor) :is(.track-cam, .track-cam *, .cinematic:not(.attract) #view canvas, .chase-view canvas) {
+  cursor: none !important;
+}
 .cursor-refresh,
 .cursor-refresh * {
   cursor: default !important;
+}
+.cursor-refresh.swr-game-pointer,
+.cursor-refresh.swr-game-pointer :where(*) {
+  cursor: none !important;
+}
+.swr-interface-tip {
+  position: fixed;
+  z-index: 2147483646;
+  pointer-events: none;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border: 1px solid #627d88;
+  background: #101d26f5;
+  color: #fff4dd;
+  box-shadow: 0 3px 14px #0009;
+  font: 13px/1.4 system-ui, sans-serif;
 }

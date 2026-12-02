@@ -1,0 +1,32 @@
+# Fourth Universal modernization wave
+
+## Playable on Nightly
+
+| Feature | Where to try it |
+| --- | --- |
+| Auto-resolve risk preview | In a solo Universal campaign's pending **space** battle, look for **Auto-resolve risk** next to the native battle choices. It samples friendly losses and flags at-risk heroes or tracked vessels using observed enemy forces. Missing reconnaissance yields no estimate. It never advances the campaign, spends the simulation RNG, or confirms the fight. |
+| Landing wave planner | In a solo Universal campaign, attack a planet with at least two eligible ground companies. In the pending battle choose **Opening landing company**, then begin the tactical fight. Other companies stay in reserve. **Native pathfinder** uses the original selection; auto-resolve, scripted battles and raids keep their normal setup. |
+| Tactical planning pause | Pause a Universal solo space skirmish and open **Plan moves while paused** in the command aids. Issue move or attack-move drafts, check their numbered map markers, and use **Earlier** or **Remove** to edit the sequence. Resume to commit; later moves for the same units become waypoints. Drafts aren't saved and do not change orders already on the field until committed. |
+| Campaign economy ledger | **Droid Log → Economy ledger** in a solo Universal campaign. Review recent local income, trade, construction/refunds, cap changes and other credit transactions, with links for recorded owned worlds. The bounded history survives saves; older checkpoints start without entries. |
+
+## Six additional playable features
+
+| Feature | Where to try it |
+| --- | --- |
+| Carrier recovery | In **Skirmish → Settings**, enable **Carrier recovery** for a stock FoC space battle. With Space Command Aids on, select a damaged squadron launched by a friendly carrier and click **Recover at carrier**. It breaks off, guards the original carrier and repairs surviving fighters in range. It never replaces lost craft; another order cancels recovery. |
+| Field engineers | In stock FoC land **Skirmish → Settings**, enable **Field engineers**. Select infantry out of combat within 145 map units of a damaged friendly vehicle and click **Field repair**. It restores up to 25% of that vehicle’s maximum health, once per battle. The charge is saved. |
+| Neutral-world deals | In solo Universal Conquest, park a fleet over a known neutral world, then open the **Droid Log** and confirm its trade contract. Pay 300 credits for 150 per fiscal cycle for the next three cycles while your fleet remains and orbit is clear. Missed payouts aren't recouped. One deal per campaign; no change to ownership or diplomatic relations. |
+| Sensor decoys | In stock FoC space **Skirmish → Settings**, enable **Sensor decoys**. With Space Command Aids on, select a squadron and choose **Drop sensor decoy** once per battle. It broadcasts for 25 seconds. One nearby idle AI fighter squadron can investigate if it has no known real target near the signal. The decoy grants no vision and adds no combat unit. |
+| Co-op rejoin | In the **Shipyards of Kuat** LAN co-op reserve-handoff scenario, leave both game windows open. After a relay interruption, Support can resume the same authenticated seat within the relay’s 45-second grace period. The Commander can deploy during the interruption; once back, Support gets reserves again and the Commander still takes each unit on arrival. Rejoin reloads the host’s current battle at a turn boundary. If the host paused, resume to sync. Not a restart, host-migration, direct WebRTC recovery, or Galactic Conquest feature. |
+| Save-to-playset recovery | First export a campaign save made in a **prepared Workshop playset**. In Universal’s **Workshop → Mounted content → Recover a campaign save’s playset**, select the `.swrsave`, inspect its order, and prepare it. The launcher verifies the ordered FoC Workshop IDs and Data file digests, and opens a separate tab. Re-import the same file using the game’s **Load Game** dialog. Missing, modified, unsupported or unverifiable content is refused. The current profile and its saves are left alone. Older saves without digests, packaged profiles and local overlays aren't eligible for exact recovery. |
+
+## Focused checks
+
+- `EW_CHECK_BATTLE_PLANNER=1 node tools/check-universal-vessel-window.cjs` — disposable stock Rebel Equal Footing at Sullust: hidden forces produce no forecast; an observed estimate leaves RNG and galaxy state alone. A chosen infantry company opens the land battle while its twin stays in reserve.
+- `node tools/check-space-showcase.cjs --tactical-plan --checkout` — mounted stock FoC Abregado Rae space battle: three real pointer-issued drafts leave the ship idle while paused; the reordered pair runs as a move and waypoint when resumed. Worker-backed skirmishes and modded ability sets are outside this check.
+- `EW_CHECK_LEDGER=1 node tools/check-universal-vessel-window.cjs` — disposable stock Rebel Equal Footing: native construction, local income and trade plus a test credit adjustment reconcile against the treasury, and the entries survive an OPFS reload.
+- `node tools/check-modern-skirmish.cjs --checkout engineers support` — stock FoC Kuat and Abregado Rae: an infantry repair changes a real vehicle from 50% to 75%, the spent flag is included in the land snapshot, a carrier heals its own surviving fighters, and one idle opposing patrol investigates the decoy in a controlled no-contact fixture.
+- `EW_CHECK_NEUTRAL_DEALS=1 node tools/check-universal-vessel-window.cjs` — stock FoC Equal Footing, disposable neutral Sullust fixture: the charge and first payment reconcile, the term reloads from OPFS, and the contract expires without new payments once the fleet leaves.
+- `EW_CHECK_COOP_REJOIN=1 node tools/check-coop-arrival.cjs --checkout` — two separate browser contexts over a disposable local relay: drop, same-seat resume, shared battle epoch, then a native Support Guard drop and Commander Move on both clients. This does not verify internet matchmaking or closed-window recovery.
+- `node tools/check-workshop-exchange.cjs` — real local prepare/recover endpoints over a two-item synthetic installation: highest-priority data wins, matching metadata returns the same playset origin, and changed digest metadata is rejected. It does not verify progress in an installed overhaul campaign.
+- `node tools/verify-nightly.mjs` — full Nightly gate. Checkout-based checks do not deploy to the existing Universal mount.

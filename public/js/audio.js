@@ -1,6 +1,7 @@
 import { diag } from './diag.js';
 import { playableWave } from './wavadpcm.js';
 import { viewOptions as prefs } from './game/viewpreferences.js';
+import { postCombatCaption } from './game/combat-captions.js';
 import { db } from './gamedata.js';
 import { fetchBinary, fetchText, mediaUrl } from './vfs.js';
 import { SpeechPlayer } from './speech.js';
@@ -293,6 +294,30 @@ export class Audio {
     return p;
   }
 
+  // Decode the most common cues before a tactical scene starts. This does
+  // not start sounds, reserve mixer voices, or change the user's volume.
+  async warmEvents(events, { limit = 96, signal } = {}) {
+    if (!this.ctx || signal?.aborted) return;
+    const jobs = new Map(), language = activeLanguage;
+    const rows = [...new Set(events.filter(Boolean).map(n => n.trim().toUpperCase()))]
+      .map(n => db.sfx.get(n)).filter(Boolean);
+    const samples = rows.map(ev => ({ files: ev.list('Samples'), local: ev.bool('Localize') }));
+    // Give every requested cue one sample before taking its variations.
+    for (let i = 0; i < 3 && jobs.size < limit; i++) for (const { files, local } of samples) {
+      if (!files[i]) continue;
+      const file = local ? localizedAudioFile(files[i], language) : files[i];
+      jobs.set(file.toUpperCase(), file);
+      if (jobs.size >= limit) break;
+    }
+    const pending = jobs.values();
+    await Promise.all(Array.from({ length: Math.min(6, jobs.size) }, async () => {
+      for (const file of pending) {
+        if (signal?.aborted) return;
+        await this.buffer(file, language);
+      }
+    }));
+  }
+
   loopable(buf) {
     const rate = buf.sampleRate,
       over = n => (n / rate) * rate > n;
@@ -436,6 +461,7 @@ export class Audio {
       far = h.gain;
       pan = h.pan;
       if (gain * far < 0.02) return true;
+      if (!voice) postCombatCaption(key, pan);
     }
     // Apply the quietest matching channel when a mounted event has overlapping voice flags.
     const channel = Math.min(/^GUI_/i.test(key) ? prefs.guiGain : 1, reply ? prefs.replyGain : 1, hud ? prefs.hudGain : 1,

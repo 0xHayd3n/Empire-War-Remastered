@@ -1,9 +1,9 @@
 // Exercise collections on the Universal route. A collection isn't a combined
 // army: within the same filter, each step still has its own name, seal and seat.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1250, height: 800 }, reducedMotion: 'reduce' });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

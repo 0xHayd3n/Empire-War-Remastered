@@ -28,6 +28,7 @@ export class LandPaths {
     const n = this.n,
       kind = w.kind,
       open = w.open,
+      gate = w.gateBlocked,
       bits = this.bits,
       T = TERRAIN;
     const side = (n - 1) * CELL,
@@ -40,7 +41,7 @@ export class LandPaths {
           Y = y * CELL;
         let b = kind[i];
         if (X <= lo[0] || X >= hi[0] || Y <= lo[1] || Y >= hi[1]) b |= T.OBSTACLE;
-        if (!open[i]) b |= T.OBSTACLE;
+        if (!open[i] || gate?.[i]) b |= T.OBSTACLE;
         bits[i] = b & ~T.CLEAR || b;
       }
     const ox = Math.trunc((lo[0] + 5) / 20),

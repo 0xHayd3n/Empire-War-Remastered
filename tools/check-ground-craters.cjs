@@ -1,16 +1,20 @@
 // Mounted integration: stock weapons + the real ground sweep and detonation
 // handlers, persistence past a second volley, a save round trip and the actual
 // surface drawn under an off-grid impact. No direct calls to TerrainCraters.hit.
-const {chromium} = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const base = process.env.EW_BASE || 'http://127.0.0.1:8590/';
 (async()=>{
-  const browser = await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser = await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const page = await browser.newPage({viewport:{width:1280,height:800}}), errors=[];
     page.on('pageerror', e=>errors.push(e.message));
     page.on('console',m=>{if(/GPUValidationError|Shader Error|Error while (?:validating|parsing WGSL)/.test(m.text())) errors.push(m.text().slice(0,900));});
     if(process.env.LOOK_BACKEND==='webgl') await page.addInitScript(()=>sessionStorage.setItem('swr-webgpu-dropped','1'));
+    if(process.env.GROUND_CRATER_RANGES==='1') {
+      await require('./use-checkout-universal.cjs').useCheckout(page);
+      await page.addInitScript(()=>sessionStorage.setItem('swr-webgpu-terrain-index-ranges','1'));
+    }
     await page.goto(base+'#ground-offensive');
     const iframe=await page.waitForSelector('iframe#game'), frame=await iframe.contentFrame();
     await frame.waitForFunction(()=>window.game?.world?.units?.length && window.game?.ui && !game.warming && game.craters,{},{timeout:180000});
@@ -79,13 +83,15 @@ const base = process.env.EW_BASE || 'http://127.0.0.1:8590/';
       const snapshot=JSON.parse(JSON.stringify(save.craters));
       const ok=cr.restore(snapshot); const restored=sample(sites[2]);
       return {map:g.map.file, light,shallow,first,persisted,restored,drawn:z,walkZ:heightAt(t,x,y),baseZ,shade,
-        backend:g.gpuOn?'webgpu':'webgl',soot,cleanSoil,outside:cr.offsetAt(x+23,y), saved:save.craterRule===1 && ok!==false, noBaseEdits:t.heights.every((h,i)=>heights[i]===h)};
+        backend:g.gpuOn?'webgpu':'webgl',partialIndex:!!R.terrainIndexRanges,
+        soot,cleanSoil,outside:cr.offsetAt(x+23,y), saved:save.craterRule===1 && ok!==false, noBaseEdits:t.heights.every((h,i)=>heights[i]===h)};
     });
     console.log(r); assert.ok(r.light.depth===0 && r.light.marks>=1);assert.ok(r.shallow<-.1 && r.shallow>=-1.1);
     assert.ok(r.first<-2 && r.first> -5 && Math.abs(r.outside)<1e-4); assert.ok(r.first===r.persisted && Math.abs(r.restored-r.first)<.03);
     assert.ok(r.noBaseEdits && r.saved && r.shade>2.3 && Math.abs(r.drawn-r.walkZ)<.03 && Math.abs(r.walkZ-r.baseZ-r.first)<.03);
     assert.ok(r.cleanSoil>5 && r.soot/r.cleanSoil<.65, `burnt soil should be visibly darker: ${r.soot}/${r.cleanSoil}`);
     if (process.env.LOOK_BACKEND) assert.equal(r.backend,process.env.LOOK_BACKEND);
+    if (process.env.GROUND_CRATER_RANGES==='1') assert.equal(r.partialIndex,r.backend==='webgpu');
     const gait=await frame.evaluate(require('./craters/walk-battle.cjs'));
     console.log(gait); const {deep,shallow}=gait;
     for (const a of [shallow,deep]) assert.ok(a.moved>125 && a.maxDz<1e-3 && a.exitTilt<.01,'crosses, keeps contact and restores upright');

@@ -1,3 +1,4 @@
+import { markPortrait } from './portraitbadge.js';
 import { db } from '../gamedata.js';
 import { loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh, uiMeshClipPath, uiBoneTransforms } from './hud.js';
@@ -156,7 +157,11 @@ export class ScriptUI {
     this.resize();
   }
   icon(name, icon, ...tint) {
+    this.setIcon(name, icon, tint, null);
+  }
+  setIcon(name, icon, tint, type) {
     const s = this.state(name);
+    s.portraitType = type;
     s.icon = icon;
     s.tint = tint.length ? tint : [1, 1, 1, 1];
     this.apply(name);
@@ -197,6 +202,7 @@ export class ScriptUI {
           const art = document.createElement('div');
           art.className = 'script-art';
           art.dataset.bone = mesh.bone;
+          art.dataset.component = key;
           Object.assign(art.style, {
             left: r.x + 'px',
             top: -r.y - r.h + 'px',
@@ -298,6 +304,7 @@ export class ScriptUI {
     };
     this.apply(name);
     this.sizeText(rec);
+    if (shell === this.main && !mesh.noCollision && name !== 'RADAR_GALACTIC') this.game.ui.commandDeck?.register(b, name);
     return rec;
   }
 
@@ -409,17 +416,27 @@ export class ScriptUI {
   pick(clientX, clientY) {
     const scale = this.game.overlayScale(),
       modal = this.modal;
+    const deck = this.game.ui?.commandDeck, target = deck?.panel && document.elementFromPoint(clientX, clientY);
     let best = null,
       depth = -Infinity;
     for (const rec of this.controls.values()) {
       const { shell, mesh, name } = rec,
         s = this.state(name);
       if (!s.visible || !s.enabled || mesh.noCollision || shell.root.hidden || (modal && !shell.dialog)) continue;
+      if (deck?.panel && (rec.b.hasAttribute('data-deck-action') ||
+        (shell === this.main && name === 'RADAR_GALACTIC' && deck.layout.radar === 'opposite'))) {
+        // Reflowed main-shell commands use their actual hit box, not the old ALO triangle.
+        if (rec.b.contains(target)) return rec;
+        continue;
+      }
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const x = (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];
-      const y = (shell.centered ? (parseFloat(shell.root.style.top) - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
+      const edited = rec.b.closest('[data-geometry-edited], [data-hud-placed]');
+      const box=edited && rec.b.getBoundingClientRect();
+      if(box && (!box.width || !box.height))continue;
+      const x = box ? mesh.rect.x+(clientX-box.left)/box.width*mesh.rect.w : (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];
+      const y = box ? mesh.rect.y+(1-(clientY-box.top)/box.height)*mesh.rect.h : (shell.centered ? (parseFloat(shell.root.style.top) - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
       for (let i = 0; i < mesh.indices.length; i += 3) {
         const a = mesh.verts[mesh.indices[i]],
           b = mesh.verts[mesh.indices[i + 1]],
@@ -529,7 +546,7 @@ export class ScriptUI {
           : rec.hover
             ? token(c, 'Mouse_Over_Texture_Name')
             : '';
-    const artKey = [normal, overlay, token(c, 'Blank_Texture_Name'), scale, s.enabled, s.tint.join(','), s.layerTint?.join(',')].join('|');
+    const artKey = [normal, overlay, token(c, 'Blank_Texture_Name'), scale, s.enabled, s.tint.join(','), s.layerTint?.join(','), s.portraitType?.name].join('|');
     if (rec.artKey === artKey) return;
     rec.artKey = artKey;
     art.replaceChildren();
@@ -553,6 +570,9 @@ export class ScriptUI {
       const i = document.createElement('span');
       i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(picture)} center / 100% 100% no-repeat`;
       i.style.opacity = String(tint[3] ?? 1);
+      // Let the shared deck reuse this resolved mod icon, including a swapped state.
+      if (kind === 'icon' || (kind === 'overlay' && replaced)) i.dataset.deckGlyph = '';
+      if (kind === 'icon' && s.portraitType) markPortrait(i, s.portraitType);
       if (additive) i.style.mixBlendMode = 'plus-lighter';
       art.appendChild(i);
     }

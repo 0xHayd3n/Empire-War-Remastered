@@ -938,6 +938,19 @@ body.spectating #messages {
 .sp-rep-svg polyline {
   filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9));
 }
+.sp-battle-timeline {
+  margin: 0 0 1rem;
+  padding: 0.55rem 0.8rem;
+  background: #101b28;
+  border-left: 3px solid #7ea7be;
+  color: #fcf1df;
+}
+.sp-battle-timeline summary { cursor: pointer; font-weight: 700; }
+.sp-battle-timeline p { margin: 0.4rem 0; }
+.sp-battle-timeline ol { margin: 0; padding: 0 0 0 1.3rem; max-height: 13rem; overflow: auto; }
+.sp-battle-timeline li { margin: 0.25rem 0; }
+.sp-battle-timeline button { text-align: start; width: 100%; }
+.sp-battle-timeline :is(summary, button):focus-visible { outline: 2px solid #9feaff; outline-offset: 2px; }
 .sp-rep-foot {
   display: flex;
   justify-content: flex-end;

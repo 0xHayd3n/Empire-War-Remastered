@@ -9,8 +9,10 @@ dist-app/
 dist-release/
 
 tools/baselines/
+/public/vendor/fiber/
 
-# Machine-local configuration, crash dumps and generated game-data libraries.
+# Machine-local pilot notes, configuration, crash dumps and generated game-data libraries.
+/.verify-pilot/
 .env
 .env.*
 !.env.example

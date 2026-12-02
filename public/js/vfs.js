@@ -133,7 +133,10 @@ const totalOf = response => {
 };
 
 export async function fetchPart(path, from, length) {
-  if (matchTexture(path)) return (await fetchBinary(path, { keep: false }))?.slice(from, from + length) ?? null;
+  if (matchTexture(path)) {
+    const bytes = await fetchBinary(path, { keep: false });
+    return bytes ? { bytes: bytes.slice(from, from + length), total: bytes.byteLength } : null;
+  }
   const local = await overlay;
   if (local) {
     const mine = local.readPart

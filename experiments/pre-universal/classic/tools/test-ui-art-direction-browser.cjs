@@ -1,10 +1,10 @@
 // Optional: serve the checkout with `node server.mjs --static`, then run this file
-// with playwright-core and Chrome available. No game archives or WebGL required.
+// with playwright-core and Brave available. No game archives or WebGL required.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('../../../../tools/brave-browser.cjs');
 
 (async () => {
-  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
     const base = process.env.BASE_URL || 'http://127.0.0.1:8377';

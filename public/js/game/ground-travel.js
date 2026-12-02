@@ -5,20 +5,23 @@
 const ZERO = { x: 0, y: 0, z: 0 },
   Q = { x: 0, y: 0, z: 0, w: 1 };
 export class GroundTravel {
-  constructor(R, cell, open) {
+  constructor(R, cell, open, sweepAfterEscape = true) {
     this.cell = cell;
     this.open = open;
+    this.sweepAfterEscape = sweepAfterEscape;
     this.tile = new R.Cuboid(cell / 2, cell / 2, 1);
     this.ray = new R.Ray({ ...ZERO }, { ...ZERO });
   }
-  limit(u, p, d, free) {
+  limit(u, p, d, free, need) {
     if (free || u.flies || u.structure || u.scriptZ !== undefined || (!d.x && !d.y)) return 1;
     const s = this.cell,
       ex = Math.floor((p.x + d.x) / s + 0.5),
       ey = Math.floor((p.y + d.y) / s + 0.5);
     let ix = Math.floor(p.x / s + 0.5),
       iy = Math.floor(p.y / s + 0.5);
-    if ((ex === ix && ey === iy) || !this.open(u, ix * s, iy * s)) return 1; // let a unit leave its spawn cell
+    if (ex === ix && ey === iy) return 1;
+    let escaping = !this.open(u, ix * s, iy * s, need);
+    if (escaping && !this.sweepAfterEscape) return 1; // historical replays
     const ray = this.ray;
     ray.dir.x = d.x;
     ray.dir.y = d.y;
@@ -29,7 +32,7 @@ export class GroundTravel {
     let tx = sx ? ((ix + 0.5 * sx) * s - p.x) / d.x : Infinity,
       ty = sy ? ((iy + 0.5 * sy) * s - p.y) / d.y : Infinity;
     const cast = (x, y) => {
-      if (this.open(u, x * s, y * s)) return 1;
+      if (this.open(u, x * s, y * s, need)) return 1;
       ray.origin.x = p.x - x * s;
       ray.origin.y = p.y - y * s;
       const t = this.tile.castRay(ray, ZERO, Q, 1, true);
@@ -41,8 +44,12 @@ export class GroundTravel {
     while (steps-- > 0) {
       let hit;
       if (ix !== ex && iy !== ey && Math.abs(tx - ty) < 1e-10) {
-        hit = Math.min(cast(ix + sx, iy), cast(ix, iy + sy));
-        if (hit < 1) return hit;
+        // An open cell touched only at a corner is not an exit from the
+        // blocked spawn region. Resume supercover hits after actually entering one.
+        if (!escaping) {
+          hit = Math.min(cast(ix + sx, iy), cast(ix, iy + sy));
+          if (hit < 1) return hit;
+        }
         ix += sx;
         iy += sy;
         tx += dx;
@@ -55,8 +62,11 @@ export class GroundTravel {
         iy += sy;
         ty += dy;
       }
-      hit = cast(ix, iy);
-      if (hit < 1) return hit;
+      if (escaping) escaping = !this.open(u, ix * s, iy * s, need);
+      else {
+        hit = cast(ix, iy);
+        if (hit < 1) return hit;
+      }
     }
     return 1;
   }

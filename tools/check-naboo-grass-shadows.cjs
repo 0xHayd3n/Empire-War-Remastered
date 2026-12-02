@@ -1,6 +1,6 @@
 // Real colour receivers in the western deployment meadow, with the herb draw unchanged.
 // Isolate the old footprint by changing ONLY grass caster materials during the two sun passes.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { PNG } = require('pngjs'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -8,7 +8,7 @@ const fs = require('node:fs'),
 const gl = process.env.LOOK_BACKEND === 'webgl',
   out = process.env.LOOK_OUT;
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1280, height: 740 } }),
       errors = [];

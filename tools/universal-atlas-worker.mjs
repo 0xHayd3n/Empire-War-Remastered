@@ -261,15 +261,40 @@ try {
   if (id === '1125571106' && pack.revision === thrawnRevision) {
     const menu = data.campaigns.get('GCMENU_REBEL');
     if (menu?.str('Story_Name').toUpperCase().includes('STORY_PLOTS_GCMENU.XML')) {
+      const table = n => menuTable(read(`Data/Scripts/Story/GCMenu${n}.lua`).toString()),
+        translator = table('Translator');
+      // Most of this pack's map campaigns point at a CAMPAIGN_HEADER string the shipped text table never defines. The
+      // selector names those maps itself: GCMenuTranslator picks a command-bar button and that button's
+      // Associated_Text is the authored label. Reuse it instead of showing the prettified key.
+      const selectorLabels = new Map();
+      const selectorLabel = map => {
+        if (!map) return '';
+        if (!selectorLabels.has(map)) {
+          const mapped = translator?.[map],
+            button = typeof mapped === 'string' ? mapped.trim() : '',
+            node = button ? components.get(button.toUpperCase()) : null,
+            key = node?.children?.find(c => c.tag.toLowerCase() === 'associated_text')?.text.trim(),
+            authored = key && db.text.has(key.toUpperCase()) ? db.t(key) : '';
+          selectorLabels.set(map, authored);
+        }
+        return selectorLabels.get(map);
+      };
+      const campaignLabel = (c, family) => {
+        const base = label(c),
+          key = c.str('Text_ID').trim().toUpperCase();
+        if (!key || db.text.has(key)) return base;
+        return selectorLabel(family.replace(/^selector:/, '')) || base;
+      };
       const add = (c, variants, order, family, scripted = false) => {
         const faction = c.str('Starting_Active_Player'),
-          layout = customOpenings.get(family.replace(/^selector:/, ''));
+          layout = customOpenings.get(family.replace(/^selector:/, '')),
+          title = campaignLabel(c, family);
         rows.push({
           id: c.name,
           family,
           ...(family === 'selector:FTGU' ? { eraProgression: true } : {}),
-          ...(layout ? { customOpening: true, layout: { group: label(c), name: layout } } : {}),
-          label: layout ? `${label(c)} · ${layout}` : label(c),
+          ...(layout ? { customOpening: true, layout: { group: title, name: layout } } : {}),
+          label: layout ? `${title} · ${layout}` : title,
           description: db.t(c.str('Description_Text')),
           faction,
           base: campaignDefaults(c, faction),
@@ -284,8 +309,7 @@ try {
       // Keep the original menu reachable for warlord and custom starts with additional authored decisions.
       add(menu, [variant(menu, 'Original in-game selector')], 10000, '', true);
       const nameMatchesFaction = c => c.name.toUpperCase().endsWith('_' + c.str('Starting_Active_Player').toUpperCase());
-      const table = n => menuTable(read(`Data/Scripts/Story/GCMenu${n}.lua`).toString());
-      for (const { map, targets } of thrawnSelections(table('Translator'), table('_FactionsbyMapEra'))) {
+      for (const { map, targets } of thrawnSelections(translator, table('_FactionsbyMapEra'))) {
         const choices = targets
           .map(([name, date]) => [data.campaigns.get(name.toUpperCase()), date])
           .filter(

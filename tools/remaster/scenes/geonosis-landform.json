@@ -1,0 +1,13 @@
+{
+  "job":"03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+  "map":"_MP_LAND_GEONOSIS.TED",
+  "stamp":"e12cbf8236a089b6c6bec84621ef14e8988a807f7dccff4d0f44b7f6b4c5c328",
+  "feature":"Western scarp, spire footing and wash",
+  "reference":"f38077692804603138932c013e3d789a183ac6a67f5c26eb663c2c8fc8b9bc02",
+  "process":{"crest":"Interrupted sedimentary benches, with the spire read separately from the terrain crest.","face":"Exposed bedrock gives way to gullies and coarse fragments; keep the flat wash from reading as a second rock face.","foot":"Coarse debris tapers into fine sediment. Retain barren ground and the stock approach around the spire."},
+  "window":[1040,3390,42,42],
+  "lines":[{"id":"scarp-foot","ends":[[1180,3670],[1770,3670]],"samples":31},{"id":"scarp-face","ends":[[1340,4028],[1510,3640]],"samples":33}],
+  "limits":{"flatFraction":0.28,"repeatError":0.06,"joinGap":3},
+  "looksOpen":[],
+  "views":[{"id":"scarp-profile","role":"profile","camera":[1431,3812,300,0.44,-1.42]},{"id":"scarp-reverse","role":"profile","camera":[1431,3812,400,0.48,0.98]},{"id":"scarp-command","role":"command","camera":[1450,3790,655,0.87,-1.42]},{"id":"deployment-contact","role":"troops"}]
+}

@@ -230,8 +230,15 @@ export class PathCore {
     return (o.pathExt = { ax: long, sd: wide, r: Math.max(long, wide) });
   }
 
-  sees(u, o) {
-    return o !== u && (o.isStructure || (o.layer & u.layer) === u.layer);
+  softAlly(u, o) {
+    if (!(this.world.battlePhysicsRule >= 6) || o.isStructure) return false;
+    const team = u.mobileTeam ?? (u.isMobile && !u.isPad && !u.isStructure && !u.isStation ? u.player?.team?.id : undefined);
+    const other = o.mobileTeam ?? (o.isMobile && !o.isPad && !o.isStation ? o.player?.team?.id : undefined);
+    return team != null && team === other;
+  }
+
+  sees(u, o, park = false) {
+    return o !== u && (o.isStructure || (o.layer & u.layer) === u.layer) && (park || !this.softAlly(u, o));
   }
 
   tracking() {
@@ -376,7 +383,7 @@ export class PathCore {
 
   // Which of STILL, FIELD and MOVING the step from a to b runs into. With stillOnly the moving ships are not
   // checked: callers that only ask about stations, structures and fields skip a test against every track.
-  sweep(u, q, ax, ay, bx, by, t0, t1, stillOnly = false) {
+  sweep(u, q, ax, ay, bx, by, t0, t1, stillOnly = false, park = false) {
     let bits = 0;
     let qdx = bx - ax,
       qdy = by - ay;
@@ -428,7 +435,7 @@ export class PathCore {
         for (const e of l) {
           if (e.seen === seen) continue;
           e.seen = seen;
-          if (e.o === u || !this.sees(u, e.o)) continue;
+          if (!this.sees(u, e.o, park)) continue;
           if (touch(qs, qdx, qdy, ax, ay, bx, by, e.ext, e.dx, e.dy, e.x, e.y, e.x, e.y)) {
             bits |= STILL;
             break;
@@ -469,7 +476,7 @@ export class PathCore {
       filtered = false;
     for (let i = 0; i < list.length; i++) {
       const tr = list[i];
-      if (!filtered && (tr.o === u || (tr.layer & u.layer) !== u.layer)) continue;
+      if (!filtered && (tr.o === u || (tr.layer & u.layer) !== u.layer || this.softAlly(u, tr.o))) continue;
       if (tr.maxx < minx || tr.minx > maxx || tr.maxy < miny || tr.miny > maxy) continue;
       this.at(tr, now + t0, p0);
       this.at(tr, now + t1, p1);
@@ -585,7 +592,7 @@ export class PathCore {
     const w = this.world,
       avoid = this.fieldsAvoidedOn(u, x, y);
     const free = (px, py) =>
-      !(this.sweep(u, q, px, py, px, py, 0, 0, true) & STILL) && !avoid.some(f => (f.x - px) ** 2 + (f.y - py) ** 2 < (f.r + q.r) ** 2);
+      !(this.sweep(u, q, px, py, px, py, 0, 0, true, true) & STILL) && !avoid.some(f => (f.x - px) ** 2 + (f.y - py) ** 2 < (f.r + q.r) ** 2);
     if (free(x, y)) return null;
     const
       back = Math.atan2(u.y - y, u.x - x);
@@ -932,7 +939,7 @@ export class PathCore {
       v = Math.max(1, u.maxSpeed || 40),
       d = len(gx - u.x, gy - u.y);
     this.candFor = u;
-    this.cand = this.tracking().filter(tr => tr.o !== u && (tr.layer & u.layer) === u.layer);
+    this.cand = this.tracking().filter(tr => tr.o !== u && (tr.layer & u.layer) === u.layer && !this.softAlly(u, tr.o));
     this.index(this.cand, Math.min(this.K.horizon, Math.max(30, (4 * d) / v)));
     const inside = e => {
       const R = (e.ext?.r || 0) + q.r;

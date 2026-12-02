@@ -2,11 +2,11 @@
 // Mounted Universal integration test for mod-independent death debris.
 //
 // Scope: this is a test asset only. It never edits the checkout, the Workshop
-// library, or a player save. It launches a throwaway Chrome profile and drives
+// library, or a player save. It launches a throwaway Brave profile and drives
 // the already-mounted Universal window at http://127.0.0.1:8590/.
 //
 // Run:
-//   npm run test:physics-workshop   (requires Chrome, playwright-core and mounted Thrawn's Revenge)
+//   npm run test:physics-workshop   (requires Brave, playwright-core and mounted Thrawn's Revenge)
 //
 // The land leg uses the stock ground-offensive encounter (the same mounted path
 // as tools/bench-debris/mounted.cjs). A real visible vehicle's opaque draw
@@ -15,7 +15,7 @@
 // Thrawn's Revenge profile (1125571106) through the Universal Instant Battle
 // setup, so its deaths are real Workshop units.
 
-const { chromium } = require('playwright-core');
+const { launchBravePersistentContext } = require('./brave-browser.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -57,7 +57,7 @@ function writeReport() {
 
 async function newPage(context) {
   // The context uses a throwaway profile directory inside this test folder, so
-  // the installed game's saves and the user's normal Chrome profile are not
+  // the installed game's saves and the user's normal Brave profile are not
   // touched.
   const page = await context.newPage();
   page.setDefaultTimeout(180000);
@@ -600,8 +600,7 @@ async function runSpace(browser) {
 // ---------------------------------------------------------------------------
 async function main() {
   const profileDir = path.join(OUT, '.chrome-profile');
-  const context = await chromium.launchPersistentContext(profileDir, {
-    channel: 'chrome',
+  const context = await launchBravePersistentContext(profileDir, {
     viewport: { width: 1280, height: 720 },
     reducedMotion: 'reduce',
     args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling']

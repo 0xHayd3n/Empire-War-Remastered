@@ -7,7 +7,7 @@
  *   overrides), scene #ground-offensive. Gameplay lives in the play.html frame
  *   inside the mount's #game iframe; play.html is never opened directly and the
  *   classic sibling checkout is never used.
- *   Requires Chrome and playwright-core (NODE_PATH or EW_PW may supply it).
+ *   Requires Brave and playwright-core.
  *
  * WHAT IS EXERCISED
  *   A real solo LandWorld, paused, stepped only by world.update(1/30). A real
@@ -60,22 +60,36 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-
-const BASE = process.env.EW_BASE || 'http://127.0.0.1:8590/';
-const OUT = process.env.EW_OUT || path.join(process.env.TEMP || '/tmp', 'ew-jam', 'evidence');
+const { tmpdir } = require('node:os');
+const { parseArgs } = require('node:util');
+const presets = [
+  require('./scenarios/tatooine-crowd-pinch.json'),
+  require('./scenarios/tatooine-crowd-column.json'),
+  require('./scenarios/tatooine-mixed-choke.json')
+];
+const usage = `Usage: node tools/check-crowded-formation.cjs [--preset ${presets.map(p => p.id).join('|')} [--grid] [--play]]\nWithout options, run the original full crowd matrix. With --grid, start the preset in a tight grid. With --play, open it in a fresh visible browser instead of scoring it.`;
+let options;
+try {
+  options = parseArgs({ options: { preset: { type: 'string' }, grid: { type: 'boolean' }, play: { type: 'boolean' }, help: { type: 'boolean' } } }).values;
+  if (options.help) {
+    console.log(usage);
+    process.exit(0);
+  }
+  const chosen = presets.find(p => p.id === options.preset);
+  if ((options.preset !== undefined && !chosen) || ((options.play || options.grid) && !chosen) || (options.grid && chosen?.roster)) throw Error(usage);
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+const scenario = presets.find(p => p.id === options.preset) || null;
+const BASE = scenario ? 'http://127.0.0.1:8590/' : process.env.EW_BASE || 'http://127.0.0.1:8590/';
+const OUT = process.env.EW_OUT || (scenario ? null : path.join(process.env.TEMP || '/tmp', 'ew-jam', 'evidence'));
 const PAGE_TIMEOUT = 190000;
 const TICKS_OPEN = 600;   // 20 s sim; a 480 u lane at the measured ~33 u/s needs ~15 s
 const TICKS_PINCH = 700;  // 23 s sim; a 478-523 u obstructed route needs ~16-18 s
 const CROWD = 8;
 
-function playwright() {
-  for (const t of [process.env.EW_PW, 'playwright-core']) {
-    if (!t) continue;
-    try { return require(t); } catch {}
-  }
-  throw new Error('playwright-core not found; set EW_PW to its directory');
-}
-const { chromium } = playwright();
+const { launchBrave } = require('./brave-browser.cjs');
 
 const PASS = {
   acceptance: 'command placement for every selected squad, each ordered within 200 u of the requested point, one live multi-squad group (>=2 members)',
@@ -118,57 +132,111 @@ const brief = T => ({
 });
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'], protocolTimeout: 600000 });
+  const browser = await launchBrave({ headless: !options.play, args: ['--enable-unsafe-swiftshader'], protocolTimeout: 600000 });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const t0 = Date.now();
+  const fiber = process.env.EW_FIBER === '1' || !!scenario?.roster;
   try {
-    await page.goto(BASE + '#ground-offensive');
+    if (fiber) await require('./use-checkout-universal.cjs').useCheckout(page, { fiber: true });
+    await page.goto(BASE + '#' + (scenario?.scene || 'ground-offensive'));
     const frame = await frameAt(page);
     await frame.locator('#loading.hidden').waitFor({ state: 'attached', timeout: PAGE_TIMEOUT });
 
-    console.log('\n# PASS CONDITIONS (registered before any trial)');
-    for (const [k, v] of Object.entries(PASS)) console.log(`  ${k}: ${v}`);
+    if (scenario) {
+      console.log(`Preset: ${scenario.id} v${scenario.version} (${scenario.squads} squads, ${scenario.ticks} ticks)`);
+      if (!options.play) console.log(scenario.roster
+        ? 'Acceptance: one shared move order; every body crosses the pinch, reaches its squad slot, and settles without clipping, sustained stalls, or harm.'
+        : 'Acceptance: one group; all squads within 30 u of their slots at >= 90% progress; no stalls, clipping or casualties.');
+    } else {
+      console.log('\n# PASS CONDITIONS (registered before any trial)');
+      for (const [k, v] of Object.entries(PASS)) console.log(`  ${k}: ${v}`);
+    }
 
     // ------------------------------------------------------------------ boot
-    const boot = await frame.evaluate(async () => {
+    const boot = await frame.evaluate(async ({ scenario, play, fiber }) => {
       const until = performance.now() + 90000;
       while ((!window.game?.world?.units?.length || game.warming) && performance.now() < until) await new Promise(r => setTimeout(r, 100));
       const g = game, w = g.world;
       g.paused = true;
+      if (scenario) {
+        if (w.time !== 0) throw Error('Expected a paused opening at simulation time zero');
+        g.noSave = true;
+      }
       const simRng = await import('/js/game/simrandom.js');
+      const { edition } = await import('/js/edition.js');
       const { CELL } = await import('/js/game/terrain.js');
       const J = (window.__JAM = { span: w.terrain.size * CELL, CELL, original: new Map(), hurt: [], pool: [] });
+      const roster = [];
+      if (scenario?.roster) {
+        if (g.setup.mapFile?.toUpperCase() !== scenario.map || edition() !== scenario.edition || g.me !== scenario.side)
+          throw Error(`Preset needs ${scenario.edition}/${scenario.map}, side ${scenario.side}`);
+        simRng.seedSim(scenario.seed);
+        const { x0, y0, h } = scenario.lane, c = Math.cos(h), s = Math.sin(h);
+        for (const entry of scenario.roster) {
+          const x = x0 + c * entry.ahead - s * entry.side, y = y0 + s * entry.ahead + c * entry.side;
+          const q = await w.spawn(entry.type, x, y, h, scenario.side);
+          const teams = q?.mates || [];
+          if (teams.length !== entry.sizes.length) throw Error(`Unexpected company layout for ${entry.type}`);
+          for (const [i, team] of teams.entries()) {
+            if (team.type.name !== entry.type || !team.isMobile || team.members.length !== entry.sizes[i] ||
+                (entry.infantry ? !team.members.every(u => u.foot) || !w.teamOf(team)
+                  : team.members[0].kind !== 'VEHICLE' || team.members[0].foot || team.members[0].flies))
+              throw Error(`Unexpected squad composition for ${entry.type}: ${team.members.map(u => u.type.name).join(', ')}`);
+            const lateral = (i - (teams.length - 1) / 2) * 62;
+            // Keep the authored body offsets instead of stacking soldiers at the company center.
+            for (const u of team.members) {
+              u.x = x + c * u.off.x - s * (u.off.y + lateral);
+              u.y = y + s * u.off.x + c * (u.off.y + lateral);
+              u.z = w.groundZ(u.x, u.y) + u.lift;
+              u.holder.position.set(u.x, u.y, u.z);
+            }
+            roster.push({ id: team.id, type: team.type.name, members: team.members.length });
+          }
+        }
+      }
       for (const u of w.units) J.original.set(u, { x: u.x, y: u.y, h: u.heading, hp: u.health, sh: u.shield || 0 });
-      const inner = w.hurt.bind(w);
-      w.hurt = (u, amount, from, how, shot, contact) => {
-        if (u) J.hurt.push({ k: u.__jam || 'other', at: +(+amount).toFixed(2), shot: !!shot, contact: !!contact, t: +w.time.toFixed(2) });
-        return inner(u, amount, from, how, shot, contact);
-      };
-      J.pool = w.squads.filter(q => q.side === 0 && q.isMobile && !q.structure && !q.native && !q.dead &&
-        q.members.length && q.members.every(u => !u.flies && u.speed > 0) && q.members[0].type.name === 'Stormtrooper').map(q => q.id);
+      if (!play) {
+        const inner = w.hurt.bind(w);
+        w.hurt = (u, amount, from, how, shot, contact) => {
+          if (u) J.hurt.push({ k: u.__jam || 'other', at: +(+amount).toFixed(2), shot: !!shot, contact: !!contact, t: +w.time.toFixed(2) });
+          return inner(u, amount, from, how, shot, contact);
+        };
+      }
+      J.pool = scenario?.roster ? roster.map(q => q.id) : w.squads.filter(q => q.side === (scenario?.side ?? 0) && q.isMobile && !q.structure && !q.native && !q.dead &&
+        q.members.length && q.members.every(u => !u.flies && u.speed > 0) && q.members[0].type.name === (scenario?.unit ?? 'Stormtrooper')).map(q => q.id);
+      if (scenario) J.pool.sort((a, b) => a - b);
       const R = w.ramImpacts, chain = [];
       for (let p = R && Object.getPrototypeOf(R); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) chain.push(p.constructor?.name);
       const t = w.time;
       await new Promise(r => setTimeout(r, 400));
+      if (fiber && g.renderer?.isFiberRenderer) {
+        const deadline = performance.now() + 8000;
+        while (!(g.renderer.fiberFrames > 0) && performance.now() < deadline) await new Promise(r => setTimeout(r, 100));
+      }
       return {
         mode: g.setup?.mode, setupType: g.setup?.type, soloLive: !g.setup?.net && !g.setup?.replay && !g.setup?.attract,
         paused: g.paused, timeStatic: w.time === t, me: g.me, span: J.span, cell: CELL,
         units: w.units.length, squads: w.squads.length, memberCounts: [...new Set(w.squads.map(q => q.members.length))],
-        seed: (simRng.seedSim(20240607), 'fixed:20240607'),
-        stormtrooperSquads: J.pool.length, authority: R?.constructor?.name || null, authorityChain: chain,
+        map: g.setup?.mapFile, edition: edition(), backend: g.renderer?.fiberFrames > 0 ? 'Fiber' : g.gpuOn ? 'WebGPU' : 'WebGL', startTime: w.time,
+        seed: (simRng.seedSim(scenario?.seed ?? 20240607), `fixed:${scenario?.seed ?? 20240607}`),
+        eligibleSquads: J.pool.length, roster, physicsRule: w.battlePhysicsRule, authority: R?.constructor?.name || null, authorityChain: chain,
         motionStops: R?.motionStops, impacts: R?.impacts, pageUrl: location.href
       };
-    });
+    }, { scenario, play: !!options.play, fiber });
     console.log('\n# BOOT ' + JSON.stringify(boot));
     evidence.boot = boot;
+    if (fiber) check(boot.backend === 'Fiber', 'acceptance', 'Fiber must draw frames for the checkout renderer check');
     check(boot.mode === 'land' && boot.soloLive, 'acceptance', 'mounted #ground-offensive must be a live solo land world');
     check(boot.timeStatic && boot.paused, 'noStall', 'world must only advance through explicit world.update calls');
     check(!!boot.authority, 'acceptance', `world.ramImpacts=${boot.authority} chain=${boot.authorityChain.join(' -> ')}`);
 
     // ----------------------------------------------------------------- lanes
-    const lanes = await frame.evaluate(() => {
+    if (scenario && (boot.map?.toUpperCase() !== scenario.map || boot.edition !== scenario.edition || boot.me !== scenario.side ||
+        boot.eligibleSquads < scenario.squads || (scenario.roster && boot.eligibleSquads !== scenario.squads) || failures.length))
+      throw Error(`Preset setup blocked: expected ${scenario.edition}/${scenario.map}, side ${scenario.side}, ${scenario.squads} eligible squads${fiber ? ', and a live Fiber draw' : ''}`);
+    const lanes = scenario ? { pinch: scenario.lane } : await frame.evaluate(() => {
       const w = game.world, { span } = window.__JAM;
       const units = w.units.filter(u => !u.dead);
       const farOf = (x, y) => Math.min(...units.map(u => Math.hypot(u.x - x, u.y - y)), Infinity);
@@ -221,7 +289,7 @@ const brief = T => ({
     });
     console.log('\n# LANES ' + JSON.stringify(lanes));
     evidence.lanes = lanes;
-    check(!!lanes.open && !!lanes.pinch && !!lanes.pinch2, 'acceptance', 'need one open lane and two independent obstructed lanes');
+    if (!scenario) check(!!lanes.open && !!lanes.pinch && !!lanes.pinch2, 'acceptance', 'need one open lane and two independent obstructed lanes');
 
     // ---------------------------------------------------------------- trials
     const trial = (cfg) => frame.evaluate((cfg) => {
@@ -246,7 +314,12 @@ const brief = T => ({
       // entrance, or a plain tight grid (same crowding, no layout call), all
       // spaced so bodies do not overlap.
       const startSlots = new Map();
-      if (cfg.grid) {
+      if (cfg.gate) {
+        for (const q of sel) startSlots.set(q, {
+          x: q.members.reduce((x, u) => x + u.x, 0) / q.members.length,
+          y: q.members.reduce((y, u) => y + u.y, 0) / q.members.length
+        });
+      } else if (cfg.grid) {
         const n = sel.length, cols = Math.ceil(Math.sqrt(n)), gap = 12;
         sel.forEach((q, i) => {
           const ox = ((i % cols) - (cols - 1) / 2) * gap, oy = (Math.floor(i / cols) - (Math.ceil(n / cols) - 1) / 2) * gap;
@@ -281,10 +354,19 @@ const brief = T => ({
         allOpen: units.every(u => w.isOpen(u.x, u.y, u.need || 1))
       };
 
+      if (cfg.play && (!start.allOpen || start.overlaps)) throw Error('Preset start no longer fits the mounted terrain');
+
       // the real player command path
       const groupsBefore = w.groups.slice();
       const out = g.command({ c: 'move', u: sel.map(q => q.id), x: cfg.x1, y: cfg.y1 });
       const atSize = out && out.at instanceof Map ? out.at.size : null;
+      if (cfg.play) {
+        if (atSize !== sel.length) throw Error('Preset group order was not accepted');
+        Object.assign(g.view, { x: (cfg.x0 + cfg.x1) / 2, y: (cfg.y0 + cfg.y1) / 2, dist: 660 });
+        g.ui.select(sel);
+        delete window.__JAM;
+        return;
+      }
       const slots = new Map();
       for (const q of sel) {
         const at = out && out.at instanceof Map ? out.at.get(q) : null;
@@ -300,12 +382,15 @@ const brief = T => ({
       const acceptance = { returned: out ? Object.keys(out) : null, atSize, squads: sel.length, groupsBefore: groupsBefore.length, groupsAfter: w.groups.length, groupForSelection: group, formationSquads: orders.filter(o => o.formMove).length, orders };
 
       // measure by ticking the real world only
-      const track = units.map(u => ({ u, along: [], dist: [], moved: [] }));
+      const track = units.map(u => ({
+        u, along: [], dist: [], moved: [], startX: u.x, startY: u.y, crossed: null, member: u.squad.members.indexOf(u)
+      }));
       const samples = [];
       const R = w.ramImpacts;
       const m0 = R ? R.motionStops : null, i0 = R ? R.impacts : null;
       const simStart = w.time;
       let offOpen = 0, offKeys = new Set(), pen = { depth: 0, pair: null, tick: -1 }, minOther = Infinity, otherNear = null;
+      const overlapsByClass = {};
       const pin = new Map(units.map(u => [u, { run: 0, max: 0, ticks: 0, since: -1 }]));
       const live = q => !q.dead && q.members.some(u => !u.dead && (u.path.length > 0 || (q.formSpeed ? q.formSpeed.v > 0 : false) || !!q.formMove));
       for (let i = 0; i < cfg.ticks; i++) {
@@ -315,6 +400,14 @@ const brief = T => ({
           const prev = t.moved.length ? t.moved[t.moved.length - 1].x : null;
           const py = t.moved.length ? t.moved[t.moved.length - 1].y : null;
           const step = prev === null ? 0 : Math.hypot(u.x - prev, u.y - py);
+          if (cfg.gate && t.crossed === null) {
+            const { x, y, halfWidth } = cfg.gate, px = prev ?? t.startX, qy = py ?? t.startY;
+            const a = (px - x) * c + (qy - y) * s, b = (u.x - x) * c + (u.y - y) * s;
+            if (a <= 0 && b > 0) {
+              const k = -a / (b - a), across = (-s * (px + k * (u.x - px) - x)) + c * (qy + k * (u.y - qy) - y);
+              if (Math.abs(across) <= halfWidth) t.crossed = i;
+            }
+          }
           t.moved.push({ x: u.x, y: u.y, step });
           t.along.push(ax * c + ay * s);
           t.dist.push(Math.hypot(u.x - slots.get(u.squad).x, u.y - slots.get(u.squad).y));
@@ -326,7 +419,14 @@ const brief = T => ({
           const A = track[a].u, B = track[b].u;
           if (A.dead || B.dead) continue;
           const r = (A.hitRadius || 0) + (B.hitRadius || 0), d = Math.hypot(A.x - B.x, A.y - B.y);
-          if (r - d > pen.depth) pen = { depth: +(r - d).toFixed(2), pair: [A.__jam, B.__jam], tick: i, d: +d.toFixed(2), r: +r.toFixed(2) };
+          const pair = A.foot && B.foot ? 'infantry' : A.foot || B.foot ? 'mixed' : 'vehicles';
+          if (r - d <= (overlapsByClass[pair]?.depth ?? 0) && r - d <= pen.depth) continue;
+          const hit = {
+            depth: +(r - d).toFixed(2), pair: [A.__jam, B.__jam], tick: i, d: +d.toFixed(2), r: +r.toFixed(2),
+            bodies: [A, B].map(u => ({ type:u.type.name, member:u.squad.members.indexOf(u), x:u.x, y:u.y, heading:u.heading, speed:u.v, cap:u.ccCap, goal:u.path.at(-1), squadGoal:u.squad.box?.path.at(-1), lane:!!u.vehicleLane }))
+          };
+          if (r - d > (overlapsByClass[pair]?.depth ?? 0)) overlapsByClass[pair] = hit;
+          if (r - d > pen.depth) pen = hit;
         }
         if (i % 15 === 0) for (const t of track) {
           if (t.u.dead) continue;
@@ -353,6 +453,18 @@ const brief = T => ({
           path: u.path.length, mv: +(u.mv || 0).toFixed(2), lastPos: { x: +u.x.toFixed(1), y: +u.y.toFixed(1) }
         };
       });
+      const bodies = cfg.gate ? track.map(t => {
+        const u = t.u, q = u.squad, slot = slots.get(q), d = Math.hypot(u.x - slot.x, u.y - slot.y);
+        const settled = t.moved.slice(-30).every(p => p.step < 0.02);
+        const limit = u.foot ? 42 : 25; // infantry occupy a squad's footprint, not one point
+        return {
+          member: t.member, squad: q.id, type: u.type.name, foot: !!u.foot, crossed: t.crossed, dead: !!u.dead,
+          start: [t.startX, t.startY], end: [u.x, u.y], toSlot: +d.toFixed(1), settled, arrived: !u.dead && d <= limit && settled,
+          hpLost: Math.max(0, J.original.get(u).hp - u.health),
+          lastFourSeconds: +t.moved.slice(-120).reduce((a, p) => a + p.step, 0).toFixed(1),
+          pinned: pin.get(u).max, remaining: u.path.length, teamRemaining: q.box?.path.length || 0
+        };
+      }) : undefined;
       const contacts = [];
       for (let a = 0; a < units.length; a++) for (let b = a + 1; b < units.length; b++) {
         const A = units[a], B = units[b];
@@ -365,7 +477,7 @@ const brief = T => ({
         lane: { x0: cfg.x0, y0: cfg.y0, x1: cfg.x1, y1: cfg.y1, h: +cfg.h.toFixed(3) },
         ids: cfg.ids, ticks: cfg.ticks, simSeconds: +(w.time - simStart).toFixed(2),
         types: [...new Set(units.map(u => u.type.name))], speeds: [...new Set(units.map(u => +u.speed.toFixed(2)))],
-        start, acceptance, perSquad,
+        start, acceptance, perSquad, bodies,
         summary: {
           minFrac: +Math.min(...perSquad.map(p => p.frac)).toFixed(3),
           meanFrac: +(perSquad.reduce((a, p) => a + p.frac, 0) / perSquad.length).toFixed(3),
@@ -378,7 +490,7 @@ const brief = T => ({
           stuckStates: perSquad.filter(p => p.stuckEnd).map(p => ({ id: p.id, path: p.path, mv: p.mv, toSlot: p.finalToSlot, pos: p.lastPos }))
         },
         clipping: { unitTicksOffOpen: offOpen, keys: [...offKeys] },
-        penetration: pen,
+        penetration: pen, overlapsByClass,
         others: { minGap: isFinite(minOther) ? +minOther.toFixed(0) : null, near: otherNear },
         authority: { motionStops: R ? R.motionStops - m0 : null, impacts: R ? R.impacts - i0 : null },
         hurt: J.hurt.filter(h => h.k !== 'other'), hurtOther: J.hurt.filter(h => h.k === 'other').length,
@@ -390,6 +502,42 @@ const brief = T => ({
     }, cfg);
 
     const pool = await frame.evaluate(() => window.__JAM.pool);
+    if (scenario) {
+      const cfg = { ...scenario.lane, name: scenario.id, ticks: scenario.ticks, ids: pool.slice(0, scenario.squads), grid: !!(options.grid || scenario.grid), gate: scenario.gate };
+      if (options.play) {
+        const closed = page.waitForEvent('close', { timeout: 0 });
+        await trial({ ...cfg, play: true });
+        console.log(`Preset opened paused with ${scenario.squads} squads selected and one move queued. Resume to watch it, or issue your own orders. Close the browser to end the session.`);
+        await closed;
+        return;
+      }
+      const run = await trial(cfg);
+      const result = [
+        ['formation start', run.start.allOpen && run.start.overlaps === 0],
+        ['group order', run.acceptance.atSize === scenario.squads && (scenario.roster || run.acceptance.groupForSelection.some(g => g.members === scenario.squads))],
+        ...(run.bodies ? [
+          ['every body crosses the same corridor', run.bodies.every(u => u.crossed !== null)],
+          ['every body arrives and settles', run.bodies.every(u => u.arrived)],
+          ['no stranded bodies', run.bodies.every(u => u.arrived || u.lastFourSeconds >= 2)],
+          ['no selected-body damage or deaths', run.bodies.every(u => !u.dead && !u.hpLost)]
+        ] : [['arrival', run.summary.arrived === scenario.squads && run.summary.minFrac >= 0.9]]),
+        ['no clipping, stalls or harm', !run.clipping.unitTicksOffOpen && !run.summary.stalls.length && !run.summary.stuck.length && !run.hurt.length && !run.deaths],
+        ['no deep overlap', run.penetration.depth <= 0.5 * (run.penetration.r || 1)],
+        ['no page errors', !errors.length]
+      ];
+      for (const [label, ok] of result) check(ok, label);
+      const prefix = OUT || path.join(fs.mkdtempSync(path.join(tmpdir(), 'ewr-battle-scenario-')), scenario.id);
+      fs.mkdirSync(path.dirname(prefix), { recursive: true });
+      fs.writeFileSync(prefix + '.json', JSON.stringify({ scenario, startLayout: cfg.gate ? 'authored offsets' : cfg.grid ? 'grid' : 'formation', boot, run, failures, errors }, null, 2));
+      if (run.bodies) for (const foot of [true, false]) {
+        const units = run.bodies.filter(u => u.foot === foot);
+        console.log(`${foot ? 'Infantry' : 'Vehicles'}: ${units.filter(u => u.crossed !== null).length}/${units.length} crossed; ${units.filter(u => u.arrived).length}/${units.length} arrived and settled.`);
+      }
+      else console.log(`${run.summary.arrived}/${scenario.squads} arrived; ${run.summary.maxToSlot} u worst distance.`);
+      console.log(`Report: ${prefix}.json`);
+      if (failures.length) process.exitCode = 1;
+      return;
+    }
     const crowd = pool.slice(0, CROWD);
     const four = pool.slice(0, 4);
     const one = pool.slice(0, 1);

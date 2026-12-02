@@ -52,8 +52,11 @@ export class SuperLaserBeams {
   }
 
   // beams: [{ from, to, width, color, texture, frames }]
-  update(beams, camera) {
-    this.frame++;
+  update(beams, camera, clock = 0) {
+    // The original steps one texture frame per 1/30 s of battle presentation. Deriving
+    // the phase from the renderer's clock keeps that authored speed at any display
+    // rate, freezes it while the battle is paused and slows it with the speed control.
+    this.frame = Math.floor((clock || 0) * 30);
     camera.getWorldPosition(_camera);
     for (const mesh of this.meshes.values()) mesh.count = 0;
     for (const beam of beams) {

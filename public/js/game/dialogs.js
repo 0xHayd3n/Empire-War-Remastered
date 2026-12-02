@@ -7,6 +7,8 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
+import { markPortrait } from './portraitbadge.js';
+import { itemKey, readItems } from './interfaceitems.js';
 import { wrapDialogText, wrapStaticText, dialogFontPixels, dialogStaticText } from './dialogtext.js';
 
 let data = null;
@@ -54,7 +56,7 @@ export function parseRC(text) {
         c = { kind, text: '', id: a[0], x: n(1), y: n(2), w: n(3), h: n(4), style: a[5] || '' };
       else if (kind === 'CONTROL')
         c = { kind, text: unq(a[0]), id: a[1], cls: unq(a[2]), style: a[3] || '', x: n(4), y: n(5), w: n(6), h: n(7) };
-      if (c) dlg.controls.push(c);
+      if (c) { c.layoutIndex=dlg.controls.length; dlg.controls.push(c); }
     };
     for (i++; i < lines.length && lines[i].trim() !== 'END'; i++) {
       if (/^\s{0,4}[A-Z]+\s/.test(lines[i])) flush();
@@ -102,6 +104,46 @@ export async function loadDialogs() {
 }
 
 const loose = new Map();
+const TAB_STOPS = 'a[href], button, input, select, textarea, [tabindex]';
+// What a keyboard player can actually land on in a window: on screen, enabled, not inside an inert pane.
+export function tabStops(host) {
+  return [...host.querySelectorAll(TAB_STOPS)].filter(
+    n => n.tabIndex >= 0 && !n.matches(':disabled') && n.getAttribute('aria-disabled') !== 'true' &&
+      !n.closest('[hidden], [inert]') && n.getClientRects().length && getComputedStyle(n).visibility === 'visible'
+  );
+}
+
+// A modal keeps its own actions as the only tab stops: focus cannot wander into the battle or campaign HUD behind it.
+// Returns the release for callers that stack dialogs and must retarget the trap to the new top.
+export function trapTab(host) {
+  const onKey = e => {
+    if (e.key !== 'Tab' || e.defaultPrevented || !host.isConnected ||
+      e.target.closest?.('.hud-layout-editor[open]')) return;
+    e.preventDefault();
+    const list = tabStops(host);
+    if (!list.length) {
+      host.querySelector('.dlg')?.focus({ preventScroll: true });
+      return;
+    }
+    const i = list.indexOf(document.activeElement),
+      next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : i < 0 || i === list.length - 1 ? 0 : i + 1;
+    list[next].focus({ preventScroll: true });
+  };
+  addEventListener('keydown', onKey, true);
+  return () => removeEventListener('keydown', onKey, true);
+}
+
+function wireDialogButton(node) {
+  node.setAttribute('role', 'button');
+  node.tabIndex = node.classList.contains('off') ? -1 : 0;
+  node.onkeydown = e => {
+    if (e.code !== 'Enter' && e.code !== 'Space') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat && !node.classList.contains('off')) node.click();
+  };
+}
+
 async function image(name) {
   if (!name || /^none$/i.test(name)) return null;
   const r = iconCanvasRect(name);
@@ -688,7 +730,11 @@ async function nativeList(parent, id, c) {
         ratio = sprite ? sprite.h / sprite.w : 1;
       const imageWidth = row.icon ? Math.min(wAdvance, rowHeight / ratio) : 0,
         imageHeight = imageWidth * ratio;
-      if (sprite) bg(box(e, 'dlg-native-row-icon', inset.left, (rowHeight - imageHeight) / 2, imageWidth, imageHeight), sprite);
+      if (sprite) {
+        const tile = box(e, 'dlg-native-row-icon', inset.left, (rowHeight - imageHeight) / 2, imageWidth, imageHeight);
+        bg(tile, sprite);
+        markPortrait(tile, row.type);
+      }
       const left = inset.left + imageWidth + 3,
         available = c.w - sw - ix * 2 - imageWidth - 3;
       for (const column of row.columns || [{ text: row.label, at: 0 }]) {
@@ -908,17 +954,37 @@ export async function openDialog(
   veil.className = 'dlg-veil' + (modal ? ' modal' : '') + (cls ? ' ' + cls : '');
   const el = document.createElement('div');
   el.className = 'dlg';
+  el.dataset.layoutDialog = id;
   el.style.width = dlg.w + 'px';
   el.style.height = dlg.h + 'px';
   veil.appendChild(el);
-  if (at) el.style.transformOrigin = '0 0';
   let layoutVersion = 0;
   const fit = () => {
     const sy = stretch ? innerHeight / 768 : Math.min(innerHeight / 768, innerWidth / 1024),
       sx = stretch ? innerWidth / 1024 : sy;
-    el.style.transform = at
-      ? `scale(${sx},${sy}) translate(${at[0] - 512}px, ${at[1] - 384}px)`
-      : `translate(-50%, -50%) scale(${sx},${sy})`;
+    const mode = document.querySelector('#cmdbar > .shared-command-deck')?.dataset.mode;
+    const choice = mode && readItems(mode).get(itemKey('dialog', id));
+    el.style.transformOrigin = at ? '0 0' : '';
+    if (!choice) {
+      el.style.transform = at
+        ? `scale(${sx},${sy}) translate(${at[0] - 512}px, ${at[1] - 384}px)`
+        : `translate(-50%, -50%) scale(${sx},${sy})`;
+      return;
+    }
+    // Scale the complete resource, not individual controls. Keep the authored anchor
+    // when it fits; never let a larger dialog strand its close button off-screen.
+    const k = Math.min(choice === 'large' ? 1.2 : choice === 'small' ? .8 : 1, innerWidth/(dlg.w*sx), innerHeight/(dlg.h*sy));
+    if (['left','center','right'].includes(choice)) {
+      el.style.transformOrigin = '0 0';
+      const w = dlg.w*sx*k, h = dlg.h*sy*k, free = Math.max(0,innerWidth-w), inset = Math.min(free/2,8);
+      const x = (choice === 'left' ? inset : choice === 'right' ? free-inset : free/2) - innerWidth/2;
+      el.style.transform = `translate(${x}px,${-h/2}px) scale(${sx*k},${sy*k})`;
+    } else if (at) {
+      const clamp = (x, max) => Math.max(0,Math.min(x,max));
+      const x = clamp(innerWidth/2+(at[0]-512)*sx,innerWidth-dlg.w*sx*k)-innerWidth/2;
+      const y = clamp(innerHeight/2+(at[1]-384)*sy,innerHeight-dlg.h*sy*k)-innerHeight/2;
+      el.style.transform = `translate(${x}px,${y}px) scale(${sx*k},${sy*k})`;
+    } else el.style.transform = `translate(-50%, -50%) scale(${sx*k},${sy*k})`;
   };
   fit();
   const resize = async () => {
@@ -950,6 +1016,7 @@ export async function openDialog(
     }
   };
   addEventListener('resize', resize);
+  addEventListener('swr-refit-dialogs', fit);
   await frame(el, dlg.w, dlg.h, k => tex(id, null, k), 'Frame_', true, nativeFrame);
   const ctls = new Map(),
     sources = new Map(),
@@ -1013,6 +1080,7 @@ export async function openDialog(
       }
       d.addEventListener('mouseenter', () => window.game && window.game.audio.play('GUI_Highlight_Mouse_Over'));
       d.addEventListener('click', () => window.game && window.game.audio.play('GUI_Button_Press_2_SFX'));
+      wireDialogButton(d);
     } else if (c.kind === 'LTEXT' || c.kind === 'CTEXT' || c.kind === 'RTEXT') {
       d = box(el, 'dlg-txt', c.x, c.y, c.w, c.h);
       d.style.textAlign = c.kind === 'LTEXT' ? 'left' : c.kind === 'RTEXT' ? 'right' : 'center';
@@ -1269,6 +1337,7 @@ export async function openDialog(
       d.hidden = true;
     }
     d.dataset.id = c.id;
+    if(c0.layoutIndex!==undefined)d.dataset.layoutField=String(c0.layoutIndex);
     if (!ctls.has(c.id)) ctls.set(c.id, d);
     if (/^TEXT_/.test(c.text) && !sources.has(c.id)) sources.set(c.id, () => api._paintText(c.id, db.t(c.text)));
   }
@@ -1283,6 +1352,17 @@ export async function openDialog(
       }
     }
     box(pane, 'dlg-pane-end', 0, Math.max(0, ...[...pane.children].map(n => parseFloat(n.style.top) + parseFloat(n.style.height) || 0)) + 6, 1, 1);
+  }
+  // A modal dialog is a landmark for assistive tech, and its own actions are the only tab stops. Callers may relabel it.
+  const paintName = () => {
+    const heading = dlg.controls.find(c => /^(L|C|R)TEXT$/.test(c.kind) && /^TEXT_/i.test(c.text) && !/^TEXT_BUTTON/i.test(c.text));
+    el.setAttribute('aria-label', heading ? db.t(heading.text) : id.replace(/^IDD_/, '').replace(/_/g, ' '));
+  };
+  if (modal) {
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.tabIndex = -1;
+    paintName();
   }
   parent.appendChild(veil);
   const api = {
@@ -1302,9 +1382,12 @@ export async function openDialog(
       for (const [k, v] of Object.entries(c))
         if (k[0] === '_' && typeof v !== 'function') d[k] = v instanceof Element ? (c.contains(v) ? twin(v) : null) : v;
       d.dataset.id = as;
+      delete d.dataset.layoutField;
       if (d._textEl) d._setText = (value, color) => nativeLabel(d._textEl, value, d._textFont, color ? { top: color, bottom: color } : {});
-      if (d.classList.contains('dlg-btn'))
+      if (d.classList.contains('dlg-btn')) {
         d.addEventListener('mouseenter', () => window.game && window.game.audio.play('GUI_Highlight_Mouse_Over'));
+        wireDialogButton(d);
+      }
       if (x != null) d.style.left = x + 'px';
       if (y != null) d.style.top = y - (c.parentNode._top || 0) + 'px';
       c.parentNode.appendChild(d);
@@ -1334,11 +1417,12 @@ export async function openDialog(
       refreshers.add(fn);
       return () => refreshers.delete(fn);
     },
-    setImage(cid, url) {
+    setImage(cid, url, portraitType = null) {
       const ctl = ctls.get(cid),
         c = ctl?._image || ctl;
       if (c) {
         c.style.backgroundImage = url ? `url(${url})` : '';
+        markPortrait(c, portraitType);
         c.style.backgroundSize = '100% 100%';
       }
     },
@@ -1355,6 +1439,7 @@ export async function openDialog(
         f = controlFont(cid, 'Overlay_Caption_Text');
       styleText(caption, { ...f, bottom: f.top });
       caption.textContent = text;
+      caption.classList.add('portrait-count');
       Object.assign(caption.style, {
         position: 'absolute',
         right: '0',
@@ -1384,13 +1469,31 @@ export async function openDialog(
       const c = ctls.get(cid);
       if (c) c.hidden = !on;
     },
+    // The first action a keyboard player lands on, or the dialog itself when it has none yet.
+    focus() {
+      const first = tabStops(el)[0];
+      (first || el).focus({ preventScroll: true });
+      return first;
+    },
     on(cid, fn) {
       const c = ctls.get(cid);
       if (c) c.addEventListener('click', fn);
     },
     enable(cid, on) {
       const c = ctls.get(cid);
-      if (c) c.classList.toggle('off', !on);
+      if (!c) return;
+      c.classList.toggle('off', !on);
+      // A disabled action stays readable but leaves the tab order, like the engine's own greyed button.
+      c.setAttribute('aria-disabled', String(!on));
+      if (c.classList.contains('dlg-btn') || c.classList.contains('dlg-radio') || c.classList.contains('dlg-check')) {
+        c.tabIndex = on ? 0 : -1;
+        // A keyboard player must not be left sitting on an action that just became unavailable.
+        if (!on && document.activeElement === c) api.focus();
+      }
+    },
+    // Keep Tab inside this dialog while it is the top one; returns the release for callers that stack dialogs.
+    trapTab() {
+      return trapTab(veil);
     },
     slider(cid, value, change, steps = 0, enabled = true) {
       const c = ctls.get(cid);
@@ -1672,12 +1775,14 @@ export async function openDialog(
       refreshers.clear();
       sources.clear();
       removeEventListener('resize', resize);
+      removeEventListener('swr-refit-dialogs', fit);
       veil.remove();
     }
   };
   const unsubscribeLanguage = onLanguageChange(async () => {
     await resize();
     if (!veil.isConnected) return;
+    if (modal) paintName();
     for (const [cid, paint] of sources) {
       const c = ctls.get(cid);
       if (c?._preserveList) c._preserveList(paint);

@@ -8,6 +8,12 @@ import { WreckMovers } from './wreck-push.js';
 
 const STEP = 1 / 60,
   LIFETIME = 12,
+  // A persistent wreck is solved for about five seconds, then its final visual
+  // pose is baked and the native bodies go back. A piece that is still genuinely
+  // falling keeps its body until it comes to rest, or until LIFETIME at the latest.
+  BAKE_AGE = 5,
+  BAKE_SPEED = 2,
+  BAKE_SPIN = 2,
   MAX_WRECKS = 8,
   MAX_PARTS = 6,
   // Once a wreck settles it is a render-only pose. The archive is bounded by
@@ -24,6 +30,9 @@ export { loadWreckPhysics } from './rapier-runtime.js';
 
 // Read-only view of the archive bounds for the mounted acceptance check.
 export const VEHICLE_WRECK_LIMITS = Object.freeze({
+  BAKE_AGE,
+  BAKE_SPEED,
+  BAKE_SPIN,
   MAX_PARKED,
   MAX_PARKED_PARTS,
   MAX_AWAKE,
@@ -31,6 +40,16 @@ export const VEHICLE_WRECK_LIMITS = Object.freeze({
   WAKE_LIFE,
   MAX_PARTS
 });
+
+// A sleeping body is at rest; so is one that has slowed to a crawl at its contact
+// without ever being allowed to sleep. Anything faster is still travelling or
+// falling, and freezing it here would bake a pose that is visibly in midair.
+function bodyAtRest(body) {
+  if (body.isSleeping()) return true;
+  const v = body.linvel(),
+    w = body.angvel();
+  return Math.hypot(v.x, v.y, v.z) <= BAKE_SPEED && Math.hypot(w.x, w.y, w.z) <= BAKE_SPIN;
+}
 
 // Keep the visible authored hull, turret, tracks, etc. together by mesh group.
 // Snapshot the transforms (and any skin palette), not the shared model assets.
@@ -97,8 +116,10 @@ function groundPatch(R, world, x, y, radius, height, groups = 0x00010002) {
 }
 
 export class VehicleWrecks {
-  constructor(R, scene, height, fogged, keepBodies = () => false) {
+  constructor(R, scene, height, fogged, keepBodies = () => false, surfaceRevision = () => 0) {
     this.keepBodies = keepBodies;
+    this.surfaceRevision = surfaceRevision;
+    this.surfaceRev = -1;
     this.settled = [];
     this.R = R;
     this.scene = scene;
@@ -188,6 +209,9 @@ export class VehicleWrecks {
     }
     if (!keep && this.live.length >= MAX_WRECKS) this.remove(this.live.find(r=>r.doll));
     this.live.push(wreck);
+    // Only a completed vehicle capture owns this visual. Additive ejecta,
+    // crushed remains and infantry dolls must not select the vehicle shortcut.
+    if (!wreck.doll) u.vehicleSectionsCaptured = true;
     this.replaced.add(u);
     u.holder.visible = false;
     return true;
@@ -325,6 +349,14 @@ export class VehicleWrecks {
     return wreck.pieces.length > 0 && wreck.pieces.every(({ body }) => body.isSleeping());
   }
 
+  piecesAtRest(wreck) {
+    return wreck.pieces.length > 0 && wreck.pieces.every(({ body }) => bodyAtRest(body));
+  }
+
+  dollAtRest(d) {
+    return d.nodes.every(s => bodyAtRest(s.body));
+  }
+
   // The old timer (or an early all-sleep settle) releases the native bodies but
   // keeps the exact solved meshes, pose and paint. Nothing is swapped for the
   // authored death model: these are the same renderables the player saw fall.
@@ -348,7 +380,7 @@ export class VehicleWrecks {
     for (const { root, body, half } of wreck.pieces) {
       const p = root.position;
       this.world.removeRigidBody(body);
-      rec.pieces.push({ root, half, x: p.x, y: p.y, body: null });
+      rec.pieces.push({ root, half, x: p.x, y: p.y, body: null, seat: this.height(p.x, p.y) });
       sx += p.x;
       sy += p.y;
     }
@@ -369,10 +401,28 @@ export class VehicleWrecks {
     return true;
   }
 
+  // The shared ejecta mesh is one rotated, non-uniformly scaled tetrahedron, so
+  // a fixed fraction of its scale buried whichever vertex the solved pose tilted
+  // lowest. Lift the whole fragment until every posed vertex clears the terrain
+  // directly under it, while the solved Rapier XY and tilt stay untouched.
+  // Planar ground then lands exactly; on curved ground this samples the posed
+  // vertices only, so a face spanning a rise is not an exact contact claim.
+  scrapCentreZ(root, x, y) {
+    const pos = root.geometry?.attributes?.position;
+    if (!pos) return this.height(x, y) + root.scale.z * 0.65;
+    const v = new THREE.Vector3();
+    let z = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).multiply(root.scale).applyQuaternion(root.quaternion);
+      z = Math.max(z, this.height(x + v.x, y + v.y) - v.z);
+    }
+    return Number.isFinite(z) ? z : this.height(x, y) + root.scale.z * 0.65;
+  }
+
   parkScrap(root,pos) {
     const x=pos.x,y=pos.y,half=root.scale.clone();
-    root.position.set(x,y,this.height(x,y)+half.z*.65);root.visible=!this.fogged(x,y);root.updateMatrixWorld(true);
-    this.parked.push({pieces:[{root,half,x,y,body:null}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
+    root.position.set(x,y,this.scrapCentreZ(root,x,y));root.visible=!this.fogged(x,y);root.updateMatrixWorld(true);
+    this.parked.push({pieces:[{root,half,x,y,body:null,seat:this.height(x,y)}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
     this.parkedParts++;this.trimParked();
   }
 
@@ -418,15 +468,26 @@ export class VehicleWrecks {
           if (p.body || this.awakeParts >= MAX_AWAKE_PARTS) continue;
           if (!p.root.visible || this.fogged(p.x, p.y)) continue;
           const reach = mover.reach + Math.max(p.half.x, p.half.y) + 2;
-          const dx = p.x - mover.x,
-            dy = p.y - mover.y;
-          if (dx * dx + dy * dy > reach * reach) continue;
+          // Movers are sampled once per frame, and LandGame may hand this layer
+          // up to 0.2 s at 2x speed. Judge the straight move actually travelled
+          // from the frame's start to its end, so a fast hull that enters and
+          // leaves a piece in one frame still counts as contact; never extend
+          // that segment past either end. dist is already known nonzero.
+          const ax = mover.x - mover.dx,
+            ay = mover.y - mover.dy,
+            vx = p.x - ax,
+            vy = p.y - ay,
+            span = mover.dist * mover.dist,
+            t = Math.min(1, Math.max(0, (vx * mover.dx + vy * mover.dy) / span)),
+            cx = ax + t * mover.dx - p.x,
+            cy = ay + t * mover.dy - p.y;
+          if (cx * cx + cy * cy > reach * reach) continue;
           if (Number.isFinite(mover.u.z)) {
             const h = p.root.position.z, extent=Math.hypot(p.half.x,p.half.y,p.half.z);
             if (mover.u.z>h+extent+1 || mover.u.z+Math.max(4,mover.u.aimZ*2||mover.reach)<h-extent) continue;
           }
           // Only travel toward the piece counts as contact; reversing away is not.
-          if (mover.dx * dx + mover.dy * dy <= 0) continue;
+          if (mover.dx * vx + mover.dy * vy <= 0) continue;
           this.wakePiece(rec, p, mover);
         }
       }
@@ -435,15 +496,15 @@ export class VehicleWrecks {
 
   wakePiece(rec, p, mover) {
     const { R, world } = this;
-    const ux = mover.dx / mover.dist,
-      uy = mover.dy / mover.dist,
-      push = 4 + 16 * mover.strength;
+    const ux = mover ? mover.dx / mover.dist : 0,
+      uy = mover ? mover.dy / mover.dist : 0,
+      push = mover ? 4 + 16 * mover.strength : 0;
     const body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(p.root.position.x, p.root.position.y, p.root.position.z)
         .setRotation(p.root.quaternion)
-        .setLinvel(ux * push, uy * push, 1 + 3 * mover.strength)
-        .setAngvel({ x: -uy * 1.1, y: ux * 1.1, z: mover.x > p.x ? -0.6 : 0.6 })
+        .setLinvel(ux * push, uy * push, mover ? 1 + 3 * mover.strength : 0)
+        .setAngvel(mover ? { x: -uy * 1.1, y: ux * 1.1, z: mover.x > p.x ? -0.6 : 0.6 } : { x: 0, y: 0, z: 0 })
         .setAngularDamping(0.45)
         .setCcdEnabled(true)
     );
@@ -475,6 +536,42 @@ export class VehicleWrecks {
     return groundPatch(this.R, this.world, cx, cy, Math.min(300, radius), this.height);
   }
 
+  // A published crater can lower the drawn floor under an archived wreck.
+  // Wake the hull as a group so stacked sections can settle together. One pass
+  // per terrain revision; capped wakes retry as room frees up.
+  relevel() {
+    for (const rec of this.parked) {
+      let dropped = false;
+      for (const p of rec.pieces)
+        if (p.seat === undefined) p.seat = this.height(p.x, p.y);
+        else if (this.height(p.x, p.y) < p.seat - 0.6) {
+          dropped = true;
+          break;
+        }
+      if (!dropped) continue;
+      if (!rec.awake && this.awake.length >= MAX_AWAKE) {
+        this.pendingRelevel = true;
+        continue;
+      }
+      if (rec.awake && rec.ground) {
+        this.world.removeCollider(rec.ground, false);
+        rec.ground = this.wakeGround(rec);
+      }
+      for (const p of rec.pieces) {
+        if (p.body) {
+          p.seat = this.height(p.x, p.y);
+          continue;
+        }
+        if (this.awakeParts >= MAX_AWAKE_PARTS) {
+          this.pendingRelevel = true;
+          continue;
+        }
+        this.wakePiece(rec, p, null);
+        p.seat = this.height(p.x, p.y);
+      }
+    }
+  }
+
   sleepPiece(rec, p) {
     const body = p.body;
     if (!body) return;
@@ -485,6 +582,7 @@ export class VehicleWrecks {
     p.y = p.root.position.y;
     this.world.removeRigidBody(body);
     p.body = null;
+    p.seat = this.height(p.x, p.y);
     rec.awake -= 1;
     this.awakeParts -= 1;
   }
@@ -525,10 +623,22 @@ export class VehicleWrecks {
     if (!keep && this.settled.length) for (const old of this.settled.splice(0)) this.clearSettled(old);
     for (const old of this.settled) old.root.visible = !this.fogged(old.x, old.y);
     // Archived pieces follow the same fog rule as every other render-only corpse.
-    for (const rec of this.parked) for (const p of rec.pieces) p.root.visible = !this.fogged(p.x, p.y);
+    for (const rec of this.parked) for (const p of rec.pieces) {
+      // Awake pieces remain in the archive; p.x/y still describe their last
+      // settled pose. Use the displayed pose even on a zero-dt fog refresh.
+      p.root.visible = !this.fogged(p.root.position.x, p.root.position.y);
+    }
     if (units && dt > 0) this.wakeNear(dt, units);
     else if (!(dt>0) && !this.wasPaused) this.movers.reset();
     this.wasPaused=!(dt>0);
+    if (dt > 0) {
+      const rev = this.surfaceRevision();
+      if (rev !== this.surfaceRev || this.pendingRelevel) {
+        this.surfaceRev = rev;
+        this.pendingRelevel = false;
+        this.relevel();
+      }
+    }
     if ((!this.live.length && !this.residue.pieces.length && !this.awake.length) || !(dt > 0)) return;
     this.owed += Math.min(dt, 0.15);
     while (this.owed >= STEP) {
@@ -549,15 +659,22 @@ export class VehicleWrecks {
       }
       // Draw this step's solved pose before any parking decision freezes it.
       this.syncPieces(wreck);
-      if ((wreck.age += dt) >= LIFETIME) {
+      const age = (wreck.age += dt);
+      if (age >= LIFETIME) {
         if (wreck.doll) {
           if (keep) this.park(wreck);
           else this.remove(wreck);
         } else this.parkVehicle(wreck);
         continue;
       }
-      if (keep && wreck.doll && wreck.doll.asleep && wreck.age > 2.5) this.park(wreck);
-      else if (!wreck.doll && wreck.age > 2.5 && this.piecesAsleep(wreck)) this.parkVehicle(wreck);
+      // The bake deadline is the same for every casualty: solve it, then keep the
+      // exact settled pose and stop paying for its bodies. Reuses the existing
+      // archive adapters, so the drawn wreck, its paint and any authored obstacle
+      // clone are untouched.
+      const bake = age >= BAKE_AGE;
+      if (wreck.doll) {
+        if (keep && age > 2.5 && (wreck.doll.asleep || (bake && this.dollAtRest(wreck.doll)))) this.park(wreck);
+      } else if (age > 2.5 && (this.piecesAsleep(wreck) || (bake && this.piecesAtRest(wreck)))) this.parkVehicle(wreck);
     }
     this.stepAwake(dt);
   }

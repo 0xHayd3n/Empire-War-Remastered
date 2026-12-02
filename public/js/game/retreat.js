@@ -38,6 +38,12 @@ export function setRetreatDisabled(faction, on) {
 }
 export const retreatDisabled = faction => disabledFactions.has(key(faction));
 
+export function evacuationWarning(coordinator, player) {
+  return coordinator?.a?.retreatReachable?.(player) === false
+    ? 'No friendly reinforcement zone. Units may be lost if you retreat.'
+    : '';
+}
+
 export class RetreatCoordinator {
   constructor(adapter) {
     this.a = adapter;
@@ -53,12 +59,25 @@ export class RetreatCoordinator {
     return db.constants.num(`${this.a.prefix}_Retreat_Allowed_Countdown_Seconds`, 30);
   }
 
+  unlockIn() {
+    return Math.max(0, this.allowedAfter() - (this.a.time() - this.start));
+  }
+
+  refusalText(code) {
+    if (code === 2) {
+      const seconds = Math.max(1, Math.ceil(this.unlockIn()));
+      return `Retreat is available in ${seconds} ${seconds === 1 ? 'second' : 'seconds'} of battle time.`;
+    }
+    if (code === 5) return 'A withdrawal is already in progress.';
+    return 'Retreat is not available in this battle right now.';
+  }
+
   canRetreat(player) {
     const a = this.a;
     if (!a.campaign || a.skirmishRules?.() || this.done || !a.isSide(player)) return 1;
     if (a.principals && !a.principals.some(f => key(f) === key(a.factionOf(player)))) return 1;
-    if (a.time() - this.start < this.allowedAfter()) return 2;
-    if (this.active && this.active.player !== player) return 5;
+    if (this.unlockIn() > 0) return 2;
+    if (this.flight?.partial || (this.active && this.active.player !== player)) return 5;
     if (!db.faction(a.factionOf(player))?.bool('Is_Playable') || retreatDisabled(a.factionOf(player))) return 1;
     return a.blocker(player);
   }
@@ -119,7 +138,15 @@ export class RetreatCoordinator {
     return this.request(player);
   }
 
-  request(player) {
+  requestPartial(player, ids) {
+    if (!this.a.partial?.(player) || this.active || this.flight || this.canRetreat(player)) return false;
+    const ready = this.a.partialUnits?.(player) || this.a.units(player), want = new Set(ids);
+    const leaving = ready.filter(u => want.has(u.id));
+    if (!leaving.length || leaving.length >= ready.length) return false;
+    return this.request(player, leaving) === 0;
+  }
+
+  request(player, leaving = null) {
     const a = this.a;
     if (this.active && this.active.player === player) {
       this.cancel();
@@ -132,9 +159,10 @@ export class RetreatCoordinator {
       return code;
     }
     const seconds = db.faction(a.factionOf(player))?.num(`${this.a.prefix}_Retreat_Countdown_Seconds`, 10);
-    this.active = { player, left: seconds, text: this.tag(player, 'Countdown_Text_ID'), color: this.tag(player, 'Countdown_Color_RGBA') };
-    this.begin(player);
-    if (a.isLocal?.(player)) a.generic?.('retreat_clicked');
+    this.active = { player, left: seconds, text: this.tag(player, 'Countdown_Text_ID'), color: this.tag(player, 'Countdown_Color_RGBA'), partial: !!leaving };
+    if (leaving) this.beginWith(player, leaving);
+    else this.begin(player);
+    if (!leaving && a.isLocal?.(player)) a.generic?.('retreat_clicked');
     a.play(this.unitSound('SFXEvent_Retreat_Start') || this.tag(player, 'Begin_SFXEvent'), player);
     for (const other of a.players())
       if (other !== player && a.isSide(other) && a.teamOf(other) !== a.teamOf(player))
@@ -176,7 +204,7 @@ export class RetreatCoordinator {
 
   line() {
     return this.active
-      ? { text: (db.t(this.active.text) || '') + clockText(this.active.left), color: this.active.color }
+      ? { text: (this.active.partial ? 'Withdrawal' : db.t(this.active.text) || '') + clockText(this.active.left), color: this.active.color }
       : null;
   }
 
@@ -208,7 +236,7 @@ export class RetreatCoordinator {
     const fast = db.faction(a.factionOf(f.player))?.num('Space_Retreat_Flight_Move_Increment', 500) ?? 500;
     f.frame++;
     a.cameraFrame?.(f.frame);
-    if (f.frame === 181) a.explode?.(f.player);
+    if (f.frame === 181 && !f.partial) a.explode?.(f.player);
     if (f.frame < 89) {
       if (f.frame < 30) for (const e of f.list) a.move(e, 8.125);
       else {
@@ -243,6 +271,12 @@ export class RetreatCoordinator {
     const f = this.flight,
       a = this.a;
     this.flight = null;
+    if (f.partial) {
+      for (const e of f.list) if (!e.dead) a.remove(e, false);
+      a.flightEnd?.(this.state);
+      this.state = null;
+      return;
+    }
     a.generic?.('retreat_complete');
     a.cameraEnd?.();
     const enemy = a.players().find(p => p !== f.player && a.isSide(p) && a.teamOf(p) !== a.teamOf(f.player));
@@ -258,7 +292,7 @@ export class RetreatCoordinator {
       players = a.players(),
       names = list => [...list].map(ref).filter(Boolean);
     const out = { start: this.start, done: this.done };
-    if (this.active) out.active = { player: players.indexOf(this.active.player), left: this.active.left, list: names(this.list || []) };
+    if (this.active) out.active = { player: players.indexOf(this.active.player), left: this.active.left, list: names(this.list || []), ...(this.active.partial ? { partial: true } : {}) };
     if (this.flight) {
       const f = this.flight;
       out.flight = {
@@ -268,7 +302,8 @@ export class RetreatCoordinator {
         released: f.released,
         wait: f.wait,
         acc: f.acc,
-        total: f.total
+        total: f.total,
+        ...(f.partial ? { partial: true } : {})
       };
     }
     return out;
@@ -287,7 +322,8 @@ export class RetreatCoordinator {
         player,
         left: o.active.left,
         text: this.tag(player, 'Countdown_Text_ID'),
-        color: this.tag(player, 'Countdown_Color_RGBA')
+        color: this.tag(player, 'Countdown_Color_RGBA'),
+        partial: o.active.partial === true && !!a.partial?.(player)
       };
       this.beginWith(player, units(o.active.list));
       a.show?.(this.line());
@@ -297,7 +333,8 @@ export class RetreatCoordinator {
         list = units(o.flight.list);
       this.beginWith(player, list);
       this.state.phase = 'flight';
-      const total = a.cameraStart?.(this.state, list) ?? o.flight.total;
+      const partial = o.flight.partial === true && !!a.partial?.(player);
+      const total = partial ? 89 : a.cameraStart?.(this.state, list) ?? o.flight.total;
       this.flight = {
         player,
         list,
@@ -305,7 +342,8 @@ export class RetreatCoordinator {
         released: o.flight.released,
         wait: o.flight.wait,
         acc: o.flight.acc,
-        total: Math.max(total, o.flight.total)
+        total: Math.max(total, o.flight.total),
+        partial
       };
       a.flightStart?.(this.state, list);
     }
@@ -324,7 +362,8 @@ export class RetreatCoordinator {
   go(player) {
     const a = this.a,
       attrition = this.attrition(player) - this.mitigation(player);
-    this.done = true;
+    const partial = !!this.active?.partial;
+    this.done = !partial;
     this.active = null;
     a.show?.(null);
     const going = [...this.list].filter(e => {
@@ -337,8 +376,8 @@ export class RetreatCoordinator {
     });
     this.state.phase = 'flight';
     if (a.move) {
-      const total = a.cameraStart?.(this.state, going) ?? 89;
-      this.flight = { player, list: going, frame: 0, released: 0, wait: 0, acc: 0, total };
+      const total = partial ? 89 : a.cameraStart?.(this.state, going) ?? 89;
+      this.flight = { player, list: going, frame: 0, released: 0, wait: 0, acc: 0, total, partial };
       a.flightStart?.(this.state, going);
       if (total <= 0) this.finish();
       return;

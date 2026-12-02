@@ -1,5 +1,5 @@
 // Run through Universal with a mounted install. Store only private captures in TEMP.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
@@ -8,7 +8,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   world = process.env.LOOK_WORLD || 'Endor',
   source = process.env.LOOK_PROFILE || 'stock';
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       bad = [];

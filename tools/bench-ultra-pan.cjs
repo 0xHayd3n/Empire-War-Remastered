@@ -1,13 +1,13 @@
 // Live mounted camera pan; compare in separate, clean browser runs, never simultaneously.
 // To replay a prior engine version: LOOK_RELIEF_REFERENCE=/absolute/path/to/endor-relief.js
 // LOOK_FULL_TERRAIN=1 draws the entire coarse mesh. Neither control changes game files.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   path = require('node:path'),
   fs = require('node:fs'),
   os = require('node:os'),
   assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }),
       errors = [],

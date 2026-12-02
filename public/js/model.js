@@ -41,18 +41,22 @@ noShadow.magFilter = noShadow.minFilter = THREE.LinearFilter;
 noShadow.needsUpdate = true;
 
 import { airShader, footprintShader, bendShader, leafy } from './battlefield.js';
+import { authoredFresnel } from './tacticalmaterial.js';
 import { materialEnvironmentShader, receiverShader } from './fieldreceivers.js';
 export const lighting = {
   receiverMap:{value:new THREE.Vector4(0,0,0,0)}, receiverMode:{value:new THREE.Vector4(0,0,0,0)},
   fieldCloud:{value:whiteTexture()},fieldSoil:{value:whiteTexture()},fieldSky:{value:blackTexture()},
   landStyle: { value: new THREE.Vector4() },
   canopyView: { value: new THREE.Vector4() },
+  canopyCenter: { value: new THREE.Vector2() },
   forestWeather: { value: new THREE.Vector4() },
   sceneryWet: {value:0}, landProbeOn: {value:0}, wideShadow: {value:new THREE.Vector3()},
   fieldLook: { value: new THREE.Vector4(0,0,0,0) },
+  fieldAtmosphere: { value: 0 },
   fieldWind: { value: new THREE.Vector4(0,0,0,0) },
   surfaceLook: { value: new THREE.Vector2() },
   materialFinish: { value: 0 },
+  materialResponse: { value: 0 },
   orbitalKey: { value: 0 },
   landGround: { value: new THREE.Vector4(0,0,0,0) },
   planetDisk: { value: new THREE.Vector4(0,0,0,0) },
@@ -109,9 +113,8 @@ const lightingAtStart = Object.fromEntries(
 const tacticalPlanetAir = { value: 0 };
 export const tacticalPlanetColumn = { value: 0 };
 // Only the tactical draw opts in; thumbnail, shadow-depth and menu renderers keep their authored treatment.
-export function setBattleSurface(on, look = gfx, stage = 0, hdr = false) {
+export function setBattleSurface(on, look = gfx, stage = 0, hdr = false, prefs = battlePrefs(gfx), tacticalStrategy = false) {
   lighting.textureCubic.value = on && gfx.textureCubic === true ? 1 : 0;
-  const prefs=battlePrefs(gfx);
   tacticalPlanetAir.value = on ? strength(prefs.planetAir) : 0;
   tacticalPlanetColumn.value = on && (prefs.orbitalLighting === 'air' || prefs.orbitalLighting === 'bounce') ? 1 : 0;
   lighting.landGround.value.w=0;
@@ -119,11 +122,14 @@ export function setBattleSurface(on, look = gfx, stage = 0, hdr = false) {
   lighting.landStyle.value.set(0,0,0,0);
   lighting.receiverMap.value.set(0,0,0,0);lighting.receiverMode.value.set(0,0,0,0);
   lighting.fieldSky.value=blackTexture();lighting.fieldCloud.value=lighting.fieldSoil.value=whiteTexture();
-  lighting.fieldLook.value.set(0,0,on && prefs.steadyDetail ? 1 : 0,0);
+  lighting.fieldLook.value.set(0,0,on && (prefs.steadyDetail || prefs.battleSteady && tacticalStrategy) ? 1 : 0,0);
+  lighting.fieldAtmosphere.value=0;
   lighting.fieldWind.value.w=0;
   lighting.orbitalKey.value = on ? stage : 0;
   lighting.orbitHDR.value = hdr ? 1 : 0;
-  lighting.materialFinish.value = on ? strength(look.materialFinish) : 0;
+  const materials = on && tacticalStrategy && gfx.battleMaterialResponse === true;
+  lighting.materialResponse.value = materials ? 1 : 0;
+  lighting.materialFinish.value = on ? Math.max(materials ? 0.90 : 0, strength(look.materialFinish)) : 0;
   lighting.surfaceLook.value.set(on ? strength(look.surfaceRelief) : 0, on ? strength(look.environmentLight) : 0);
 }
 export function resetLighting() {
@@ -160,13 +166,17 @@ const UNLIT = /skydome|nebula/;
 import { forestAir } from './endor-weather.js';
 import { canopyWindowShader } from './canopy-view.js';
 import { woodFunctions, woodColor, woodMist, highlightKnee } from './woodland-light.js';
-import { naturalSlot, naturalShade } from './scenery-surface.js';
+import { naturalSlot, naturalShade, sceneryProjection } from './scenery-surface.js';
+import { grassBendShader, grassBladeColor } from './game/painted-grass.js';
 const VERT = `
 #ifdef ENDOR_WOODLAND
 varying float stemHeight;
 #endif
 #ifdef WIND_LEAVES
 uniform vec4 fieldWind;
+#endif
+#ifdef TERRAIN_GRASS
+uniform vec4 colorization;
 #endif
 attribute vec3 tangent;
 attribute vec3 binormal;
@@ -245,6 +255,9 @@ ${LIVERY_VERT_SET}
   #ifdef WIND_LEAVES
   ${bendShader(false)}
   #endif
+  #ifdef TERRAIN_GRASS
+  ${grassBendShader(false)}
+  #endif
   vWorldPos = wp.xyz;
 #ifdef ENDOR_WOODLAND
   stemHeight=wp.z-mm[3].z;
@@ -264,6 +277,7 @@ ${LIVERY_VERT_SET}
 
 const FRAG = `
 uniform vec4 fieldLook;
+uniform float fieldAtmosphere;
 ${airShader(false)}
 ${footprintShader(false)}
 uniform sampler2D map;
@@ -274,7 +288,7 @@ uniform sampler2D glossMap;
 uniform vec3 sunDir, sunColor, sunSpecular, fillDir, fillColor, fillDir2, fillColor2, ambient;
 uniform float fillWrap;
 uniform vec2 surfaceLook;
-uniform float materialFinish, orbitalKey, orbitHDR;
+uniform float materialFinish, materialResponse, orbitalKey, orbitHDR;
 uniform mat3 orbitPos, orbitNeg;
 uniform vec4 planetDisk;
 uniform vec3 planetRadiance;
@@ -341,6 +355,7 @@ uniform float fowSide;
 uniform vec4 landStyle;
 #if defined(WIND_LEAVES) || (defined(ENDOR_WOODLAND) && defined(ALPHA)) || defined(CANOPY_STEM)
 uniform vec4 canopyView;
+uniform vec2 canopyCenter;
 #endif
 #ifdef ENDOR_WOODLAND
 varying float stemHeight;
@@ -437,6 +452,9 @@ void main() {
   }
 #endif
   vec3 albedo = base.rgb;
+  #ifdef TERRAIN_GRASS
+  ${grassBladeColor(false)}
+  #endif
 #ifdef COLORIZE
   albedo = mix(albedo, albedo * colorization.rgb, base.a);
 #endif
@@ -470,6 +488,9 @@ ${LIVERY_FRAG_APPLY}
 #else
   vec3 n = normalize(vNormal);
   float gloss = 0.25;
+  #ifdef SCENERY_SCAN
+  ${sceneryProjection(false)}
+  #endif
   #if defined(BUMP) || defined(SPECGLOW) || defined(REFLECT)
   vec4 nt = texture2D(normalMap, vUv);
   #endif
@@ -644,10 +665,10 @@ ${LIVERY_FRAG_APPLY}
     float nv=clamp(dot(n,v),0.001,1.0), nl=clamp(dot(n,sunDir),0.0,1.0), nh=clamp(dot(n,h),0.0,1.0);
     float d=nh*nh*(a2-1.0)+1.0, k=(rough+1.0)*(rough+1.0)/8.0;
     vec3 f0=mix(vec3(0.035),vec3(0.22),g)*mask;
-    vec3 F=f0+(1.0-f0)*pow(1.0-clamp(dot(v,h),0.0,1.0),5.0);
+    vec3 F=${authoredFresnel(false, 'clamp(dot(v,h),0.0,1.0)')};
     vec3 direct=sunSpecular*F*(a2/(3.14159*d*d))*(nl/max(4.0*mix(nv,1.0,k)*mix(nl,1.0,k),0.001))*sun;
     float sky=clamp(0.5+0.5*reflect(-v,n).z,0.0,1.0);
-    vec3 bounce=(ambient+fillColor)*sky*(f0+(1.0-f0)*pow(1.0-nv,5.0))*(1.0-0.7*rough);
+    vec3 bounce=(ambient+fillColor)*sky*(${authoredFresnel(false, 'nv')})*(1.0-0.7*rough);
     #ifdef FITTING_FINISH
     col += materialFinish*(direct-legacy);
     #else
@@ -749,6 +770,8 @@ ${LIVERY_FRAG_APPLY}
 }`;
 
 export const planetClock = { value: 0 };
+// Linear-light night fill and limb scattering. Only the strategic film uses these.
+export const planetFinish = { value: new THREE.Vector2(0.006, 1) };
 let planetEffect = null;
 function planetEffectInfo() {
   return (planetEffect ||= Promise.all(['Data/Art/Shaders/Planet.fxo', 'Data/Art/Shaders/Engine/Global.fxo'].map(fetchBinary)).then(
@@ -844,8 +867,13 @@ function makePlanetMaterial(p) {
       diffuse: { value: c3(p.Diffuse, 1) },
       specular: { value: c3(p.Specular, 1) },
       atmosphere: { value: new THREE.Vector4(...(p.Atmosphere || [0, 0, 0, 1])) },
+      orbitalLongitude: { value: 0 },
       cityColor: { value: c3(p.CityColor, 1) },
       atmospherePower: { value: p.AtmospherePower ?? 4.5 },
+      galaxyExposure: { value: 0 }, planetFinish,
+      hasRelief: { value: p.NormalTexture ? 1 : 0 },
+      hasCloudRelief: { value: p.CloudNormalTexture ? 1 : 0 },
+      hasNightLights: { value: p.BaseTexture && p.CityColor ? 1 : 0 },
       orbitalAir: tacticalPlanetAir,
       planetColumn: tacticalPlanetColumn,
       cloudLayer: { value: p.CloudTexture ? 1 : 0 },
@@ -1059,6 +1087,10 @@ function liveryUniformSet(paint, bounds) {
 }
 
 const propSources = new WeakMap();
+export function sceneryInputs(material) {
+  const params = propSources.get(material)?.mat?.params;
+  return params ? { color: params.BaseTexture || '', normal: params.NormalTexture || '' } : null;
+}
 export function sceneryMaterial(original, role) {
   const src = propSources.get(original);
   const finish = src && !original.defines?.NATIVE_MESH_GLOSS_EMISSIVE && naturalSlot(role, src.mat.shader, src.mat.params.BaseTexture);
@@ -1215,6 +1247,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false, livery = null,
   }
   m.userData.stockDestroyerPaint = shader === 'meshbumpcolorize.fx' && /^ev_stardestroyer(?:\.(?:dds|tga))?$/i.test((p.BaseTexture || '').split(/[\\/]/).pop());
   m.userData.additive = additive;
+  m.userData.planetGlowSprite = additive && /(?:^|[\\/])w_glow01\.(?:tga|dds)$/i.test(p.BaseTexture || '');
   m.userData.alpha = alpha;
   if (shader === 'grass.fx') m.userData.grassCard = true;
   m.userData.palette = !!(paint || teamColor);
@@ -1230,7 +1263,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false, livery = null,
   if (!skinned && !alpha) instanceable.add(m);
   if (!skinned && alpha) alphaInstanceable.add(m);
   if (skinned && !alpha) skinBatchable.add(m);
-  if (!finish && !teamColor && !paint && !skinned) propSources.set(m, { mat, format, selfShadow });
+  if (!teamColor && !paint && !skinned) propSources.set(m, { mat, format, selfShadow });
   materialCache.set(key, m);
   retainPalette(key, m);
   hideWithoutShader(shader, m);

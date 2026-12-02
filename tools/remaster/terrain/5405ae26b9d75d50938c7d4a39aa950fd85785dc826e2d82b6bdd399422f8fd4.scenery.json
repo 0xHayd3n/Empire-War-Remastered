@@ -1,0 +1,81 @@
+{
+  "targets": {
+    "W_TEMPROCKCLSTR02.ALO": {
+      "count": 200,
+      "hash": "84cc2a02afade480771b3b951545a69feb016e59db59493bf89ee91790d70e83",
+      "slots": {
+        "W_MNT_TEMP00:": "rock"
+      }
+    },
+    "W_TEMPROCKCLSTR01.ALO": {
+      "count": 173,
+      "hash": "833e002637738bd21a89b6df561d8b288d48246d4280a5e87e548f1d5a612290",
+      "slots": {
+        "W_MNT_TEMP00:": "rock"
+      }
+    },
+    "W_TEMPROCKCLSTR00.ALO": {
+      "count": 142,
+      "hash": "bd1620d0b26c3b0a90a576c45751c9565a7cf0bb1f7a5e6c0651a55b3809a522",
+      "slots": {
+        "W_MNT_TEMP00:": "rock"
+      }
+    },
+    "W_RUINS01.ALO": {
+      "count": 5,
+      "hash": "963500b2b5e7e9b7b0f78f1bd7b7803f8da42d52fe35680129de92f65bb560f8",
+      "slots": {
+        "W_RUINS:W_RUINS_BUMP": "masonry"
+      }
+    },
+    "W_RUINS00.ALO": {
+      "count": 4,
+      "hash": "a987657bc84cce52e9e5598c7e06b16bc3990247db5fb2739f597ca1be0c9a5f",
+      "slots": {
+        "W_RUINS:W_RUINS_BUMP": "masonry"
+      }
+    },
+    "W_RUINS03.ALO": {
+      "count": 3,
+      "hash": "a279ca1edc7a2e0317f0a96dff35c408c2fa0557149bf93e99cc102e51be018b",
+      "slots": {
+        "W_RUINS:W_RUINS_BUMP": "masonry"
+      }
+    },
+    "W_RUINS02.ALO": {
+      "count": 4,
+      "hash": "afece046e840e13869302465600d57ecd88f1e640c2040079131caf382a76b50",
+      "slots": {
+        "W_RUINS:W_RUINS_BUMP": "masonry"
+      }
+    },
+    "W_TEMPROCKCLSTR03.ALO": {
+      "count": 6,
+      "hash": "bc1edcb6fe615e25aa1a6479742e8edbfcdab274615cb81257d2601baee90228",
+      "slots": {
+        "W_MNT_TEMP00:": "rock"
+      }
+    }
+  },
+  "sources": {
+    "Data/Art/Textures/W_Mnt_Temp00.TGA": "2703eef434fdfe78711acf2ecaac18f5346cfcecd064b66491c517c10bbeb3f9",
+    "Data/Art/Textures/w_Ruins.tga": "c11733eedb16a252167ef1b7904c70f01d3b47f58a089466de81a158aa30c56a",
+    "Data/Art/Textures/w_Ruins_bump.tga": "e171812046a3e6ea8bcf9ee45905e547394066a76d77181638b5eaa17143b575"
+  },
+  "donors": {
+    "rock": {
+      "pack": "tatooine-ground",
+      "id": "broken-ledge",
+      "tileMeters": 5.4,
+      "colorHash": "bf01a2bf91b10eb908918a85687004b511344133293cd392b0857d6dcae7b267",
+      "surfaceHash": "df09f43c6a236fefe09f3a393914b8653ab9d51027717a4951af4c93efb221f2"
+    },
+    "masonry": {
+      "pack": "dantooine-scenery",
+      "id": "ruin-stone",
+      "tileMeters": 6,
+      "colorHash": "f1dfa8e9ce235c2a1b677bd130e77a5cc74eba64ce4e8651132f82173371943f",
+      "surfaceHash": "865e88e14adb45f535383a198b6dad64f127b42650e3871385193cc474839b09"
+    }
+  }
+}

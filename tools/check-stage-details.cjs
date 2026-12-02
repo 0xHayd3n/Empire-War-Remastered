@@ -1,8 +1,8 @@
 // Verify the exact hand prop, moving insignia and presentation on the real selector.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1350, height: 850 } });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

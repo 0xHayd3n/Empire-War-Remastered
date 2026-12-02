@@ -1,8 +1,8 @@
-// Fresh Chrome storage; measure the real selected stock hull, not a skeleton or cached screenshot.
+// Fresh Brave storage; measure the real selected stock hull, not a skeleton or cached screenshot.
 const assert = require('node:assert/strict'),
   { spawn } = require('node:child_process'),
   path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const port = 9081,
     server = spawn(process.execPath, ['server.mjs', '--universal', '--port', String(port)], {
@@ -17,7 +17,7 @@ const { chromium } = require('playwright-core');
       });
       server.once('exit', n => no(Error('server exit ' + n)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1360, height: 850 } }),
       errors = [];
     page.on('pageerror', e => errors.push(e.message));

@@ -24,8 +24,9 @@
 // re-packing of a multi-megabyte vertex buffer (public/js/gpu/renderer.js re-packs
 // and re-uploads EVERY attribute of a geometry when any one of them changes
 // version, so a vertex write would cost a full terrain re-upload per crater).
-// WebGL gets `addUpdateRange()` on the same attribute, so one retirement uploads
-// 24 bytes. `dispose()` writes the identity back and drops the index, restoring
+// WebGL gets `addUpdateRange()` on the same attribute. The opt-in WebGPU path
+// also tracks individual retired blocks rather than rewriting the coarse index.
+// `dispose()` writes the identity back and drops the index, restoring
 // the exact non-indexed geometry buildTerrain produced.
 //
 // WATER-TIGHTNESS AT THE PATCH BORDER
@@ -52,6 +53,7 @@ import * as THREE from 'three';
 import { CELL, seedPad, seedCrater, fieldHeight, fieldSlope, fieldChar, footprintQuads } from './crater-field.js';
 
 import { CraterGround } from './crater-ground.js';
+import { terrainIndexRangesEnabled, recordTerrainIndexEdits } from '../gpu/terrain-index-ranges.js';
 export { CELL };
 
 const DEFAULTS = {
@@ -293,11 +295,13 @@ export class TerrainCraters {
   /**
    * Publish concealed hits whose origin passes `testVisibleXY(x,y)` (all of them
    * when omitted). Returns how many were published. One batch, one revision.
+   * `onPublish` optionally receives each newly drawn crater after the batch.
    */
-  reveal(testVisibleXY) {
+  reveal(testVisibleXY, onPublish) {
     if (!this.ready) return 0;
     let published = 0,
       cells = 0;
+    const drawn = onPublish ? [] : null;
     for (const rec of this.craters) {
       if (!rec.concealed || (testVisibleXY && !testVisibleXY(rec.x, rec.y))) continue;
       const plan = this.#plan(rec);
@@ -311,8 +315,10 @@ export class TerrainCraters {
       }
       published++;
       cells += rec.quads.length;
+      drawn?.push(rec);
     }
     if (published) this.#change({ reason: 'reveal', published, cells });
+    if (drawn) for (const rec of drawn) onPublish(rec);
     return published;
   }
 
@@ -1090,6 +1096,7 @@ export class TerrainCraters {
     if (!attr || !this.indexDirty.length) return;
     if (attr.addUpdateRange) for (const b of this.indexDirty) attr.addUpdateRange(b, 6);
     attr.needsUpdate = true;
+    if (terrainIndexRangesEnabled) recordTerrainIndexEdits(attr, this.indexDirty);
     this.indexDirty.length = 0;
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markPortrait } from './portraitbadge.js';
 import { db, spawnList } from '../gamedata.js';
 import { boardBattlefront, matchRules } from './battlefrontrules.js';
 import { padAxis, loadShooterConfig, saveShooterPreferences, shooterFields } from './shooterpreferences.js';
@@ -28,7 +29,9 @@ import { FirstPersonKit } from './first-person-kit.js';
 import { BattleReadout, compassBearing, pinRadarPoint, spaceRimPins, kitIcon, cannonIcon, grenadeIcon, arrowRadius, facingArrow } from './combat-hud.js';
 import { factionBadge } from './faction-badges.js';
 import { CaptureDial } from './capture-dial.js';
-import { BattleReticle } from './battle-reticle.js';
+import {mountElementGeometry} from './elementgeometry.js';
+import { NativeHudLayout } from './nativehudlayout.js';
+import { BattleReticle, reticleDiameter } from './battle-reticle.js';
 import { terrainBoom, infantryChase, composeSight, FOOT_SIGHT, SHOULDER_X } from './infantry-camera.js';
 import { ROLL, startRoll, rollPhase, rollTuck } from './infantry-roll.js';
 import { isSpawner, sideTech } from './landgarrison.js';
@@ -240,7 +243,10 @@ const SHOOTER_CSS = `
 .sh-card.ride::after { content: 'Ride'; }
 .sh-card.hero::after { content: 'Hero'; }
 .sh-card.locked { opacity: .45; }
-.sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+.sh-set { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: inherit; background: transparent; }
+.sh-set[open] { display: flex; align-items: center; justify-content: center; }
+.sh-set::backdrop { background: rgba(0,0,0,.55); }
+.sh-set :is(button,input,select):focus-visible, .sh-cards > button:focus-visible { outline: 2px solid #fff1bc; outline-offset: -3px; }
 .sh-frame.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); max-height: 94vh; display: flex; flex-direction: column; box-sizing: border-box; }
 .sh-set-body { min-height: 0; overflow-y: auto; padding: 8px 6px 4px; display: flex; flex-direction: column; gap: 7px; }
 .sh-set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: calc(24px * var(--eaw-k, 1)); font: 400 calc(12px * var(--eaw-k, 1)) var(--eaw-font); letter-spacing: .08em; color: var(--eaw-cream); }
@@ -349,6 +355,7 @@ export const shooterWanted = setup =>
   !setup.spectate &&
   (new URLSearchParams(location.search).has('shooter') || (boardBattlefront(setup) ?? (!!globalThis.shooterMode || !!setup.shooter)));
 
+export const radarBitmap=RADAR.size, compassBitmap={w:COMPASS.w,h:COMPASS.h};
 export class Shooter {
   constructor(game) {
     this.game = game;
@@ -2772,21 +2779,33 @@ export class Shooter {
   }
 
   openSettings() {
+    if (this.setEl?.open) return;
     if (!this.setEl) this.buildSettings();
-    this.setEl.style.display = 'flex';
+    this.settingsOpener = document.activeElement;
     if (document.pointerLockElement) document.exitPointerLock?.();
-    this.fire = this.zoom = false;
+    this.keys.clear();
+    this.fire = this.zoom = this.nadeHeld = false;
+    this.P.jump = false;
+    this.scoreEl.style.display = 'none';
+    this.setEl.showModal();
   }
 
   closeSettings() {
-    if (this.setEl) this.setEl.style.display = 'none';
+    if (!this.setEl?.open) return;
+    this.setEl.close();
+    const opener = this.settingsOpener;
+    this.settingsOpener = null;
+    if (opener?.isConnected && opener.getClientRects().length && opener !== document.body)
+      opener.focus({ preventScroll: true });
+    else if (this.panel.style.display !== 'none')
+      (this.list.querySelector('.on') || this.go)?.focus({ preventScroll: true });
   }
 
   buildSettings() {
-    const E = (this.setEl = document.createElement('div'));
+    const E = (this.setEl = document.createElement('dialog'));
     E.className = 'sh-set';
-    E.style.display = 'none';
-    E.innerHTML = '<div class="sh-frame sh-set-box eaw-frame"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-go eaw-btn">Done</button></div></div>';
+    E.setAttribute('aria-labelledby', 'battlefront-settings-title');
+    E.innerHTML = '<div class="sh-frame sh-set-box eaw-frame"><div class="sh-head"><div class="sh-title" id="battlefront-settings-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button type="button" class="sh-go eaw-btn">Done</button></div></div>';
     document.body.appendChild(E);
     const body = E.querySelector('.sh-set-body'),
       C = this.cfg;
@@ -2876,8 +2895,11 @@ export class Shooter {
     level('Aim focus blur', 'shooterFocus', 'swr-shooter-focus', 'optShooterFocus');
     level('Motion blur', 'shooterBlur', 'swr-shooter-blur', 'optShooterBlur');
     E.querySelector('.sh-go').onclick = () => this.closeSettings();
-    E.addEventListener('mousedown', e => e.stopPropagation());
-    E.addEventListener('keydown', e => e.stopPropagation());
+    E.oncancel = e => {
+      e.preventDefault();
+      this.closeSettings();
+    };
+    for (const kind of ['mousedown', 'keydown', 'keyup']) E.addEventListener(kind, e => e.stopPropagation());
   }
 
   gamepad(real) {
@@ -2921,7 +2943,7 @@ export class Shooter {
         }
       }
       if (down(9)) this.openSettings();
-    } else if (!this.setEl || this.setEl.style.display === 'none') {
+    } else if (!this.setEl?.open) {
       M.f = -ly;
       M.s = lx;
       if (down(10)) M.run = !M.run;
@@ -6856,7 +6878,7 @@ export class Shooter {
   }
 
   owns(e) {
-    if (this.game.menus?.open || this.game.over) return false;
+    if (this.setEl?.open || this.game.menus?.open || this.game.over) return false;
     if (e && e.type && e.type.startsWith('key') && (e.code === 'Escape' || /^F\d+$/.test(e.code))) return false;
     return true;
   }
@@ -6874,14 +6896,17 @@ export class Shooter {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
     on('keydown', e => {
+      if (this.setEl?.open) {
+        if (e.code === 'Escape' || (pressed(e, 'SHOOTER_SETTINGS') && e.target?.tagName !== 'SELECT')) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (!e.repeat) this.closeSettings();
+        }
+        return; // Leave form keys to the native modal, not the battle.
+      }
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
       if (!this.owns(e)) return;
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-      if (this.setEl && this.setEl.style.display !== 'none') {
-        if (e.code === 'Escape' || pressed(e, 'SHOOTER_SETTINGS')) this.closeSettings();
-        e.stopImmediatePropagation();
-        return;
-      }
       if (this.ov?.on && pressed(e, 'SHOOTER_OVERLORD')) {
         e.stopImmediatePropagation();
         e.preventDefault();
@@ -6913,7 +6938,11 @@ export class Shooter {
           e.stopImmediatePropagation();
           return;
         }
-        if (this.panel.contains(e.target) && e.target.closest('button') && ['Enter', 'Space'].includes(e.code)) return;
+        if (this.panel.contains(e.target) && e.target.closest('button') && ['Enter', 'Space'].includes(e.code)) {
+          // Let the focused button perform its native action, not the tactical camera hotkey.
+          e.stopImmediatePropagation();
+          return;
+        }
         if (this.bf && !['none', ''].includes(this.panel.style.display)) {
           if (['ArrowLeft', 'ArrowRight'].includes(e.code)) {
             e.preventDefault(); e.stopImmediatePropagation();
@@ -7542,6 +7571,8 @@ export class Shooter {
     }
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
     this.hud.className = 'bf-combat';
+    this.unmountGeometry=mountElementGeometry('land');
+    this.nativeHudLayout = new NativeHudLayout(null, 'land');
     this.readout = new BattleReadout(this.hud, factionBadge);
     this.drawTickets();
     this.sight = new BattleReticle(this.hud);
@@ -7948,11 +7979,18 @@ export class Shooter {
     const key = cls.map(c => this.cardKey(c) + ':' + c.unit.name + ':' + c.cost).join('|') + '|' + cls.indexOf(this.pick) + '|' + heroOk;
     if (key !== this.listKey) {
       this.listKey = key;
+      const focusKey = this.list.contains(document.activeElement) ? document.activeElement.dataset.classKey : null;
+      let focusedCard = null, selectedCard = null;
       if (!this.bf) this.title.textContent = this.state === 'dead' ? (this.killerName ? `Killed by ${this.killerName}` : 'You were killed') : 'Deploy';
       this.list.textContent = '';
       const roleClasses = this.classes(); // Gameplay role thresholds are not based on the grouped display.
       for (const c of cls) {
         const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.classKey = this.cardKey(c);
+        b.setAttribute('aria-pressed', String(c === this.pick));
+        if (focusKey === b.dataset.classKey) focusedCard = b;
+        if (c === this.pick) selectedCard = b;
         const heroic = c.hero || c.heroSpawn;
         b.className = 'sh-card eaw-frame-s' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
@@ -7960,17 +7998,20 @@ export class Shooter {
         if (this.bf) this.bf.card(b, c, roleClasses, cost);
         else {
           b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
+          markPortrait(b.querySelector('.sh-icon'), c.unit);
           b.querySelector('.sh-cname').textContent = this.cardName(c);
           b.querySelector('.sh-cost').textContent = cost;
         }
         b.onclick = () => this.chooseClass(c);
         this.list.appendChild(b);
       }
+      if (focusKey !== null) (focusedCard || selectedCard || this.go)?.focus({ preventScroll: true });
       const c = this.pick;
       if (this.bf) this.bf.select(c, !!(c?.hero || c?.heroSpawn) && !heroOk);
       else if (c) {
         const icon = this.iconOf(c.unit);
         if (this.portrait) this.portrait.style.backgroundImage = icon ? `url('${icon}')` : 'none';
+        markPortrait(this.portrait, c.unit);
         this.dname.textContent = this.cardName(c);
         this.dkind.textContent = c.hero
           ? 'Hero - takes over the hero where it stands, health drains over time and kills restore it'
@@ -8033,7 +8074,7 @@ export class Shooter {
       }
     }
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
-    this.goAI.style.display = canSendAI ? '' : 'none';
+    this.goAI.hidden = !canSendAI;
     this.goAI.disabled = !canSendAI || locked || !this.from || this.spawning;
     const boarding = this.waves.waiting(this.me, 'me') || (this.netClient && this.waves.clientWait > performance.now());
     if (boarding) {
@@ -8099,7 +8140,7 @@ export class Shooter {
       focal = innerHeight / 2 / Math.tan((cam.fov * Math.PI) / 360),
       size = ride ? 22 : Math.max(10, Math.min(120, 2 * Math.tan(this.spread) * focal + 8));
     const heatGun = !this.seatOf() && !this.big && !this.melee && this.gun.kind === 'heat';
-    const diameter = Math.round((Math.max(48, Math.min(innerHeight, innerWidth) * 0.14) + (this.cfg.sightSpread ? size : 10) * 0.30) * this.cfg.sightScale);
+    const diameter = reticleDiameter(Math.min(innerHeight, innerWidth), size, this.cfg.sightSpread, this.cfg.sightScale);
     this.sight.draw(targetMode, (this.focusSight || (this.firstPerson && this.zoom)) ? 'focus' : this.cfg.crosshair, diameter, heatGun ? this.gun.heat : null, this.gun.hot, this.cfg.sightOpacity);
     const marks = this.hurtMarks;
     for (let i = 0; i < this.arcs.length; i++) {
@@ -8703,6 +8744,8 @@ export class Shooter {
   }
 
   dispose() {
+    this.nativeHudLayout?.destroy();
+    this.unmountGeometry?.();
     this.dropViewKit();
     this.waves?.dispose();
     if (this.game.audio) this.game.audio.falloff = 1;

@@ -9,6 +9,7 @@ import {scanRepeat} from './scan-repeat.mjs';
 import { requireDirection } from './direction.mjs';
 import {checkOutskirtsAudit} from './outskirts.mjs';
 import {checkFoliageAudit} from './foliage-audit.mjs';
+import {checkPlantScale} from './plant-scale.mjs';
 import {checkComposition} from './composition-audit.mjs';
 import surfaceProbes from './ground-evidence.cjs';
 import reveal from './first-battlefield.cjs';
@@ -64,7 +65,7 @@ export function checkSurfaceEvidence(job, r) {
     throw Error('Missing measured relief or misregistered baked normals');
   return a;
 }
-export async function fitBoard(job, reportFile, home) {
+export async function fitBoard(job, reportFile, home, { scene: sceneFile, onEvidence = () => {} } = {}) {
   const d = requireDirection(job),
     r = JSON.parse(fs.readFileSync(reportFile)),
     dir = path.dirname(path.resolve(reportFile));
@@ -84,7 +85,7 @@ export async function fitBoard(job, reportFile, home) {
     terrain = completeTerrain(job, d);
   checkMountedTerrain(terrain, r);
   const repeats=terrain.donors.map(scanRepeat), variation=terrain.composition.variation;
-  const climate = job.id==='d96aa07683839825c24b8653663e554a88948f6d4e2ff1a198d77b426f1bb03e'&&!d.climate ? [] : await verifyClimate(job,d,r,dir);
+  const {rows:climate,boards:climateSets} = job.id==='d96aa07683839825c24b8653663e554a88948f6d4e2ff1a198d77b426f1bb03e'&&!d.climate ? {rows:[],boards:[]} : await verifyClimate(job,d,r,dir);
   const patches=checkComposition(terrain.composition,r), foliage=checkFoliageAudit(d,r);
   if (r.stats.replaced > 0 && r.stats.replaced < r.stats.slots) {
     const { mixedProbeFile } = surfaceProbes;
@@ -95,7 +96,13 @@ export async function fitBoard(job, reportFile, home) {
     if (!p.edge?.length || !p.edge.every(([a, b]) => Math.abs(a - b) <= 1) || !(p.baked[0] > 0 && p.baked[1] > p.baked[0]))
       throw Error('Failed mixed-ground shader probe');
   }
-  const image = f => `<img loading="lazy" src="${esc(pathToFileURL(f).href)}" alt="">`;
+  const image = f => { onEvidence(f); return `<img loading="lazy" src="${esc(pathToFileURL(f).href)}" alt="">`; };
+  onEvidence(reportFile);
+  for(const {folder,states} of climateSets){
+    onEvidence(path.join(folder,'report.json'));
+    for(const [i,s] of states.entries())for(const [v,row] of Object.entries(s.views))
+      if(row.control)onEvidence(path.join(folder,`climate-${i}-${v}-control.png`));
+  }
   const refs = d.views.map(v => {
     const f = path.join(home, 'references', 'reviewed-images', v.sha256);
     if (!fs.existsSync(f) || digest(fs.readFileSync(f)) !== v.sha256) throw Error('Rehydrate inspected photos with brief first');
@@ -116,19 +123,56 @@ export async function fitBoard(job, reportFile, home) {
       '</section>'
     );
   });
+  let sceneBoard = '', sceneStyles = '';
+  if (sceneFile) {
+    const {readSceneReview, scenePanels, sceneCss} = await import('./scene-review.mjs');
+    sceneStyles = sceneCss;
+    const scene = readSceneReview(sceneFile, job, d);
+    for (const {low, command} of scene.areas) if (!r.views[low] || !r.views[command]) throw Error('Missing mounted scene view');
+    sceneBoard = scenePanels(scene, d, home, dir, { original: 'Stock', remaster: 'Candidate', restored: 'Restored stock' }, { fragment: true });
+  }
   const plantBoard=(foliage.controls||[]).map(c=>{const files=['','-off'].map(s=>path.join(dir,c.stem+s+'.png'));if(files.some(f=>!fs.existsSync(f)))throw Error('Missing mounted foliage control: '+c.stem);return `<p>${esc(c.role)} · distance ${esc(c.d)} · class on / off</p><section>${files.map(f=>`<figure>${image(f)}</figure>`).join('')}</section>`;});
+  if (terrain.detail) {
+    if(terrain.composition.planting&&(!(r.stats.groundRooting?.rooted>0)||r.stats.groundRooting.unrooted!==0))
+      throw Error('Unrooted sward in the mounted grass/loam composition');
+    const scale=r.plantScale, limits=terrain.detail.grassPaint, scaleShot=path.join(dir,'plant-scale.png');
+    if(limits){
+      const {p90,max}=checkPlantScale(scale,limits);
+      if(!fs.existsSync(scaleShot))throw Error('Missing infantry-relative planting screenshot');
+      plantBoard.push(`<h3>Standing infantry scale</h3><p>${esc(scale.model)} · grass P90 ${(100*p90).toFixed(1)}% · tallest ${(100*max).toFixed(1)}% of unit height</p><section><figure>${image(scaleShot)}<figcaption>Standing infantry scale witness beside the painted pasture</figcaption></figure></section>`);
+      for(const {folder,states} of climateSets){
+        const sample=folder===dir?r:JSON.parse(fs.readFileSync(path.join(folder,'report.json'),'utf8')),
+          wind=sample.grassWind, files=['start','gust','restored'].map(k=>path.join(folder,`grass-wind-${k}.png`));
+        if(!wind?.fixed||!wind.wind?.every(Number.isFinite)||wind.wind[3]<=0||!(wind.moved>20)||!(wind.restored>=0&&wind.restored<=40)||
+          !states.some(s=>s.weather===wind.weather)||files.some(f=>!fs.existsSync(f)))throw Error('Missing mounted terrain grass wind/rollback evidence: '+folder);
+        plantBoard.push(`<p>Painted grass · ${esc(sample.sky)} / ${esc(wind.weather)} · gust, fixed roots and restoration</p><section>${files.map(f=>`<figure>${image(f)}</figure>`).join('')}</section>`);
+      }
+    }
+    const audit=r.detailAudit, counts=r.stats.detail?.counts, roles=[...new Set([...(limits?['grass']:[]),...terrain.detail.zones.map(z=>z.kind)])];
+    if (!audit?.exactCapacity || audit.maximum!==foliage.maximum || audit.roots!==r.stats.detail?.roots ||
+        !roles.every(kind=>counts?.[kind]>0 && audit.roles.includes(kind))) throw Error('Missing bounded habitat detail audit');
+    for (const kind of roles) {
+      const samples=audit.samples.filter(s=>s.kind===kind), first=samples[0], last=samples.at(-1);
+      if (!first?.root || first.tier!=='detail' || last?.d!==first.d || last.tier!==first.tier ||
+          new Set(samples.map(s=>s.d)).size<4 || !samples.some(s=>s.d===audit.maximum&&s.tier==='silhouette') ||
+          samples.some(s=>s.root!==first.root) ||
+          ![first.d,audit.maximum].every(d=>audit.controls.some(c=>c.kind===kind&&c.d===d&&c.pixels>=10&&c.stem===`detail-${kind}-${d}`)))
+        throw Error('Missing same-root visible habitat control: '+kind);
+    }
+    for (const c of audit.controls) {
+      const files=['','-off'].map(s=>path.join(dir,c.stem+s+'.png'));
+      if (!/^detail-(grass|stones|reeds)-\d+$/.test(c.stem) || files.some(f=>!fs.existsSync(f))) throw Error('Missing detail image');
+      plantBoard.push(`<p>${esc(c.kind)} · ${c.d} · habitat on / off</p><section>${files.map(f=>`<figure>${image(f)}</figure>`).join('')}</section>`);
+    }
+  }
   const outskirts=checkOutskirtsAudit(d,r), rimBoard=outskirts.samples.map(s=>{
     const f=path.join(dir,`outskirts-${s.view}-${s.band}.png`);if(!fs.existsSync(f))throw Error('Missing HUD-on outskirts view: '+f);
     return `<figure>${image(f)}<figcaption>${esc(s.view)} · ${esc(s.band)}</figcaption></figure>`;});
-  const climateSets=climate.length?[{folder:dir,states:r.climateAudit.states}]:[];
-  if(climateSets.length && climate.length>r.climateAudit.states.length*d.climate.pairs.length){
-    const folder=path.join(dir,'climate-clear');climateSets.push({folder,states:JSON.parse(fs.readFileSync(path.join(folder,'report.json'))).climateAudit.states});
-  }
   const climateBoard=climateSets.flatMap(({folder,states})=>states.map((s,i)=>`<h3>${esc(s.name)} · ${esc(s.weather)}, level ${esc(s.level)}</h3><section>`+Object.keys(s.views).map(v=>`<figure>${image(path.join(folder,`climate-${i}-${v}-lit.png`))}<figcaption>${esc(v)}${s.views[v].control?` · <a href="${esc(pathToFileURL(path.join(folder,`climate-${i}-${v}-control.png`)).href)}">fixed diffuse control</a>`:''}</figcaption></figure>`).join('')+'</section>')).join('');
   const output = path.join(dir, 'planet-fit.html');
   fs.writeFileSync(
     output,
-    `<!doctype html><meta charset=utf-8><title>${esc(d.planet)} · planet fit</title><style>body{font:16px system-ui;background:#202322;color:#eee;margin:24px}a{color:#a9d8e8}section{display:flex;gap:8px;flex-wrap:wrap}figure{margin:0;flex:1;min-width:240px}img{width:100%}figcaption{font-size:14px}</style><h1>${esc(d.planet)} · reference fit</h1><p>Review required, not automatic approval. If the treeline, ground transitions or landmarks contradict the reference, revise the recipe even if all technical checks pass.</p><p>Surface check: ${a.hasSheet ? 'sheet present' : 'no liquid sheet'} · visible-edge dark island ${(100 * a.edge.fraction).toFixed(2)}% · ${a.heightRange?.map(n => n.toFixed(2)).join(' / ') || 'retained'} local displacement range (world units).</p><section>${refs.join('')}</section>` +
+    `<!doctype html><meta charset=utf-8><title>${esc(d.planet)} · planet fit</title><style>body{font:16px system-ui;background:#202322;color:#eee;margin:24px}a{color:#a9d8e8}section{display:flex;gap:8px;flex-wrap:wrap}figure{margin:0;flex:1;min-width:240px}img,svg{width:100%;height:auto}figcaption{font-size:14px}${sceneStyles}</style><h1>${esc(d.planet)} · reference fit</h1><p>Technical evidence only. Visual fit and playability have separate verdicts; this board approves neither. Compare the references with the primary and contrasting mounted areas. Record the ground palette, close grain and relief, command-scale transitions, and a visible accept/rework decision for both areas in the scouting worksheet. Revise flat, generic or unconvincing ground even if all technical checks pass.</p><p>Surface check: ${a.hasSheet ? 'sheet present' : 'no liquid sheet'} · visible-edge dark island ${(100 * a.edge.fraction).toFixed(2)}% · ${a.heightRange?.map(n => n.toFixed(2)).join(' / ') || 'retained'} local displacement range (world units).</p>${sceneBoard}<h2>Full reference gallery</h2><section>${refs.join('')}</section>` +
       ['ground', 'foliage', 'landmark'].map(k => `<p><b>${k}:</b> ${esc(d[k].decision)} ${esc(d[k].reject)}</p>`).join('') +
       `<p>Unknown: ${esc(d.uncertain)}</p><h2>Verified Poly Haven terrain</h2><ul>${terrain.donors
         .map(

@@ -1,9 +1,9 @@
 // From the stock hub, pick a different pack's faction, then its actual battlefield.
 // Requires a ready Thrawn pack. This exercises the team draft across profile navigation.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

@@ -3,7 +3,7 @@
 // height field. Nothing here mounts the game or touches gameplay state.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Scene } from 'three';
+import { Mesh, MeshBasicMaterial, Scene, TetrahedronGeometry } from 'three';
 import { VehicleWrecks, VEHICLE_WRECK_LIMITS } from '../../public/js/game/vehicle-wrecks.js';
 import { loadWreckPhysics } from '../../public/js/game/rapier-runtime.js';
 import { buildMover, buildVehicle, disposeCount, snapshot } from './fixture.mjs';
@@ -105,6 +105,26 @@ test('fog governs archived pieces individually, exactly like a live wreck', asyn
   layer.step(0);
   assert.ok(roots.every(r => r.visible === true));
   layer.dispose();
+});
+
+test('a pause or reveal uses the current fog at an awake piece, not its old parking spot', () => {
+  let edge = Infinity;
+  const { layer } = setup({ fogged: x => x > edge });
+  try {
+    const { wreck } = spawn(layer);
+    const rec = parkByPhysics(layer, wreck);
+    const p = rec.pieces[0];
+    layer.wakePiece(rec, p, { dx: 1, dy: 0, dist: 1, strength: 1, x: p.x - 1 });
+    edge = p.x + 5;
+    p.body.setTranslation({ x: p.x + 10, y: p.y, z: p.root.position.z }, true);
+    layer.stepAwake(0);
+    assert.equal(p.root.visible, false);
+    layer.step(0);
+    assert.equal(p.root.visible, false, 'pausing never reveals the hidden piece');
+    edge = Infinity;
+    layer.step(0);
+    assert.equal(p.root.visible, true, 'the stationary paused frame still responds to a fog reveal');
+  } finally { layer.dispose(); }
 });
 
 test('a visible travelling hull wakes one contacted piece, shoves it and re-parks it', async () => {
@@ -234,6 +254,98 @@ test('only sustained travel toward a piece can shove it; a spawn or pass-by cann
   layer.dispose();
 });
 
+// A parked piece only needs a renderable and a position; this mirrors the
+// archive record a real solved hull leaves behind, without a death animation.
+function scrapLayer() {
+  const { layer, scene } = setup();
+  const root = new Mesh(new TetrahedronGeometry(), new MeshBasicMaterial());
+  root.scale.set(2, 2, 2);
+  scene.add(root);
+  layer.parkScrap(root, { x: 100, y: 100 });
+  return { layer, scene, root, rec: layer.parked[0], piece: layer.parked[0].pieces[0] };
+}
+
+// 14 frames of two world units: past the 20-unit spawn/teleport guard without
+// yet reaching the piece's 13-unit contact reach (9 hit radius + 2 half + 2).
+function warmTowardPiece(layer, u) {
+  layer.update(0.01, [u]);
+  for (let i = 0; i < 14; i++) {
+    u.x += 2;
+    layer.update(0.02, [u]);
+  }
+  assert.equal(layer.awakeParts, 0, 'the warm-up must stop short of contact');
+}
+
+test('a fast hull that crosses a parked piece in one coarse frame still shoves it', async () => {
+  const { layer, scene, root, piece } = scrapLayer();
+  const posed = root.position.clone();
+  const u = buildMover({ x: 58, y: 100, speed: 100, hitRadius: 9 });
+  warmTowardPiece(layer, u);
+
+  // LandGame.frame can hand the cosmetic layer 0.2 s at 2x speed (0.1 s cap),
+  // so a 100 unit/s hull covers 20 units between samples: 86 -> 106 crosses 100.
+  u.x += 20;
+  layer.update(0.2, [u]);
+  assert.equal(layer.awakeParts, 1, 'a crossed piece must wake even when the frame ends past it');
+  assert.ok(piece.body, 'the woken piece must get a real render-only body');
+  assert.ok(layer.world.bodies.len() > 0, 'the shove must enter the real Rapier world');
+  assert.ok(scene.children.includes(root), 'waking must keep the same renderable');
+  assert.ok(Math.abs(root.position.x - posed.x) > 1e-3, 'the contact must move the visual');
+  layer.dispose();
+});
+
+test('a whole-frame crossing wakes, but a lateral, reversing or already-passed frame stays quiet', async () => {
+  // A whole 200 ms move from 58 to 106 passes straight through the piece.
+  {
+    const { layer, piece } = scrapLayer();
+    const u = buildMover({ x: 58, y: 100, speed: 100, hitRadius: 9 });
+    layer.update(0.01, [u]);
+    u.x = 106;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 1, 'the finite travelled segment includes the piece');
+    assert.ok(piece.body);
+    layer.dispose();
+  }
+  // A grounded pass-by 14 units off the hull axis stays outside reach.
+  {
+    const { layer } = scrapLayer();
+    const u = buildMover({ x: 58, y: 114, speed: 100, hitRadius: 9 });
+    warmTowardPiece(layer, u);
+    u.x += 20;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 0, 'a lateral pass-by must not wake the piece');
+    assert.ok(empty(layer));
+    layer.dispose();
+  }
+  // Reversing away in one coarse frame is still not travel toward the piece.
+  {
+    const { layer } = scrapLayer();
+    const u = buildMover({ x: 58, y: 100, speed: 100, hitRadius: 9 });
+    warmTowardPiece(layer, u);
+    u.x -= 20;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 0, 'reversing away must not wake the piece');
+    assert.ok(empty(layer));
+    layer.dispose();
+  }
+  // A frame that starts beyond the piece never reaches back along an infinite line.
+  {
+    const { layer } = scrapLayer();
+    const u = buildMover({ x: 112, y: 100, speed: 100, hitRadius: 9 });
+    layer.update(0.01, [u]);
+    for (let i = 0; i < 14; i++) {
+      u.x += 2;
+      layer.update(0.02, [u]);
+    }
+    assert.equal(layer.awakeParts, 0, 'a frame already past the piece has no contact');
+    u.x += 20;
+    layer.update(0.2, [u]);
+    assert.equal(layer.awakeParts, 0, 'the segment must not extend behind its start');
+    assert.ok(empty(layer));
+    layer.dispose();
+  }
+});
+
 test('the archive is bounded and recycles its oldest record first', async () => {
   const { layer, scene } = setup();
   const all = [];
@@ -346,5 +458,151 @@ test('step(dt) remains the no-units entry point for the local battle loop', asyn
   );
   for (let i = 0; i < 10; i++) layer.step(1 / 60);
   assert.ok(wreck.pieces.some((p, i) => p.body.translation().z !== z0[i] || p.root.position.z !== z0[i]));
+  layer.dispose();
+});
+
+test('a wreck bakes its final pose at the deadline even if a piece never sleeps', async () => {
+  const { layer, scene } = setup();
+  const { v, wreck } = spawn(layer);
+  const roots = wreck.pieces.map(p => p.root);
+  // A hull resting on another, or on a contact that keeps jittering, can be at
+  // rest without ever being allowed to sleep. The deadline, not the sleep flag,
+  // has to end its solver work.
+  for (const p of wreck.pieces) p.body.isSleeping = () => false;
+  assert.equal(layer.piecesAsleep(wreck), false);
+
+  const sync = layer.syncPieces.bind(layer);
+  let drawn = null;
+  layer.syncPieces = w => {
+    sync(w);
+    if (w === wreck) drawn = roots.map(snapshot);
+  };
+
+  const deadline = Math.ceil(VEHICLE_WRECK_LIMITS.BAKE_AGE * 60);
+  let frames = 0;
+  while (layer.live.includes(wreck) && frames < deadline + 240) {
+    layer.step(1 / 60);
+    frames++;
+  }
+  assert.equal(layer.live.includes(wreck), false, 'the bake deadline must release the wreck');
+  assert.ok(frames <= deadline + 2, `baked at ${frames} frames, deadline ${deadline}`);
+  assert.ok(frames > deadline - 120, 'the wreck must not be baked while it is still falling');
+  assert.ok(drawn, 'the layer must draw the pose it bakes');
+
+  const rec = layer.parked.at(-1);
+  assert.ok(rec.pieces.every(p => p.body === null), 'every baked piece must release its native body');
+  assert.ok(empty(layer), 'no bodies, joints or ground patches may survive the bake');
+  assert.deepEqual(roots.map(snapshot), drawn, 'the baked pose must be the last drawn pose, unchanged');
+  assert.equal(scene.children.length, roots.length, 'the same visible pieces stay in the scene');
+  assert.equal(v.u.holder.visible, false, 'the authored replacement stays suppressed');
+  assert.equal(layer.replaced.has(v.u), true);
+
+  // Nothing re-solves or re-poses a baked wreck: later frames are render-only.
+  let synced = 0;
+  layer.syncPieces = w => {
+    synced++;
+    sync(w);
+  };
+  const frozen = roots.map(snapshot);
+  for (let i = 0; i < 240; i++) layer.step(1 / 60);
+  assert.equal(synced, 0, 'a baked wreck must not be stepped or re-synced');
+  assert.deepEqual(roots.map(snapshot), frozen);
+  assert.ok(empty(layer));
+  assert.equal(layer.parked.length, 1);
+  layer.dispose();
+});
+
+test('a section still falling past the deadline keeps falling while the baked wreck persists', async () => {
+  const { layer, scene } = setup();
+  const { v, wreck } = spawn(layer);
+  const roots = wreck.pieces.map(p => p.root);
+  const piece = wreck.pieces[0];
+  const deadline = Math.ceil(VEHICLE_WRECK_LIMITS.BAKE_AGE * 60);
+  // Resting contacts that never report sleep keep the wreck live to the deadline.
+  for (const p of wreck.pieces) p.body.isSleeping = () => false;
+  for (let i = 0; i < deadline - 30; i++) layer.step(1 / 60);
+  assert.equal(layer.live.includes(wreck), true, 'the fixture must still be live at 4.5 s');
+
+  // One section is still in the air when the deadline arrives.
+  const above = piece.body.translation().z + 60;
+  piece.body.setTranslation({ x: piece.body.translation().x, y: piece.body.translation().y, z: above }, true);
+  piece.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  piece.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  piece.body.wakeUp();
+
+  for (let i = 0; i < 40; i++) layer.step(1 / 60);
+  assert.equal(layer.live.includes(wreck), true, 'a falling section must keep the wreck in the solver');
+  const z1 = piece.body.translation().z;
+  assert.ok(z1 < above - 1, `the falling section must keep falling, z ${z1.toFixed(2)} of ${above.toFixed(2)}`);
+  assert.ok(roots.every(r => r.parent === scene), 'every visible section must stay drawn while one falls');
+
+  // It lands, and the whole wreck then bakes the pose the player last saw.
+  let frames = 0;
+  while (layer.live.includes(wreck) && frames < 600) {
+    layer.step(1 / 60);
+    frames++;
+  }
+  assert.equal(layer.live.includes(wreck), false, 'the landed wreck must bake');
+  const rec = layer.parked.at(-1);
+  assert.ok(rec.pieces.every(p => p.body === null));
+  assert.ok(empty(layer), 'the baked wreck must leave no solver work behind');
+  assert.ok(roots.every(r => r.parent === scene && r.visible), 'visuals persist after the bake');
+  const landed = piece.root.position.z;
+  assert.ok(Math.abs(landed) < 20, `the landed section must bake where it came to rest, z ${landed.toFixed(2)}`);
+  assert.equal(v.u.holder.visible, false);
+  layer.dispose();
+});
+
+test('a later crater under an archived hull puts every piece back on the rendered surface', async () => {
+  const scene = new Scene();
+  let floor = 0,
+    revision = 0;
+  const layer = new VehicleWrecks(
+    R,
+    scene,
+    () => floor,
+    () => false,
+    () => false,
+    () => revision
+  );
+  const { wreck } = spawn(layer);
+  const rec = parkByPhysics(layer, wreck);
+  assert.ok(rec, 'the hull must be archived first');
+  const clearance = p => p.root.position.z - floor;
+  const before = rec.pieces.map(clearance);
+  assert.ok(
+    before.every(z => z > -0.5 && z < 30),
+    'the archived pose must start on the flat floor'
+  );
+  assert.ok(rec.pieces.every(p => p.body === null));
+
+  // A concealed crater can publish a new revision without moving the drawn
+  // surface. That must not disturb a settled hull.
+  revision++;
+  layer.step(1 / 60);
+  assert.equal(layer.awake.length, 0, 'a revision with the same floor must not wake the hull');
+
+  // A drawn crater drops the rendered surface by four world units under the hull.
+  floor = -4;
+  revision++;
+  layer.step(1 / 60);
+  assert.ok(
+    rec.pieces.some(p => p.body),
+    'a hull above the new crater floor must regain bodies'
+  );
+  for (let i = 0; i < 900 && layer.awake.length; i++) layer.step(1 / 60);
+  assert.equal(layer.awake.length, 0, 'the hull must settle back into the archive');
+  assert.ok(empty(layer), 're-settling must release its bodies and ground patch');
+  const after = rec.pieces.map(clearance);
+  after.forEach((z, i) => {
+    assert.ok(
+      Math.abs(z - before[i]) < 2.5,
+      `piece ${i} must end near its original clearance over the crater: ${before[i].toFixed(2)} -> ${z.toFixed(2)}`
+    );
+  });
+  assert.ok(
+    rec.pieces.every(p => Math.abs(p.root.position.z - floor) < 30),
+    'no piece may stay floating above the crater'
+  );
   layer.dispose();
 });

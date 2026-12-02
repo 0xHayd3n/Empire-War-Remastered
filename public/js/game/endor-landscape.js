@@ -51,7 +51,7 @@ export async function readPack(first, signal, selection=null) {
   const packs=new Map([['endor-terrain',library]]),dirs=new Map([['endor-terrain',dir]]);
   for(const name of new Set(selection?.map(r=>r.pack||'endor-terrain'))){
     if(packs.has(name))continue;
-    if(!['yavin-jungle','yavin-ground','tatooine-ground','hoth-ground','geonosis-ground','naboo-ground','utapau-ground'].includes(name))throw Error('Unreviewed terrain pack');
+    if(!['yavin-jungle','yavin-ground','tatooine-ground','hoth-ground','geonosis-ground','naboo-ground','utapau-ground','dantooine-ground'].includes(name))throw Error('Unreviewed terrain pack');
     const url=new URL('../'+name+'/',dir),res=await fetch(new URL('materials.json',url),{signal});
     if(!res.ok)throw Error('Missing material index: '+name);packs.set(name,await res.json());dirs.set(name,url);
   }

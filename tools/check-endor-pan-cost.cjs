@@ -1,8 +1,8 @@
 // Mounted Endor Ultra. Count real mirror draws and unchanged geometry streams dirtied by a close pan.
-const {chromium}=require('playwright-core'), assert=require('node:assert/strict');
+const { launchBrave }=require('./brave-browser.cjs'), assert=require('node:assert/strict');
 const gl=process.env.LOOK_BACKEND==='webgl';
 (async()=>{
-  const b=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const b=await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const p=await b.newPage({viewport:{width:1080,height:640}}), errors=[];
     p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(/Shader Error|INVALID_OPERATION|GPUValidationError|Error while (?:validating|parsing WGSL)/.test(m.text()))errors.push(m.text().slice(0,600));});

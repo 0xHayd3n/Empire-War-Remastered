@@ -1,4 +1,5 @@
-import { listSaves, getSave } from './savegame.js';
+import { getSave } from './savegame.js';
+import { listSaves, saveCampaignId } from './savearchive.js';
 import { loadCampaignData } from './galaxy.js';
 
 export const saveModes = ['conquest', 'story', 'skirmish', 'instant', 'tutorial'];
@@ -8,13 +9,19 @@ export const isLoadMode = mode =>
 // New sidecars carry the originating mode. Older galactic and invasion saves
 // need their authored campaign definition; never guess from the player's save name.
 const legacy = new Map();
-async function legacyMode(row) {
+export async function legacyMode(row) {
   const key = row.id + '|' + row.saved;
   if (legacy.has(key)) return legacy.get(key);
-  const snap = await getSave(row.id);
+  const mode = await classifySave(await getSave(row.id));
+  legacy.set(key, mode);
+  return mode;
+}
+
+export async function classifySave(snap) {
   if (!snap || snap.multiplayer) return null;
+  if (saveModes.includes(snap.summary?.family)) return snap.summary.family;
   const setup = snap.campaign?.setup?.campaign || snap.setup || {};
-  const campaign = setup.campaignName || (snap.mode === 'galactic' && setup.campaign);
+  const campaign = saveCampaignId(snap);
   let mode = setup.menuFamily;
   if (!saveModes.includes(mode)) {
     if (campaign) {
@@ -32,7 +39,6 @@ async function legacyMode(row) {
                 : null;
     } else mode = setup.instant ? 'instant' : ['land', 'space'].includes(snap.mode) ? 'skirmish' : null;
   }
-  legacy.set(key, mode);
   return mode;
 }
 export async function modeSaves(mode) {

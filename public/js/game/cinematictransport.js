@@ -147,7 +147,17 @@ export class CinematicTransports {
       const dt = Math.max(0, w.time - entry.at);
       entry.at = w.time;
       if (entry.mode === 1 || entry.mode === 3) {
-        if (!entry.anim) continue;
+        if (!entry.anim) {
+          // A transport with no readable LAND/TAKEOFF clip must still finish its
+          // scripted leg: hold for the authored idle window, then leave. Waiting
+          // for an animation that never arrives strands the craft in the battle.
+          if (entry.mode === 3) this.remove(entry);
+          else {
+            entry.mode = 2;
+            entry.until = frame(w) + Math.trunc(entry.request.idle * FPS);
+          }
+          continue;
+        }
         entry.anim.step(dt);
         if ((entry.anim.time * entry.anim.anim.fps) / entry.anim.anim.frames > 0.98) {
           if (entry.mode === 1) {

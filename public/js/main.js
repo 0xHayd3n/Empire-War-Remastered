@@ -19,19 +19,30 @@ import { warnSlowGpu } from './gpucheck.js';
 import './touch.js';
 import * as THREE from 'three';
 import { prepareDetachments } from './game/skirmishdetachments.js';
+import { prepareBattlePortraits } from './game/tactical-portrait.js';
 import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switchLanguage } from './gamedata.js';
 import { findFiles, fetchText, fromInstall, pendingFiles } from './vfs.js';
 import { gfx, storeGfx, pixelRatio, frameCap, menuFrameCap, FrameGate } from './gfx.js';
-import { endorPreview,yavinPreview,tatooinePreview,hothPreview,geonosisPreview,nabooPreview,utapauPreview,landPreview,wreckBattle } from './endor-preview.js';
+import { endorPreview,yavinPreview,tatooinePreview,hothPreview,geonosisPreview,nabooPreview,utapauPreview,dantooinePreview,landPreview,wreckBattle } from './endor-preview.js';
 import { loadMap, loadMapHeader, startEnvironment, skirmishMaps, mapTitle } from './ted.js';
 import { wreckType, stepBoarding } from './game/derelicttactical.js';
 import { hasStationOrder, tickStationOrder, supportHUD } from './game/stationsupport.js';
 import { recoveryHUD } from './game/derelicthud.js';
+import { tendReliefYard, yardType } from './game/relief-operation.js';
+import { arrivalSeat, coopReserve } from './game/coop-arrival.js';
+import { CoopPlan } from './game/coop-battle-plan.js';
+import { commanderStyles } from './game/commander-style.js';
+import { SpaceRelays } from './game/space-relays.js';
+import { FightingRetreatPanel } from './game/fighting-retreat.js';
+import { Holdout, holdoutTypes, readHoldoutRules } from './game/holdout-mission.js';
 import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt } from './model.js';
 import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
+import { loadRoleAtlas } from './game/polishedroleart.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
+import { calibratedOrbit, wantsSpaceLook } from './gpu/renderer-stack.js';
+import { orbitalNeighborhood } from './game/orbit-neighborhood.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, factionArtTypes, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
@@ -39,7 +50,12 @@ import { benchFleet } from './game/benchfleet.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText } from './game/netgame.js';
+import { toggleTacticalPause, showPauseView, mountPauseView } from './game/pauseview.js';
 import { ticker, NetSession } from './net.js';
+import { installDelayedWatch } from './game/delayed-watch.js';
+import { replayDesk } from './game/replay-desk.js';
+import { reclaimSupport, supportReclaim } from './game/support-reclaim.js';
+import { coopUnits } from './game/coop-units.js';
 import { execute } from './game/commands.js';
 import { SkirmishAI } from './game/ai.js';
 import { loadSpaceBrain } from './game/spacebrain.js';
@@ -48,7 +64,17 @@ import { ScriptHost } from './game/scripts.js';
 import { aiFreeStore, aiPlayerType, difficultyAdjustment } from './game/landbrain.js';
 import { UI } from './game/ui.js';
 import { Pointers } from './game/pointers.js';
+import { installInterfaceTips } from './game/interface-tips.js';
 import { expansion } from './edition.js';
+import { spaceShowcaseEnabled } from './game/space-showcase.js';
+import { supportApplies } from './game/tactical-support.js';
+import { readPractice, practiceRange } from './game/practice-range.js';
+import { readWarGame, scenarioFleets, waves } from './game/war-game-rules.js';
+import { SpaceWarGame } from './game/war-game.js';
+import { ShipyardRace } from './game/shipyard-race.js';
+import { shieldbreakerSpace, spaceShieldbreaker, spaceShieldStep } from './game/shieldbreaker.js';
+import { ConvoyRun, CONVOY_TRANSPORT, convoyEligible } from './game/convoy-run.js';
+import { FighterScreenDrill, DRILL_TYPES } from './game/fighter-screen-drill.js';
 import { loadHudAssets } from './game/hud.js';
 import { loadGameFonts } from './fonts.js';
 import { diag } from './diag.js';
@@ -71,7 +97,7 @@ import { LandGame } from './game/landgame.js';
 import { GalacticGame } from './game/galactic.js';
 import { startServiceWorker, assetsAvailable } from './pack.js';
 import { ensureCurrentBuild } from './update.js';
-import { showSplash, hideSplash, showMessage, splashProgress, whileLoading, battleDestination } from './splash.js';
+import { showSplash, hideSplash, showMessage, splashProgress, whileLoading } from './splash.js';
 import { Cinematic } from './game/cinematic.js';
 import { TacticalMovies } from './game/tacticalmovies.js';
 import { loadPrioritySets } from './game/priorities.js';
@@ -81,6 +107,7 @@ import { openLobby as buildLobby } from './game/lobby.js';
 import { openMultiplayer as buildMultiplayer, openPlaylist, mountedRotation } from './game/multiplayer.js';
 import { offerDesktopApp } from './appinvite.js';
 import { BUILD } from './build.js';
+import { openingView } from './game/opening-camera.js';
 import {
   snapshot,
   snapshotNow,
@@ -101,7 +128,7 @@ import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
 import { placeCampaignBattle, campaignIntro } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
-import { openRetreatDialog } from './game/tacticalautoresolve.js';
+import { checkRetreat, openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
 import { showRetreatLine } from './game/retreat.js';
 import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, tacticalCredits } from './game/spacecampaign.js';
@@ -116,6 +143,7 @@ import { tacticalAnnouncement } from './game/tacticalvictory.js';
 import { loadBlackMarket } from './game/blackmarket.js';
 import { giveFreeUpgrades } from './game/planetabilities.js';
 import { stageStart, unstash, setInPlace, toMainMenu } from './game/transit.js';
+import { captureReplay, downloadReplay } from './game/replay.js';
 import { TacticalCinematics } from './game/tacticalcinematics.js';
 import { usesBattleDestruction } from './game/rapier-runtime.js';
 import { wantsRamming } from './game/ram-impacts.js';
@@ -221,7 +249,6 @@ const STAGES = {
   'Loading ships': [0.44, 0.97],
   'Preparing the battle': [0.97, 0.98]
 };
-let stageNow = null;
 
 function mark(stage) {
   const log = (window.loadLog ||= []);
@@ -260,8 +287,8 @@ function progress(text, frac) {
   const screen = activeLoadScreen();
   if (screen) {
     const st = screen.staged && Object.entries(STAGES).find(([k]) => text.startsWith(k));
-    const begun = st && st[0] !== stageNow && frac === 1;
-    if (st) stageNow = st[0];
+    const begun = st && st[0] !== screen.stageNow && frac === 1;
+    if (st) screen.stageNow = st[0];
     if (st) loadProgress(st[1][0] + (st[1][1] - st[1][0]) * (begun ? 0 : (frac ?? 0)));
     else if (!screen.staged && frac !== undefined) loadProgress(frac);
   }
@@ -295,6 +322,7 @@ class Game {
     this.setup = setup;
     this.audio = audio;
     this.paused = false;
+    this.replayTakeoverWaiting = !!setup.replay?.takeover;
     this.speed = setup.net || setup.benchmark || setup.attract ? 1 : tacticalSpeed();
     this.over = false;
     this.last = performance.now();
@@ -302,8 +330,13 @@ class Game {
   }
 
   async start() {
+    $('lobby').classList.add('hidden');
+    const briefing = this.setup.attract ? null : showLoadScreen({ setup: this.setup, land: false, staged: true });
     try {
-      await this.loadBattle();
+      await this.loadBattle(briefing);
+    } catch (error) {
+      briefing?.close();
+      throw error;
     } finally {
       // Until a ready mirror takes ownership, a failed map/renderer start must
       // not leave a speculative worker or its VFS helper alive.
@@ -312,13 +345,18 @@ class Game {
     }
   }
 
-  async loadBattle() {
+  async loadBattle(briefing) {
     await prepareDetachments(this.setup);
+    const warStock = document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock';
+    this.warSpec = readWarGame(this.setup, { stock: warStock, foc: expansion() });
+    if (this.setup.warGame && !this.warSpec) throw Error('This War Game requires its stock Forces of Corruption battlefield and roster.');
+    if (this.warSpec) this.noSave = true;
     const { mapFile, credits, popCap, teamFactions } = this.setup;
-    $('lobby').classList.add('hidden');
-    if (!this.setup.attract) this.finishSplash = showSplash(this.setup.restore ? 'save' : 'space', battleDestination(this.setup));
     progress('Loading map', 0);
-    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    // The shared command bar is independent of the TED and the final seat.
+    const readingMap = loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    void loadHudAssets().catch(() => {});
+    const map = await readingMap;
     stagePlanetSkirmish(map, this.setup);
     ensureMissionPlayers(this.setup, map);
     applySetupLiveries(this.setup);
@@ -326,22 +364,57 @@ class Game {
     audio.useAudioMode('Space');
     this.map = map;
     Game.loading = this;
-    await this.showLoading(map);
+    briefing?.setMap(map);
 
     const query = new URLSearchParams(location.search), warm = !query.has('nowarm');
+    this.convoyRun = !!this.setup.convoyRun && convoyEligible(this.setup, {
+      foc: expansion(), stock: document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock'
+    });
+    this.scoutCounters = !!this.setup.scoutCounters && !this.convoyRun && convoyEligible(this.setup, {
+      foc: expansion(), stock: document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock'
+    });
+    const seat = this.setup.players.find(p => p.human);
+    this.fighterDrill = !!this.setup.fighterDrill && !this.convoyRun && !this.scoutCounters && !!seat &&
+      (seat.skirmishFaction || teamFactions[seat.team])?.toUpperCase() === 'REBEL' && convoyEligible(this.setup, {
+        foc: expansion(), stock: document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock'
+      });
+    const optIn = !this.convoyRun && !this.scoutCounters && !this.fighterDrill && convoyEligible(this.setup, {
+      foc: expansion(), stock: document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock'
+    });
+    this.spaceRelays = optIn && this.setup.spaceRelays === true;
+    this.raceOn = optIn && !this.spaceRelays && this.setup.preBuilt !== false && this.setup.shipyardRace === true;
+    this.practiceConfig = optIn && !this.raceOn && !this.spaceRelays ? readPractice(this.setup) : null;
+    if (this.practiceConfig) this.setup.seed ??= 0x52aa633;
+    this.holdoutRules = optIn && !this.raceOn && !this.practiceConfig && !this.spaceRelays && this.setup.preBuilt !== false ? readHoldoutRules(this.setup.holdout) : null;
+    this.commanderStyle = optIn && !this.raceOn && !this.practiceConfig && !this.spaceRelays && !this.holdoutRules && commanderStyles.slice(1).includes(this.setup.commanderStyle) ? this.setup.commanderStyle : null;
+    const stock = document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock';
+    this.shieldOn = shieldbreakerSpace(this.setup, stock);
+    this.screenOn = stock && this.setup.pointDefense === true && supportApplies(this.setup, stock, 'space');
+    this.doctrineOn = optIn && !this.spaceRelays && !this.raceOn && !this.setup.practiceRange && !this.shieldOn &&
+      this.setup.tacticalDoctrine === true && supportApplies(this.setup,stock,'space');
+    if (this.shieldOn || this.screenOn || this.doctrineOn) this.noSave = true;
+    this.reserveSupport = this.setup.net ? arrivalSeat(this.setup) : null;
+    if (this.convoyRun || this.scoutCounters || this.fighterDrill || this.commanderStyle || this.holdoutRules || this.spaceRelays || this.practiceConfig || this.raceOn || this.reserveSupport !== null) this.noSave = true;
     this.workerMode = this.wantsWorker();
     const Mirror = this.workerMode && (await import('./game/spacemirror.js')).SpaceMirror;
     if (Mirror) this.pendingSim = Mirror.prepare(!query.has('noscripts'));
-    const scriptInputs = !this.workerMode && !query.has('noscripts') && ScriptHost.prepare().catch(() => null);
-    // The command bar shares a base across factions. Read it alongside the map's
-    // models; the actual human player's skin is still chosen after seating.
-    void loadHudAssets().catch(() => {});
+    const scriptInputs = !this.warSpec && !this.workerMode && !query.has('noscripts') && ScriptHost.prepare().catch(() => null);
     const stationType = (f, marker = null) => skirmishStation(f, marker) || (!marker && isDynamic(mapFile) ? dynamicMapStation(f, map) : null);
     const factions = (this.artFactions = [...new Set([...teamFactions, ...this.setup.players.map(p => p.skirmishFaction).filter(Boolean)])]);
     const names = (this.artNames = new Set()),
       seen = (this.artSeen = new Set()),
       later = [];
     const instant = this.setup.instant;
+    if (this.convoyRun) modelsForType(db.type(CONVOY_TRANSPORT), factions, names, seen, null);
+    if (this.fighterDrill) for (const type of DRILL_TYPES) modelsForType(db.type(type), factions, names, seen, null);
+    if (this.practiceConfig) for (const type of this.practiceConfig.ships) modelsForType(db.type(type), factions, names, seen, null);
+    if (this.warSpec) {
+      const roster = scenarioFleets(this.warSpec);
+      if (this.warSpec.kind === 'endurance') roster.push(...waves);
+      for (const type of new Set(roster.flat())) modelsForType(db.type(type), factions, names, seen, null);
+    }
+    if (this.shieldOn) modelsForType(db.type('Calamari_Cruiser'), factions, names, seen, null);
+    if (this.holdoutRules) for (const type of Object.values(holdoutTypes)) modelsForType(db.type(type), factions, names, seen, null);
     if (instant)
       for (const army of instant.armies || [])
         for (const n of army || []) for (const t of shipsOf(db.type(n))) modelsForType(t, factions, names, seen, null);
@@ -352,6 +425,7 @@ class Game {
       for (const n of [
         cb.defender.station,
         ...(cb.recovery ? [wreckType] : []),
+        ...(cb.relief === 'supported' ? [yardType] : []),
         ...(cb.defender.orbital || []).map(o => o.type ?? o),
         ...(cb.planetWeapons || []),
         ...cb.attacker.units.map(u => u.type),
@@ -426,7 +500,7 @@ class Game {
       if (tag)
         tag.textContent +=
           ' | ' +
-          (g ? 'webgpu' + (g.bundles ? '' : ' nobundle') : 'webgl' + (navigator.gpu ? ' (webgpu here)' : '')) +
+          (g ? 'webgpu' + (g.bundles ? '' : ' nobundle') : renderer.renderer.isFiberRenderer ? 'fiber-webgl2' : 'webgl' + (navigator.gpu ? ' (webgpu here)' : '')) +
           (dxtSupported() ? ' dxt' : ' no-dxt') +
           ' | ' +
           (v ? 'v' + v[1] : 'no version');
@@ -470,12 +544,13 @@ class Game {
     diag.preloaded = { types: total - later.length, later: later.length, textureMB: Math.round(textureBytes() / 1048576) };
     this.recording = this.shouldRecord();
     if (this.recording && this.setup.seed === undefined) this.setup.seed = (Math.random() * 4294967296) >>> 0;
-    if (this.setup.net || this.recording) {
+    if (this.setup.net || this.recording || this.practiceConfig || this.warSpec) {
       resetEntityIds();
-      seedSim(this.setup.seed >>> 0);
+      seedSim((this.warSpec?.setup.seed ?? this.setup.seed) >>> 0);
     }
     if (!this.setup.campaign) startUnitNames(this.setup.seed ?? simSeed());
     const world = (this.world = new World({ scene: this.renderer.scene, fx: this.renderer, audio, map }));
+    world.attract = !!this.setup.attract;
     const R = await destructionReady;
     const ram = wantsRamming(this.setup);
     if (ram && !R && (this.setup.replay || this.setup.restore?.battle?.physicsRule)) throw Error('This battle requires the local Rapier simulation rules; it cannot resume with different physics.');
@@ -490,7 +565,7 @@ class Game {
       this.bring(type);
     };
     this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
-    if (!this.workerMode && !query.has('noscripts'))
+    if (!this.warSpec && !this.workerMode && !query.has('noscripts'))
       this.scriptsReady = ScriptHost.create(this, scriptInputs)
         .then(h => {
           this.scripts = h;
@@ -547,6 +622,21 @@ class Game {
     world.onEvent = (kind, data) => this.onEvent(kind, data);
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant;
+    world.scoutCounters = this.scoutCounters === true;
+    world.commanderStyle = this.commanderStyle;
+    world.coopArrival = this.reserveSupport !== null;
+    const stockSupport = supportApplies(this.setup, document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock', 'space');
+    world.carrierRecovery = stockSupport && this.setup.carrierRecovery === true;
+    world.sensorDecoys = stockSupport && this.setup.sensorDecoys === true;
+    world.pointDefense = this.screenOn;
+    world.tacticalDoctrine = this.doctrineOn;
+    world.onScreenIntercept = (e, p) => {
+      if (world.viewerSees(e)) world.fx.ping?.(p.x, p.y, 14);
+    };
+    world.spaceShowcase = spaceShowcaseEnabled(this.setup, {
+      skirmish: world.skirmish,
+      universal: !!document.querySelector('meta[name="swr-universal"], meta[name="swr-universal-playset"]')
+    });
     world.campaign = !!this.setup.campaign;
     world.tacticalRules = setTacticalRules({ campaign: !!this.setup.campaign, skirmish: !!this.setup.campaign?.skirmishRules, corrupted: (this.setup.campaign?.corruption ?? -1) !== -1 });
     await installTacticalBattle(this);
@@ -565,6 +655,21 @@ class Game {
         if (p.id >= 0 && this.setup.campaign.tech?.[p.factionName] !== undefined) p.campaignTech = this.setup.campaign.tech[p.factionName];
     this.placeArgs = [map, teams, stationType];
     this.placeMap(map, teams, stationType);
+    if (this.warSpec) this.warGame = new SpaceWarGame(this, this.warSpec, $('hud'));
+    if (this.shieldOn) this.shieldSpace = spaceShieldbreaker(this);
+    if (world.coopArrival && !this.setup.restore) {
+      const reserve = db.type(coopReserve(human.factionName));
+      if (reserve) human.reinforcements.push(reserve, reserve);
+    }
+    if (this.convoyRun) {
+      world.scenarioVictory = true;
+      this.convoy = new ConvoyRun(this);
+    }
+    if (this.fighterDrill) this.screenDrill = new FighterScreenDrill(this, () => stageStart(this.setup));
+    if (this.holdoutRules) this.holdout = new Holdout(this, this.holdoutRules);
+    if (this.spaceRelays) this.relays = new SpaceRelays(this);
+    if (this.raceOn) this.race = world.shipyardRace = new ShipyardRace(this);
+    if (this.practiceConfig) this.practice = practiceRange(this, this.practiceConfig, () => stageStart(this.setup));
     if (this.setup.instant) {
       this.instant = new InstantBattle(this, this.setup.restore ? new Map() : placeInstantBattle(world, teams, this.setup));
       world.radarAlways = true;
@@ -575,6 +680,7 @@ class Game {
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
+      if (cbk.delayedLaunches === true && !this.setup.net) world.delayedLaunchTeam = teams[cbk.defender.team];
       world.overrunSides = [teams[cbk.attacker.team], teams[cbk.defender.team]];
       this.retreat = this.spaceRetreat(cbk);
       placeCampaignSpecialWeapons(world, map.objects, cbk, faction => {
@@ -636,9 +742,9 @@ class Game {
         : this.setup.attract
           ? await this.attractAIs(world)
           : world.players.filter(p => !p.human && !p.team.mapSide).map(p => new SkirmishAI(world, p, p.difficulty));
-    world.goals = this.workerMode || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
+    world.goals = this.workerMode || this.commanderStyle || world.sensorDecoys || new URLSearchParams(location.search).has('oldai') ? null : new SpaceGoals(world, () => this.ais);
     this.freeStores = [];
-    if (!new URLSearchParams(location.search).has('nofreestore'))
+    if (!this.warSpec && !new URLSearchParams(location.search).has('nofreestore'))
       for (const ai of this.ais) {
         this.freeStores.push(
           aiFreeStore(ai.player.factionName, ai.player.aiPlayerType)
@@ -656,14 +762,44 @@ class Game {
       loadBlobMaterials().catch(() => null), loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e)),
       loadGameFonts(), loadDialogs().catch(() => null)
     ]);
+    if (!this.setup.benchmark && !this.setup.attract && !this.setup.net) {
+      progress('Preparing unit portraits', .95);
+      await prepareBattlePortraits(this);
+    }
     this.losses = new Map();
     this.renderer.setSelectionArt(human.faction);
     this.cine = new Cinematic(this);
     this.menus = new Menus(this);
     this.advisor = new Advisor(this);
     this.ui = new UI(this);
+    this.replayDesk = replayDesk(this, $('hud'));
+    this.holdout?.mount($('hud'));
+    this.relays?.mount($('hud'));
+    this.race?.mount($('hud'));
+    if (this.shieldSpace) $('hud').append(this.shieldSpace.node);
+    if (this.retreat?.a.partial?.(this.human)) this.fightingRetreat = new FightingRetreatPanel(this, $('hud'));
+    if (world.coopArrival) {
+      const node = (this.coopHud = document.createElement('div'));
+      node.className = 'convoy-run-readout';
+      node.textContent = this.setup.net.me === this.reserveSupport
+        ? 'Support · Deploy reserves. Select a friendly ship first to set its guard order.'
+        : 'Fleet commander · Command ships in the field. Your partner deploys the reserves.';
+      $('hud').append(node);
+      this.coopPlan = new CoopPlan(this, node);
+      if (this.setup.net.me === this.reserveSupport) supportReclaim(this, node);
+      this.coopUnits = coopUnits(this, node);
+      this.coopUnits(0);
+    }
     if (this.campaignBook?.support) this.stationSupportHud = supportHUD(this, $('hud'));
+    if (this.setup.campaign?.delayedLaunches) this.message('Surface raid · enemy carrier and station launches delayed until 0:20', 'good');
     if (this.campaignBook?.boarding) this.recoveryHud = recoveryHUD(this, $('hud'));
+    const relief = this.setup.campaign?.relief;
+    if (relief) {
+      const hud = (this.reliefHud = document.createElement('div'));
+      hud.className = 'convoy-run-readout';
+      hud.textContent = relief === 'sullust' ? 'Relief Line I · win to secure a repair yard' : relief === 'supported' ? 'Relief Line II · repair at the friendly shipyard near entry' : 'Relief Line II · repair support unavailable';
+      $('hud').append(hud);
+    }
     if (this.hudAssets) this.superweaponHUD = new TacticalSuperweaponHUD(this, this.hudAssets);
     if (this.ui.bar && this.superweaponHUD) this.ui.bar.covers = [{ node: this.superweaponHUD.button, build: false }];
 
@@ -703,6 +839,27 @@ class Game {
         rig.y = a.y;
       }
     }
+    // Open looking from the player's own start toward the enemy side, so the
+    // battlefield interior is ahead instead of whatever the authored yaw shows.
+    // This is the starting heading only: a restored view, a kept view or the
+    // player's own turn after the battle starts all replace it.
+    if (!this.setup.restore) {
+      const anchors = [];
+      for (const t of world.teams) {
+        if (t === human.team || t.mapSide || !t.players.some(p => p.id >= 0)) continue;
+        if (t.station && !t.station.dead) anchors.push({ x: t.station.x, y: t.station.y });
+        anchors.push(...t.spawnPoints);
+        const fleet = this.instant?.fleets.get(t);
+        if (fleet) anchors.push(fleet.center);
+      }
+      const yaw = openingView(
+        rig,
+        anchors,
+        { x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2 },
+        this.ui?.bar?.root?.hasAttribute('data-diamond-radar') === true
+      );
+      if (yaw !== null && yaw !== undefined) rig.yaw = yaw;
+    }
     rig.home = { x: rig.x, y: rig.y, dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch, fovH: rig.fovH };
     if (loaded) restoreView(this, this.setup.restore, loaded.refs);
     if (this.setup.keepView) Object.assign(rig, this.setup.keepView);
@@ -730,6 +887,10 @@ class Game {
         this.probeStart = P.battleSnapshot(this);
         window.spaceProbe = steps => P.spaceProbe(this, steps);
       });
+    if (this.renderer.renderer.isFiberRenderer && wantsSpaceLook(this.setup)) {
+      await this.renderer.prepareFiberOrbit(calibratedOrbit(this.setup, { foc: expansion(), stock }),
+        () => orbitalNeighborhood(this.setup, map, db.types.values(), type => db.t(type.str('Text_ID'))));
+    }
     if (warm) await this.warmFrames().catch(e => console.warn('warm frames', e));
     await this.scriptsReady;
     const savedScripts = this.scripts && this.setup.restore?.battle?.scripts;
@@ -757,7 +918,8 @@ class Game {
       this.pendingSim = null;
     }
     if (this.setup.net) await this.prepareLockstep();
-    this.finishSplash?.();
+    if (this.lock?.host && this.world.skirmish && this.world.fog && this.setup.ladder !== 'ranked' && !this.setup.net.rankedFinish && !this.setup.net.spectators?.length)
+      this.delayedWatch = installDelayedWatch(this, this.coopHud || $('hud'));
     if (this.setup.replay) this.message('Replaying a recorded battle. It pauses at the moment the bug report was made.', 'good');
     $('loading').classList.add('hidden');
     $('hud').classList.remove('hidden');
@@ -768,7 +930,24 @@ class Game {
         this.message(`${loaded.missing.length} saved item(s) no longer exist in the game data and were left out`, 'bad');
     } else if (this.setup.attract) this.startAttract();
     else if (this.observer) this.message(`${db.t(map.textId) || map.planet} — you are spectating this battle`, 'good');
-    else if (this.world.skirmish) this.message(`${db.t(map.textId) || map.planet} — destroy the enemy space station`);
+    else if (this.convoy) {
+      this.convoy.mount($('hud'));
+      this.message('Convoy Run · Follow the extraction marker. Saving is disabled for this scenario.');
+    } else if (this.warGame) {
+      const i = this.warGame.players.indexOf(this.human);
+      this.ui.select(this.warGame.fleets[i]);
+      Object.assign(this.renderer.rig, this.warGame.homes[i]);
+    } else if (this.practice) {
+      $('hud').append(this.practice.node);
+      this.ui.select(this.practice.units.filter(u => u && u.player === this.human));
+      this.renderer.rig.x = 0;
+      this.renderer.rig.y = 1100;
+    } else if (this.screenDrill) {
+      this.screenDrill.mount($('hud'));
+      this.ui.select(this.screenDrill.escorts);
+      this.renderer.rig.x = -250;
+      this.renderer.rig.y = 1150;
+    } else if (this.world.skirmish) this.message(`${db.t(map.textId) || map.planet} — destroy the enemy space station`);
     else if (this.instant) {
       this.message(`${db.t(map.textId) || map.planet} — the last fleet standing wins`);
       this.instant.intro();
@@ -785,6 +964,7 @@ class Game {
       time: +this.world.time.toFixed(0)
     }));
     Game.loading = null;
+    mountPauseView(this);
     this.frame(this.last);
     await this.endLoading();
   }
@@ -803,6 +983,7 @@ class Game {
   }
 
   dispose(keep = false) {
+    this.pauseView?.close();
     this.world?.weaponCasts?.dispose();
     this.modeSuspended = true;
     this.over = true;
@@ -815,8 +996,22 @@ class Game {
     this.cine?.stop();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.recoveryHud?.dispose();
+    this.reliefHud?.remove();
+    this.coopHud?.remove();
+    this.fightingRetreat?.destroy();
     this.stationSupportHud?.dispose();
     this.ui?.destroy();
+    this.portraitPrep?.dispose();
+    this.convoy?.destroy();
+    this.screenDrill?.destroy();
+    this.holdout?.destroy();
+    this.warGame?.destroy();
+    this.delayedWatch?.destroy();
+    this.replayDesk?.destroy();
+    this.relays?.destroy();
+    this.race?.node?.remove();
+    this.shieldSpace?.node.remove();
+    this.replayTakeoverPanel?.remove();
     this.spectatorView?.destroy();
     this.spectatorView = null;
     this.reportView?.destroy();
@@ -1455,6 +1650,7 @@ class Game {
   }
 
   onEvent(kind, d) {
+    if (kind === 'spaceShowcase') return this.ui?.showcase?.push(d);
     if (kind === 'scriptHighlight') return this.scriptEffect(kind, d);
     if (kind === 'upgrade' && this.setup.campaign && d.type?.behaviors?.().has('DUMMY_UPGRADE') && d.player?.factionName)
       (this.builtUpgrades ||= []).push({ type: d.type.name, owner: d.player.factionName });
@@ -1477,9 +1673,10 @@ class Game {
       else if (kind === 'died') this.noteDeath(d.entity);
       return;
     }
-    if (kind === 'reinforcementReady' && d.player === me)
-      this.message(`${db.t(d.type.str('Text_ID')) || d.type.name} ready — drag it from Reinforcements onto the map`, 'good');
-    else if (kind === 'built' && d.player === me && !d.replaced && d.entity?.isStructure) this.message(`${d.entity.name} ready`, 'good');
+    if (kind === 'reinforcementReady' && d.player === me) {
+      this.ui?.bar?.noteProductionReady(d.type);
+      this.message(`${db.t(d.type.str('Text_ID')) || d.type.name} ready — call it in from Reinforcements`, 'good');
+    } else if (kind === 'built' && d.player === me && !d.replaced && d.entity?.isStructure) this.message(`${d.entity.name} ready`, 'good');
     else if (kind === 'upgrade' && d.player === me) this.message(`${db.t(d.type.str('Text_ID'))} complete`, 'good');
     else if (kind === 'overrun' && me && d.team === me.team) this.audio.play(me.faction?.str('SFXEvent_HUD_Tactical_Victory_Near'));
     else if (kind === 'stationLevelLost' && me) {
@@ -1532,15 +1729,18 @@ class Game {
     if (this.mirror) {
       const retreat = () => this.command({ c: 'retreat' });
       if (this.retreatingHere || !this.setup.campaign.autoResolve?.allowed) retreat();
-      else openRetreatDialog({ retreat, autoResolve: () => this.autoResolveNow() });
+      else openRetreatDialog(this, { retreat, autoResolve: () => this.autoResolveNow() });
       return;
     }
     if (this.retreat.active?.player === this.human) {
       this.retreat.cancel();
       return;
     }
-    const retreat = () => this.retreat.request(this.human);
-    if (this.setup.campaign.autoResolve?.allowed) openRetreatDialog({ retreat, autoResolve: () => this.autoResolveNow() });
+    if (!checkRetreat(this, this.retreat, this.human)) return;
+    const retreat = () => {
+      if (this.canRetreat() && checkRetreat(this, this.retreat, this.human)) this.retreat.request(this.human);
+    };
+    if (this.setup.campaign.autoResolve?.allowed) openRetreatDialog(this, { retreat, autoResolve: () => this.autoResolveNow() });
     else retreat();
   }
   spaceRetreat(cb) {
@@ -1616,12 +1816,7 @@ class Game {
       this.command({ c: 'autoresolve' });
       return;
     }
-    const code = this.retreat.canRetreat(this.human);
-    if (code) {
-      const sfx = this.retreat.refusal(this.human, code);
-      if (sfx) this.audio.play(sfx);
-      return;
-    }
+    if (!checkRetreat(this, this.retreat, this.human)) return;
     if (this.paused) this.togglePause();
     autoResolveBattle(this, this.human);
   }
@@ -1746,6 +1941,9 @@ class Game {
     }
     this.ui?.refresh?.();
   }
+  storyObjectivesChanged(objectives) {
+    if (this.tacticalStory) this.tacticalStory.objectiveView = objectives;
+  }
   storyGoalsChanged(goals) {
     const view = this.tacticalStory;
     if (!view) return;
@@ -1829,6 +2027,7 @@ class Game {
       Built ${s.built} · Destroyed ${s.killed} · Lost ${s.lost}</p>`;
     $('resumeBtn').textContent = 'Keep watching';
     if (!this.victoryNotified) this.tacticalVictoryNotice(winner);
+    if (this.warGame) return;
     setTimeout(
       () =>
         this.showSummary(won).then(shown => {
@@ -1853,8 +2052,8 @@ class Game {
     return showSummary(this, won, this.human.team);
   }
 
-  message(text, cls, color, life) {
-    battleMessage($('messages'), text, cls, color, life);
+  message(text, cls, color, life, speaker) {
+    battleMessage($('messages'), text, cls, color, life, speaker);
   }
 
   resumeModeMusic() {
@@ -1907,9 +2106,9 @@ class Game {
     }
   }
 
-  togglePause() {
-    if (this.lock) this.lock.togglePause();
-    else this.paused = !this.paused;
+  togglePause(manual = true) {
+    toggleTacticalPause(this,manual);
+    if (!this.paused) this.ui?.tacticalPlan?.commit();
   }
   setEnvironmentIndex(n) {
     const envs = this.map?.environments || [];
@@ -1926,13 +2125,18 @@ class Game {
   }
 
   command(cmd) {
-    if (this.observer) return null;
+    if (this.observer || this.replayTakeoverWaiting || this.setup.replay?.review) return null;
     if (this.spectator) {
       this.message('You are watching this battle.', 'bad');
       return null;
     }
+    if (this.ui?.tacticalPlan?.capture(cmd)) return null;
     if (this.lock) {
-      this.lock.command(cmd);
+      if (this.lock.command(cmd) === false) {
+        const why = this.setup.net.me === this.reserveSupport ? 'Only Support’s assigned units can take this field order' : 'Support owns this order in the current assignment';
+        this.message(why, 'bad');
+        return { why };
+      }
       return null;
     }
     if (this.mirror) {
@@ -1967,18 +2171,28 @@ class Game {
 
   commandResult(cmd, r) {
     if (r.why) {
-      if (cmd.c === 'build' || cmd.c === 'ability' || cmd.c === 'reinforce' || cmd.c === 'special') {
-        this.message(r.why, 'bad');
+      if (cmd.c === 'retreat' || cmd.c === 'autoresolve') this.message(r.why, 'bad');
+      if (cmd.c === 'build' || cmd.c === 'ability' || cmd.c === 'reinforce' || cmd.c === 'special' || cmd.c === 'withdraw') {
+        const hand = this.ui?.placing;
+        if (cmd.c === 'reinforce' && hand && this.ui.commandFeedback) this.ui.commandFeedback.reject('drop', r.why, { x: hand.x, y: hand.y });
+        else this.message(r.why, 'bad');
         this.audio.play('GUI_Bad_Sound');
       }
       if (cmd.c === 'build' && /population cap/i.test(r.why)) this.audio.play(this.human.faction.str('SFXEvent_Tactical_Pop_Cap_Reached'));
     }
   }
 
+  beaconAvailable() {
+    return !!this.lock && !!beaconType(this.human?.faction);
+  }
+
+  teamPingAvailable() {
+    return !!this.setup.net && this.beaconAvailable();
+  }
+
   beaconReady() {
-    const me = this.human,
-      w = this.world;
-    return !!this.lock && !!me && !!beaconType(me.faction) && (!w.beacons || w.beacons.ready(me, w.time));
+    const w = this.world;
+    return this.beaconAvailable() && (!w.beacons || w.beacons.ready(this.human, w.time));
   }
 
   async openChat() {
@@ -2084,6 +2298,7 @@ class Game {
     ]);
     this.speed = 1;
     this.lock = new Lockstep(this, this.setup.net);
+    this.lock.onPause = on => showPauseView(this,on);
     progress('Waiting for the other players', 1);
     await this.lock.ready();
     if (window.autofireDefault) this.command({ c: 'autofire', on: true });
@@ -2093,8 +2308,8 @@ class Game {
     return (
       (this.setup.spaceWorker !== undefined ? !!this.setup.spaceWorker : !new URLSearchParams(location.search).has('nospaceworker')) &&
       // These Universal battle setups have page-owned reserve tickets, boarding, or authored deployment.
-      !this.setup.campaign?.galaxy?.universalPath && !this.setup.campaign?.vesselBattle &&
-      !this.setup.campaign?.stationSupport && !this.setup.campaign?.recovery &&
+      !this.warSpec && !this.convoyRun && !this.scoutCounters && !this.fighterDrill && !this.raceOn && !this.practiceConfig && !this.holdoutRules && !this.spaceRelays && !this.commanderStyle && !this.setup.campaign?.galaxy?.universalPath && !this.setup.campaign?.vesselBattle &&
+      !this.shieldOn && !this.screenOn && !this.doctrineOn && !this.setup.carrierRecovery && !this.setup.sensorDecoys && !this.setup.campaign?.stationSupport && !this.setup.campaign?.recovery &&
       !(!this.setup.campaign && authoredBattle(this.setup) && !this.setup.instant) &&
       (!this.setup.campaign || this.conquestOnBattleThread()) &&
       !this.setup.attract
@@ -2123,6 +2338,17 @@ class Game {
 
   replayFinished(result) {
     this.paused = true;
+    this.replayReceipt = result;
+    this.replayDesk?.finished(result);
+    const focus = this.setup.replay?.focus;
+    if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.y) && result.drift === null) {
+      const rig = this.renderer.rig;
+      rig.x = focus.x;
+      rig.y = focus.y;
+      rig.clamp();
+      this.ui.following = null;
+    }
+    if (this.replayTakeoverWaiting) this.showTakeover(result);
     const checks = result.checked ? ` ${result.checked} checkpoint${result.checked === 1 ? '' : 's'} compared` : '';
     if (result.drift === null)
       this.message(`Replay reached the reported moment and is paused.${checks ? checks + ', all matched the recording.' : ''}`, 'good');
@@ -2133,15 +2359,43 @@ class Game {
       );
   }
 
+  showTakeover(result) {
+    const node = (this.replayTakeoverPanel = document.createElement('div'));
+    node.className = 'replay-takeover';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    node.append(status);
+    $('hud').append(node);
+    if (result.drift !== null || this.over) {
+      status.textContent = 'Takeover unavailable: the replay drifted or the battle already ended.';
+      return;
+    }
+    status.textContent = 'Replay paused before the event. Take command to try a new branch.';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = 'Take command';
+    go.onclick = () => {
+      if (!this.replayTakeoverWaiting || this.over) return;
+      this.replayTakeoverWaiting = false;
+      this.paused = false;
+      status.textContent = 'You command this branch.';
+      go.textContent = 'Download branch replay';
+      go.onclick = async () => {
+        go.disabled = true;
+        try {
+          const replay = await captureReplay(this);
+          if (!replay) throw Error('Recording unavailable');
+          downloadReplay(replay, 'battle-branch');
+        } catch { status.textContent = 'Could not download the branch. Try again.'; }
+        finally { go.disabled = false; }
+      };
+    };
+    node.append(go);
+  }
+
   setLanguage(language) {
     return switchLanguage(language);
   }
-  async showLoading(map) {
-    if (this.setup.attract) return;
-    showLoadScreen({ setup: this.setup, map, land: false, staged: true });
-    this.finishSplash?.();
-  }
-
   async endLoading() {
     window.loadLog?.push([Math.round(performance.now()), 'Loaded', diag.preloaded]);
     const direct = this.setup.benchmark || this.setup.restore || this.setup.direct || this.setup.net;
@@ -2332,6 +2586,7 @@ class Game {
   }
 
   frame(now) {
+    this.pauseView?.sync();
     if (this.modeSuspended) return;
     requestAnimationFrame(this.frame);
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
@@ -2362,6 +2617,23 @@ class Game {
           if (this.advisor) this.advisor.update(TICK);
           this.campaignVictoryStep();
           this.instant?.step(TICK);
+          if (!this.over) {
+            if (this.reliefHud && this.setup.campaign.relief === 'supported') {
+              const yard = this.campaignBook.reliefYard;
+              tendReliefYard(w, yard, TICK);
+              if (!yard || yard.dead) {
+                const lost = 'Relief Line II · repair shipyard unavailable';
+                if (this.reliefHud.textContent !== lost) this.reliefHud.textContent = lost;
+              }
+            }
+            this.convoy?.step();
+            this.screenDrill?.step();
+            this.holdout?.step();
+            this.relays?.step();
+            this.race?.step();
+            this.warGame?.step();
+            if (this.shieldSpace && !this.over) spaceShieldStep(this);
+          }
           this.retreat?.step(TICK);
           this.stepCinematicJumps(TICK);
           diag.lap('ai');
@@ -2391,6 +2663,7 @@ class Game {
     this.linkedPresentation?.update(real, !!this.menus?.open);
     this.linkedPresentation?.paint();
     this.ui.update(real);
+    this.fightingRetreat?.update();
     this.superweaponHUD?.update(real);
     diag.lap('hud');
     const rig = this.renderer.rig;
@@ -2422,12 +2695,14 @@ class Game {
       audio.setLoops(em);
     }
     diag.lap('sound');
+    this.renderer.sampleBattleBudget(real, this.world, !this.setup.attract && !this.paused && !cine.on && !this.warming);
     this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.ui.drawOverlay(g));
     diag.end();
   }
 }
 
 async function boot() {
+  installInterfaceTips();
   // The ordinary Universal title mount can read its atlas while the game DB and
   // interface load. Never compete with a ticketed campaign, save, or tactical boot.
   const universalHost = document.querySelector('meta[name="swr-universal"]')?.content;
@@ -2460,11 +2735,11 @@ async function boot() {
     $('needData').classList.remove('hidden');
     return;
   }
+  new Pointers(document.documentElement).set('POINTER_NORMAL');
   try {
     await loadGameData(progress, { universalProfile: universalHost ? profileId || 'stock' : undefined });
-    new Pointers(document.documentElement).set('POINTER_NORMAL');
     progress('Loading interface', 1);
-    await loadIcons();
+    await Promise.all([loadIcons(), loadRoleAtlas()]);
   } catch (e) {
     showMessage('Failed to load game data: ' + e.message);
     console.error(e);
@@ -2667,14 +2942,14 @@ async function boot() {
   };
   renderPlayers();
 
-  const startFromSave = snap => {
+  const startFromSave = (snap, report = alert) => {
     const why = validate(snap);
     if (why) {
-      alert(why);
+      report(why);
       return;
     }
     if (!snap.campaign && snap.mode !== 'galactic' && !anyMap(snap.setup.mapFile) && !authoredBattle({...snap.setup,mode:snap.mode})) {
-      alert('This save is on a map that is not in your game data.');
+      report('This save is on a map that is not in your game data.');
       return;
     }
     audio.unlock();
@@ -2941,15 +3216,20 @@ async function boot() {
   }
   {
     const box = $('optAllUnitIcons');
-    let on = false;
+    let saved;
     try {
-      on = localStorage.getItem('swr-alluniticons') === '1';
+      saved = localStorage.getItem('swr-alluniticons');
     } catch {}
-    box.checked = on;
-    window.showAllUnitIcons = on;
-    box.parentElement.title = 'Every unit carries its icon over it, not only squadrons and heroes.';
+    const sync = () => {
+      box.checked = (window.game?.landBattle ? window.showAllLandUnitIcons : window.showAllUnitIcons);
+    };
+    window.showAllUnitIcons = saved === '1';
+    window.showAllLandUnitIcons = saved !== '0';
+    sync();
+    box.addEventListener('focus', sync);
+    box.parentElement.title = 'Every visible unit or group carries its icon, not only heroes and space squadrons.';
     box.onchange = () => {
-      window.showAllUnitIcons = box.checked;
+      window.showAllUnitIcons = window.showAllLandUnitIcons = box.checked;
       try {
         localStorage.setItem('swr-alluniticons', box.checked ? '1' : '0');
       } catch {}
@@ -3326,6 +3606,7 @@ async function boot() {
     instant,
     multiplayer,
     load: loadSave,
+    restoreCheckpoint: startFromSave,
     start: setup => {
       leaveFor(setup.mode);
       launch(setup);
@@ -3335,7 +3616,7 @@ async function boot() {
   if (universalHost && topFrame()) {
     const { universalModeNavigation } = await import('./game/universalmodes.js');
     addEventListener('swr-save-list-changed', () => recentCampaign().catch(() => {}));
-    universal = exits.universal = universalModeNavigation({current:profileId || 'stock', host:universalHost, setup:async (mode,back,profiles) => {
+    universal = exits.universal = universalModeNavigation({current:profileId || 'stock', host:universalHost, setup:async (mode,back,profiles,presentation) => {
       if (mode === 'skirmish') return lobby(back, profiles);
       if (mode === 'instant') return instant(back, profiles);
       if (isLoadMode(mode)) {
@@ -3353,13 +3634,16 @@ async function boot() {
         return openMainCampaignMenu({start, cancel: back, audio, profiles});
       }
       const { openUniversalCampaign } = await import('./game/universalcampaign.js');
-      return openUniversalCampaign({ profileId, host: universalHost, back, start });
+      return openUniversalCampaign({ profileId, host: universalHost, back, start, survey: presentation?.survey });
     }});
   }
   const mainMenu = async () => {
     const entryMode = params.get('universal-mode');
-    const deskEntry = universal && (entryMode === 'profile-play' ? 'play' : entryMode === 'customize' ? 'customize' : entryMode === 'campaigns' ? 'home' : null);
-    if (universal && profileId && window.parent !== window && !deskEntry) { universal.home(); return; }
+    const deskEntry = universal && (entryMode === 'profile-play' ? 'play' : entryMode === 'customize' ? 'customize' : ['campaigns', 'recent-save'].includes(entryMode) ? 'home' : null);
+    if (universal && profileId && window.parent !== window && !deskEntry && !(params.get('universal-home') === 'patrol-home' && !entryMode)) {
+      universal.home();
+      return;
+    }
     if (!params.has('nomenu')) {
       const previews = earlyPreviews;
       earlyPreviews = null;
@@ -3369,8 +3653,18 @@ async function boot() {
       });
       if (front) {
         if (deskEntry) {
-          params.delete('universal-mode'); history.replaceState(null, '', location.pathname);
-          if(entryMode==='campaigns') await front.chooseCampaign();
+          const token = params.get('campaign-save-token');
+          params.delete('universal-mode');
+          params.delete('campaign-save-token');
+          history.replaceState(null, '', location.pathname + (entryMode === 'recent-save' && params.size ? '?' + params : ''));
+          if (entryMode === 'recent-save') {
+            try {
+              const { claimRecentCampaign } = await import('./game/recentcampaigns.js');
+              const row = await claimRecentCampaign(token);
+              if (row) await front.loadRecentCampaign(row);
+              else front.message('This continuation request is no longer available.');
+            } catch { front.message('Could not open the selected checkpoint.'); }
+          } else if(entryMode==='campaigns') await front.chooseCampaign();
           else if(front.title) front.title.show(deskEntry,'TITLE_BACK');
           else if(deskEntry==='customize') front.message('This mod uses its native title menu. Fleet presets are available in the standard menu.');
         } else if (universal && params.get('universal-mode') === 'modes') {
@@ -3419,7 +3713,7 @@ async function boot() {
     menu: () =>
       setTimeout(() => {
         endGame('menu');
-        history.replaceState(null, '', location.pathname);
+        history.replaceState(null, '', location.pathname + (params.get('universal-home') === 'patrol-home' ? '?universal-home=patrol-home' : ''));
         showSplash('menu');
         mainMenu().catch(e => showMessage('Could not open the main menu: ' + e.message));
       }),
@@ -3444,13 +3738,13 @@ async function boot() {
   }
   if (topFrame()) watchForResume(() => window.game);
   if(universal && (endorPreview||landPreview||wreckBattle)){
-    const planet=yavinPreview?'Yavin':tatooinePreview||wreckBattle?'Tatooine':hothPreview?'Hoth':geonosisPreview?'Geonosis':nabooPreview?'Naboo':utapauPreview?'Utapau':'Endor';
+    const planet=yavinPreview?'Yavin':tatooinePreview||wreckBattle?'Tatooine':hothPreview?'Hoth':geonosisPreview?'Geonosis':nabooPreview?'Naboo':utapauPreview?'Utapau':dantooinePreview?'Dantooine':'Endor';
     const mapFile=landMaps.find(m=>m.toUpperCase()===`_MP_LAND_${planet.toUpperCase()}.TED`);
     const {groundForces}=await import('./game/planetbattle.js');
     const mixed = ['combined','offensive'].includes(wreckBattle) && (await import('./game/combined-arms.js')).combinedArmies(wreckBattle === 'offensive');
     const sides=[named('Empire'),named('Rebel')];
     if(!mapFile||sides.some(s=>!s||!groundForces(s).length)){hideSplash();showMessage('Stock '+planet+' is unavailable in this installation.');return;}
-    hideSplash();await launch({mode:'land',type:'instant',mapFile,...(endorPreview==='ultra' && params.get('endor-forecast')==='showers'?{endorShowers:true}:{}),planetBattle:{id:planet,authored:false},credits:0,popCap:0,fog:false,preBuilt:false,teamFactions:sides,
+    hideSplash();await launch({mode:'land',type:'instant',mapFile,...(dantooinePreview ? { dantooineSky: params.get('dantooine-sky') ?? 'Sunrise_Clear' } : {}),...(endorPreview==='ultra' && params.get('endor-forecast')==='showers'?{endorShowers:true}:{}),planetBattle:{id:planet,authored:false},credits:0,popCap:0,fog:false,preBuilt:false,teamFactions:sides,
       players:[{human:true,team:0,auto:true,color:SLOT_COLORS[0]},{human:false,team:1,auto:true,difficulty:'medium',color:SLOT_COLORS[1]}],
       instant: { domain: 'land', groundArmies: mixed || (wreckBattle === 'infantry' ? [Array(3).fill('Stormtrooper'), Array(3).fill('Rebel_Trooper')]
         : wreckBattle === 'armor' ? [Array(3).fill('AT_ST_Walker'), Array(3).fill('T2B_Tank')] : sides.map(groundForces)),
@@ -3483,6 +3777,12 @@ async function boot() {
       startFromSave(snap);
       return;
     }
+  }
+  if (params.has('reclaim-support')) {
+    showSplash('network', 'Reclaiming the Support seat');
+    try { await reclaimSupport(launch, relaunch); }
+    catch (error) { hideSplash(); showMessage(error.message); }
+    return;
   }
   if (params.has('mpjoin')) {
     showSplash('network', 'Joining multiplayer session');
@@ -3559,9 +3859,9 @@ async function boot() {
   await mainMenu();
 }
 
-async function startFrontEnd({ lobby, instant, multiplayer, playlist, mapRotation, load, start, universal }, previews) {
+async function startFrontEnd({ lobby, instant, multiplayer, playlist, mapRotation, load, restoreCheckpoint, start, universal }, previews) {
   const front = (window.game = new FrontEnd(audio, {
-    universal, load,
+    universal, load, restoreCheckpoint,
     skirmish: cancel => lobby(cancel),
     instant: cancel => instant(cancel),
     multiplayer, playlist, mapRotation,

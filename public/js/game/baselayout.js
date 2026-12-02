@@ -5,7 +5,6 @@ import { loadTextureCanvas } from '../dds.js';
 import { loadMapLayoutHeader } from '../ted.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
-import { drawMesh } from './hud.js';
 import { displayIncome, intelligence, stepVisibility, VIS } from './galacticfog.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 import {
@@ -294,6 +293,7 @@ export class BaseLayout extends NativePanel {
 
   paint() {
     if (!this.overlayCanvas) return;
+    this.layoutArt.begin(()=>this.paint());
     const b = this.bounds,
       k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.sqrt(12e6 / (b.w * b.h)));
     for (const [cv, data, images, additive] of [
@@ -320,7 +320,7 @@ export class BaseLayout extends NativePanel {
       const ctx = cv.getContext('2d');
       for (const [n, mesh] of meshes) {
         const img = images.get(n);
-        if (img) drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+        if (img) this.layoutArt.draw(ctx,(data===this?'':'overlay:')+n,img,mesh,k);
       }
     }
     const origin = this.origins.get('MAP_WINDOW'),

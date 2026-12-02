@@ -1,12 +1,12 @@
 // Isolated profile; actual mounted battle, ordinary World.damage and facing order. No mounted art is exported to the repo.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
   assert = require('node:assert/strict');
 const gl = process.env.LOOK_BACKEND === 'webgl';
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       errors = [];

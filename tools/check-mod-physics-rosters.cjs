@@ -1,10 +1,10 @@
 // Catalog contract check, NOT a claim to render every ALO. Load each installed Universal
 // profile's own XML. Deliberately give its model-bearing definitions blank art and full
 // breakup slots, so success cannot depend on a known mesh, name, or idle capacity.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome' });
+  const b = await launchBrave();
   try {
     const p = await b.newPage(),
       f = p.frameLocator('#game'),

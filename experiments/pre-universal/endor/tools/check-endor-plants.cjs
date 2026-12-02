@@ -18,8 +18,7 @@ const ART = path.join(ROOT, 'public/art/endor-plants');
 const OUT = process.env.ENDOR_PLANTS_EVIDENCE || path.join(os.tmpdir(), 'endor-plants-evidence');
 const URL_GAME = process.env.ENDOR_PLANTS_URL || 'http://127.0.0.1:8590/';
 const BACKEND = (process.env.LOOK_BACKEND || 'webgpu').toLowerCase();
-const PW = process.env.PLAYWRIGHT_CORE || 'C:/Coding/Ebez/node_modules/playwright-core';
-const { chromium } = require(PW);
+const { launchBrave } = require('../../../../tools/brave-browser.cjs');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -41,7 +40,7 @@ async function diff(a, b) {
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const errors = [];
   let page;
   try {

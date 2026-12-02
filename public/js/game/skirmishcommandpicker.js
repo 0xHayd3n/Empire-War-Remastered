@@ -1,4 +1,5 @@
 import { factionColor } from './commandcolor.js';
+import { defectorPennant } from './commandmarkdesigns.js';
 import { element } from './operationsetup.js';
 // A standard is a UI marker. Explicit shared insignia never imply a shared army.
 const standards = {
@@ -61,9 +62,17 @@ export function commandMark(p, id, mask = false) {
     return svg;
   }
   title.textContent = (p?.commanders?.[id]?.displayFaction || p?.facts?.[id]?.label || family) + ' · Universal marker (no verified pack emblem)';
-  path.setAttribute('stroke', ink);
-  path.setAttribute('fill', 'none');
-  path.setAttribute('d', standards[family] || 'M12 3l8 9-8 9-8-9z M8 12h8');
+  if (p?.id === '1770851727' && id === 'Warlords' && family === 'Imperial Defectors') {
+    // One fallback seat only. Verified pack art still wins above.
+    svg.dataset.standard = defectorPennant.id;
+    path.setAttribute('fill', ink);
+    path.setAttribute('stroke', 'none');
+    path.setAttribute('d', defectorPennant.path);
+  } else {
+    path.setAttribute('stroke', ink);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('d', standards[family] || 'M12 3l8 9-8 9-8-9z M8 12h8');
+  }
   svg.append(title, path);
   return svg;
 }

@@ -27,6 +27,7 @@ function attach(w, u, load) {
   );
   const g = {
     entries: list.map(e => ({ type: e.type, start: e.start, remaining: e.remaining, out: [] })),
+    side: u.side,
     timer: w.time,
     busy: false,
     load: load && w.campaign && u.type.bool('Spawn_Garrison_On_Load')
@@ -65,9 +66,9 @@ function exitPoint(w, u) {
 async function letOut(w, u, entry, spot = exitPoint(w, u)) {
   const at = w.nearestOpen(spot.x + Math.cos(spot.angle) * spot.distance, spot.y + Math.sin(spot.angle) * spot.distance);
   if (!at) return null;
-  if (entry.remaining > 0) entry.remaining--;
   const q = await w.spawn(entry.type.name, at.x, at.y, spot.angle, u.side, null, { x: spot.x, y: spot.y });
   if (!q?.members.length) return null;
+  if (entry.remaining > 0) entry.remaining--;
   const group = q.mates || [q];
   entry.out.push(group);
   if (w.campaign) for (const s of group) w.campaignGarrison.add(s.company);
@@ -80,8 +81,12 @@ export async function tickGarrisons(w, initial = false) {
   const list = [];
   for (const u of w.units) if (!u.dead && !u.inside && isSpawner(u.type)) list.push(u);
   for (const u of list) {
-    const g = w.garrisons.get(u) || attach(w, u, true);
-    if (!g || !g.entries.length || g.busy) continue;
+    let g = w.garrisons.get(u);
+    if (g?.busy) continue;
+    // Capturable stock factories may already have filled their previous
+    // owner's garrison. Those squads do not count as the captor's company.
+    if (!g || (u.capturable && g.side !== u.side)) g = attach(w, u, !g);
+    if (!g?.entries.length) continue;
     const delay = u.type.num('Spawned_Squadron_Delay_Seconds', 15);
     let full = true;
     for (const e of g.entries) {

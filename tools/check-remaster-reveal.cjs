@@ -1,16 +1,16 @@
 // node tools/check-remaster-reveal.cjs [all|planet] [remaster|original|fallback]
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { observeReveal, readReveal, checkReveal } = require('./remaster/first-battlefield.cjs');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const [which = 'all', mode = 'remaster'] = process.argv.slice(2);
-const planets = ['endor','yavin','tatooine','hoth','geonosis','naboo','utapau'];
+const planets = ['endor','yavin','tatooine','hoth','geonosis','naboo','utapau','dantooine'];
 if (!(which === 'all' || planets.includes(which)) || !['remaster','original','fallback'].includes(mode)) throw Error('Unknown map or mode');
 const backend = process.env.LOOK_BACKEND || 'webgpu';
 if (!['webgpu','webgl'].includes(backend)) throw Error('Unknown renderer');
 (async () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'remaster-reveal-'));
   console.log('Private capture:', out);
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const planet of which === 'all' ? planets : [which]) {
       const p = await b.newPage({ viewport: { width: 1100, height: 680 } });

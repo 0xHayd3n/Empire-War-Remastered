@@ -1,5 +1,5 @@
 // Real mount tickets and native mod orders. Never set a story flag in the test.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core'),
       });
       host.once('exit', () => no(Error('port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (const [profile, row, target, opts, flags, manual] of [
       [
         '1976399102',

@@ -1,5 +1,5 @@
 // Compare the exact same live battle poses on/off. No archive art leaves the local machine.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -8,7 +8,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl';
 const out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), 'universal-fleet-blast'), gl ? 'webgl' : 'webgpu');
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       errors = [];

@@ -1,0 +1,30 @@
+{
+  "job": "03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+  "artDirection": {
+    "identity": "Broken bare rock benches and spires frame open ochre washes with mineral debris at the foot of the scarps.",
+    "setting": "Stock Forces of Corruption governs the ground and authored spires; the Geonosis basin sets the place cues and Earth badlands explain erosion only.",
+    "keep": ["Keep the authored spire footprints, open approaches, warm backdrop and visible gaps between distant silhouettes."],
+    "avoid": ["No vegetation, paved forecourts, imported architecture, orange paint over all surfaces, or continuous skyline wall."],
+    "contrasts": ["Stacked rock benches over coarse mineral lag against a finer wash.", "Open near ground distinct from far terrain under dust-colored light."],
+    "climateRange": "Review under the actual authored clear volcanic skies. Preserve the rings and forecast; do not stage a sandstorm.",
+    "adaptationBudget": "Adapt material grain, exposure and visual haze only. Leave the authored shapes, spire mesh, pathing and height field in place.",
+    "stopRule": "Stop when the scarp and foot read separately from the fines at both heights and the open control stays legible from the reverse direction.",
+    "tradeoff": "Keep a clear playable wash even if that means less visible dust or fewer coarse marks on the flats.",
+    "openQuestions": ["Can a narrow apron of coarse grain clarify the toe without painting a band through the dry wash?", "Does the near orange cast come mostly from authored direct light or near-distance scatter?"],
+    "cues": [
+      {"id":"broken-benches","area":"signature","topic":"landform","cameras":["scarp","scarp-command"],"evidence":["f38077692804603138932c013e3d789a183ac6a67f5c26eb663c2c8fc8b9bc02"],"confidence":"medium","treatment":"adapt","inference":"A resistant layer can form interrupted horizontal benches without changing the actual silhouette.","decision":"Read the real terrain ledges first; the tall spire is a separate authored model, not a summit treatment.","check":"Trace the bench and gullies from the neutral cut to the same composed ground; do not count the spire as a terrain crest."},
+      {"id":"coarse-to-fine","area":"signature","topic":"transition","cameras":["scarp","scarp-command"],"evidence":["57cf94e85ee59467e598a7012e023d0a3d04299d61603a682df330c4bb92dfab"],"confidence":"medium","treatment":"adapt","inference":"Coarser loose fragments collect under the exposed face; the photograph does not specify a material percentage.","decision":"Concentrate coarse grain at the toe without enlarging its silhouette, obstructing travel or importing the pictured plants.","check":"See a rougher foot taper into a fine wash at command height and beside the rocks at low height."},
+      {"id":"open-dry-wash","area":"open-control","topic":"materials","cameras":["squad","eastern-wash"],"evidence":["10a79cd76674ee30060498d6d6b688d3d6f2fe641eb5948c4831525fc598e6f9"],"confidence":"high","treatment":"retain","inference":"The quieter fine-grained passage between scarps should be kept visually open; its exact width comes from the game board.","stockWitness":"At deployment stock leaves clear uninterrupted ground between the deployed squad and the rocks; the eastern approach remains visibly bare.","decision":"Keep a legible passage and visible troops without turf, paving, or invented rock obstructions.","check":"Open ground remains distinct from rough edges; boot scale still reads and no props close off the lane."}
+    ]
+  },
+  "areas": [
+    {"id":"signature","title":"Western scarp · separate benches, spire and coarse toe","low":"scarp","command":"scarp-command","anchors":[
+      {"sha256":"f38077692804603138932c013e3d789a183ac6a67f5c26eb663c2c8fc8b9bc02","crop":[0.11,0.23,0.84,0.76],"role":"landform","cue":"Stacked benches break into gullies beneath a sharper crest.","avoid":"No rainbow, matching cap height or duplication of the Earth profile.","use":"target","scale":"wide","authority":"physical-analogue","supports":"landform","caveat":"Long view shows the relationship of layers, not grain or exact angles."},
+      {"sha256":"57cf94e85ee59467e598a7012e023d0a3d04299d61603a682df330c4bb92dfab","crop":[0.08,0.41,0.9,0.56],"role":"materials","cue":"Angular debris settles below a pale broken face and gets sparse on finer ground.","avoid":"Leave the photographed shrubs, light gray rock and larger obstacles out of the playable wash.","use":"target","scale":"close","authority":"physical-analogue","supports":"transition","caveat":"Relative grain and accumulation matter; scale can only be checked in the mounted battle.","scaleAnchor":"Compare blocks with the surrounding fine sediment in the reference, and mounted grains with infantry boots at the open control."}
+    ]},
+    {"id":"open-control","title":"Dry flats · quiet sediment at deployment and the eastern wash","low":"squad","command":"eastern-wash","anchors":[
+      {"sha256":"10a79cd76674ee30060498d6d6b688d3d6f2fe641eb5948c4831525fc598e6f9","crop":[0.06,0.4,0.89,0.59],"role":"materials","cue":"Fine dry sediment holds a continuous clear strip between rough shoulders.","avoid":"Do not paint shadows into the ground or copy the canyon widths.","use":"target","scale":"mid","authority":"physical-analogue","supports":"materials","caveat":"The low shaded photo says more about the outline of the wash than its color."},
+      {"sha256":"58aa62becd3087f4c4a748e404b98b3dd5d63f76b3eec3bcfb60658f6f61e45f","crop":[0.05,0.12,0.94,0.79],"role":"atmosphere","cue":"Distant groups of spires fade into warm haze while the closer rock silhouettes and open basin remain visible.","avoid":"Do not match the orange tint across the entire map or add another group of tall towers.","use":"target","scale":"wide","authority":"local-setting","supports":"atmosphere","caveat":"The graded vista motivates depth and relative contrast, not an RGB palette or a forecast."}
+    ]}
+  ]
+}

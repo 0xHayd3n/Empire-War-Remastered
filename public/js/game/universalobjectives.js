@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { equalFooting } from './universaleligibility.js';
+import { frontier, frontierProgress } from './frontiermission.js';
 // A diplomatic rendezvous, not a spy ability: it neither moves/spawns the envoy
 // nor changes discovery. The report is only one extra source in the human mask.
 export const envoySeconds = 60;
@@ -80,6 +81,10 @@ export function objectiveRows(g, locate) {
           }
         });
     };
+  if (rules.frontier) {
+    text(`${frontier.title}: ${frontierProgress(g, rules.frontier)} of ${frontier.cycles} income cycles completed. Keep Rebel control of Bespin.`);
+    site(frontier.planet, 'Defend');
+  }
   const r = rules.rescue;
   if (r) {
     if (r.state === 'ready') text('Hero rescue: on standby for Han and Chewbacca.');

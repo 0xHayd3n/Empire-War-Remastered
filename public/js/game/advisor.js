@@ -71,7 +71,7 @@ export class Advisor {
     this.log.push({ time: g.world.time, text });
     g.audio.play(g.human.faction.str('SFXEvent_HUD_Advisor_Hint'));
     const bar = g.ui && g.ui.bar;
-    if (bar && bar.showHint) bar.showHint(text, SHOW_SECONDS * prefs.advisorHold);
+    if (bar && bar.showHint) bar.showHint(text, SHOW_SECONDS * prefs.advisorHold, false);
   }
 
   async openLog() {

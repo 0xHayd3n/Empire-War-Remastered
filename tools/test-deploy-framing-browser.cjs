@@ -1,8 +1,8 @@
 // Optional integration test: run the dev server with retail data mounted first.
-// Requires playwright-core and Chrome. Overrides: BASE_URL, CHROME. No asset export.
+// Requires playwright-core and Brave. Overrides: BASE_URL, BRAVE_EXECUTABLE_PATH. No asset export.
 // node tools/test-deploy-framing-browser.cjs [--base]
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 async function measure(page, name) {
   return page.evaluate(async name => {
@@ -46,8 +46,7 @@ async function measure(page, name) {
 
 (async () => {
   const edition = process.argv.includes('--base') ? 'eaw' : 'foc';
-  const browser = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const browser = await launchBrave({
     headless: true,
     args: ['--enable-unsafe-swiftshader']
   });

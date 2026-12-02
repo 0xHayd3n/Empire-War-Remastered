@@ -5,9 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { openGame } from './tools/megfs.mjs';
 import { mountedMapHeaders } from './tools/mounted-map-headers.mjs';
 import { mountedGalacticSources } from './tools/mounted-galactic-sources.mjs';
+import { surfaceStillStore } from './tools/surface-still-store.mjs';
+import { companionFile, openCompanion } from './tools/roster-companion.mjs';
 import { mediaFile } from './tools/workshop-media.mjs';
 import { NativeFonts } from './tools/native-fonts.mjs';
 import { commandLandArt } from './tools/command-land-art.mjs';
+import { dossierPhotos } from './tools/planet-dossier-photos.mjs';
 import { artRoot, campaignOrbit, photoStore, stackKey } from './tools/workshop-battle-art.mjs';
 import zlib from 'node:zlib';
 
@@ -20,7 +23,9 @@ if (STATIC && workshopMode) throw new Error('Workshop launch needs a local game,
 const universalMode = process.argv.includes('--universal');
 if (universalMode && (STATIC || workshopMode || process.argv.includes('--mod') || process.env.SWR_MOD)) throw new Error('Universal profiles cannot be combined with static, Workshop or extra mod layers.');
 const assetCache = workshopMode || universalMode ? 'no-store' : 'max-age=86400';
-const PUBLIC = path.join(HERE, 'public');
+const built = process.argv.includes('--built');
+const PUBLIC = path.join(HERE, built ? 'dist' : 'public');
+if (built && !fs.existsSync(path.join(PUBLIC, 'build.json'))) throw Error('Run npm run build:prod before launching with --built.');
 let playlistRevision; // Lazy, shared by immutable mounts for this server run.
 const defaultMods = process.argv
   .flatMap((a, i) => (a === '--mod' && process.argv[i + 1] ? [process.argv[i + 1]] : []))
@@ -91,14 +96,29 @@ function serveStatic(req, res, rel) {
   });
 }
 
-async function startGame(GAME, MODS, session = {}) {
+export async function startGame(GAME, MODS, session = {}) {
   const t0 = performance.now();
   const game = !STATIC && fs.existsSync(GAME) ? openGame(GAME, MODS, { packedLayer: session.pack?.entries }) : null;
   const indexMs = Math.round(performance.now() - t0);
   if (game) console.log(`Indexed ${game.index.size} game files in ${indexMs} ms`);
   else console.log('No game install mounted: serving static files only');
   const photos = game && workshopMode && artRoot() && fs.existsSync(artRoot()) ? photoStore(artRoot(), stackKey(game, MODS), game) : null;
+  let archivedPlanets; // Lazily read the current Universal profile's optional collector catalog.
   const games = { foc: game && { game, fonts: new NativeFonts(game) }, eaw: null };
+  // Pre-captured roster stills: read-only, private to this machine, and scoped to
+  // this mount's own profile and revision so a switched or rebuilt profile can
+  // never paint a tile with another profile's art.
+  const stills = surfaceStillStore(),
+    stillMount = () => ({ profile: String(session.profileId || 'local'), revision: String(session.pack?.revision || 'stock') });
+  const addonFile = session.profileId && companionFile(stillMount(), session.portraitHome);
+  let addon, addonStamp;
+  function portraitAddon(refresh) {
+    if (addonFile && (refresh || addonStamp === undefined)) {
+      const stat = fs.statSync(addonFile, {throwIfNoEntry:false}), stamp = stat ? stat.size+':'+stat.mtimeMs : '';
+      if (stamp !== addonStamp) { addon = stamp ? openCompanion(addonFile,stillMount()) : null; addonStamp=stamp; }
+    }
+    return addon;
+  }
 function gameFor(url) {
   if (!game || url.searchParams.get('game') !== 'eaw') return games.foc;
   if (!games.eaw) {
@@ -147,10 +167,16 @@ const handle = async (req, res) => {
         if (req.method !== 'POST' || req.headers.origin !== origin) return send(res,403,'Use the Workshop tab.');
         if (p === '/api/title-workshop/titles') return send(res,200,JSON.stringify(await session.workshop.titles()),MIME['.json']);
         if (p === '/api/title-workshop/refresh') return send(res,200,JSON.stringify(session.workshop.catalog(true)),MIME['.json']);
-        if (p === '/api/title-workshop/prepare') {
+        if (p === '/api/title-workshop/safe-start') return send(res, 200, JSON.stringify({ url: await session.workshop.safeStart() }), MIME['.json']);
+        if (['prepare','recover','conflicts','lockfile','diagnostics'].some(v => p === '/api/title-workshop/' + v)) {
+          const recovery = p.endsWith('/recover');
           let size=0; const bytes=[];
-          for await (const b of req) { if ((size+=b.length)>2048) return send(res,413,'Playset too large.'); bytes.push(b); }
-          const url=await session.workshop.prepare(JSON.parse(Buffer.concat(bytes).toString()).ids);
+          for await (const b of req) { if ((size+=b.length)>(recovery ? 8192 : 2048)) return send(res,413,'Playset too large.'); bytes.push(b); }
+          const manifest=JSON.parse(Buffer.concat(bytes).toString());
+          if (p.endsWith('/conflicts')) return send(res,200,JSON.stringify(session.workshop.conflicts(manifest.ids)),MIME['.json']);
+          if (p.endsWith('/diagnostics')) return send(res,200,JSON.stringify(session.workshop.diagnostics(manifest.ids)),MIME['.json']);
+          if (p.endsWith('/lockfile')) return send(res,200,JSON.stringify(await session.workshop.lockfile(manifest.ids)),MIME['.json']);
+          const url=await (recovery ? session.workshop.recover(manifest) : session.workshop.prepare(manifest.ids));
           return send(res,200,JSON.stringify({url}),MIME['.json']);
         }
       } catch(e) { return send(res,409,e.code ? 'Playset or preview unavailable. Check the local server and try again.' : e.message); }
@@ -177,6 +203,12 @@ const handle = async (req, res) => {
     if (session.atlas && p.startsWith('/api/universal/atlas')) {
       const hdr = { 'Cache-Control': 'no-store' };
       try {
+        if (p === '/api/universal/atlas/planet-models' && req.method === 'GET') {
+          const { atlas, globes } = await session.atlas.get(url.searchParams.get('language') || 0);
+          const current = atlas.profiles.find(row => row.id === session.profileId && row.revision === (session.pack?.revision || 'stock'));
+          const bytes = zlib.gzipSync(JSON.stringify(current ? globes[current.id] : {}));
+          return send(res, 200, bytes, MIME['.json'], { ...hdr, 'Content-Encoding': 'gzip' });
+        }
         if (p === '/api/universal/atlas/roster' && req.method === 'GET') {
           const q=url.searchParams, kit=await session.atlas.roster(q.get('profile'),q.get('revision'),q.get('faction'),q.get('domain'),q.get('language')||0);
           return kit ? send(res,200,zlib.gzipSync(JSON.stringify(kit)),MIME['.json'],{...hdr,'Content-Encoding':'gzip'}) : send(res,404,'Roster unavailable.');
@@ -207,12 +239,50 @@ const handle = async (req, res) => {
         return send(res, 409, e.message, 'text/plain', hdr);
       }
     }
+    if (p.startsWith('/api/universal/stills/')) {
+      // Pre-captured roster stills, read-only. The index is small and may gain
+      // entries while the game runs, so it is never cached; each PNG is content
+      // addressed and immutable, so a reload, a second tab or another client on
+      // this machine reads it without any GPU work.
+      const match = /^\/api\/universal\/stills\/([0-9a-f]{16})\/(index\.json|[0-9a-f]{16}\.[0-9a-f]{8}\.png)$/.exec(p);
+      if (req.method !== 'GET' || !match) return send(res, 404, 'Unknown still.');
+      const [, hash, name] = match, pack = portraitAddon(name === 'index.json'), own = stills.owns(hash, stillMount());
+      if (name === 'index.json') {
+        // A scope this mount does not own answers with an empty library, so the
+        // page bakes locally instead of waiting for art it will never be given.
+        const packed = pack?.index(hash), loose = own && stills.index(hash);
+        const body = packed && loose ? {...packed,entries:{...loose.entries,...packed.entries}} : packed || loose || { v: 1, entries: {} };
+        return send(res, 200, zlib.gzipSync(JSON.stringify(body)), MIME['.json'], {
+          'Cache-Control': 'no-store',
+          'Content-Encoding': 'gzip'
+        });
+      }
+      const packed = pack?.still(hash,name), bytes = packed || (own && stills.still(hash, name));
+      return bytes
+        ? send(res, 200, bytes, 'image/png', { 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Roster-Source': packed ? 'companion' : 'capture-cache' })
+        : send(res, 404, 'Unknown still.');
+    }
+    if (session.cleanStock && p === '/play.html') {
+      const html = fs.readFileSync(path.join(PUBLIC, 'play.html'), 'utf8').replace('</head>', '<meta name="swr-clean-stock" content="1"></head>');
+      return send(res, 200, html, MIME['.html'], { 'Cache-Control': 'no-store', 'Document-Policy': 'js-profiling' });
+    }
+    if (session.universalPlayset && p === '/play.html') {
+      // A loose ordered playset is launched from Universal but has its own UI and origin.
+      const html = fs.readFileSync(path.join(PUBLIC, 'play.html'), 'utf8')
+        .replace('</head>', '<meta name="swr-universal-playset" content="1"></head>');
+      return send(res, 200, html, MIME['.html'], { 'Cache-Control': 'no-store', 'Document-Policy': 'js-profiling' });
+    }
+    if (session.library && p === '/campaign-saves.html') {
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Content-Security-Policy', `frame-ancestors ${session.library}`);
+      return send(res, 200, `<!doctype html><meta charset="utf-8"><meta name="swr-universal" content="${session.library}"><meta name="save-profile" content="${session.profileId}"><script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script><script type="module" src="./js/game/campaign-save-reader.js"></script>`, MIME['.html'], { 'Cache-Control': 'no-store' });
+    }
     if (session.library && p === '/play.html') {
       // A frame navigation on loopback is cross-origin. Only this document is embeddable, by the trusted ancestors below; assets stay same-origin.
       res.setHeader('Cross-Origin-Resource-Policy','cross-origin');
       res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${session.library}`);
       const html = fs.readFileSync(path.join(PUBLIC, 'play.html'), 'utf8')
-        .replace('</head>', `<meta name="swr-universal" content="${session.library}"><meta name="swr-mounted-index" content="1"><script defer src="js/universallaunch.js"></script><link rel="stylesheet" href="universal-modes.css">${session.pack ? `<meta name="swr-pack-revision" content="${session.pack.mounted.workshop}:${session.pack.revision}">` : ''}</head>`);
+        .replace('</head>', `<meta name="swr-universal" content="${session.library}"><meta name="swr-mounted-index" content="1"><meta name="swr-still-library" content="1"><meta name="swr-still-scope" content="${session.profileId || 'local'}:${session.pack?.revision || 'stock'}"><script defer src="js/universallaunch.js"></script><link rel="stylesheet" href="universal-modes.css">${session.pack ? `<meta name="swr-pack-revision" content="${session.pack.mounted.workshop}:${session.pack.revision}">` : ''}</head>`);
       return send(res, 200, html, MIME['.html'], { 'Cache-Control':'no-store', 'Document-Policy':'js-profiling' });
     }
     if (req.method === 'GET' && p.startsWith('/api/title-art/')) {
@@ -229,6 +299,15 @@ const handle = async (req, res) => {
     if (session.atlas && p.startsWith('/api/command-land/') && req.method === 'GET') {
       const bytes = await commandLandArt(p.slice('/api/command-land/'.length));
       return send(res, bytes ? 200 : 204, bytes || '', 'image/jpeg', { 'Cache-Control': bytes ? 'private, max-age=86400' : 'no-store' });
+    }
+    if (p === '/api/planet-dossier-photo') {
+      const q = url.searchParams;
+      let shot;
+      if (req.method === 'GET' && !q.has('game') && game && session.library && session.profileId) {
+        if (archivedPlanets === undefined) archivedPlanets = dossierPhotos(game, session.profileId);
+        shot = await archivedPlanets?.(q.get('map'), q.get('kind'), q.get('planet'));
+      }
+      return shot ? send(res, 200, shot.bytes, 'image/jpeg', { 'X-Map-SHA256': shot.mapSHA, 'Cache-Control':'no-store' }) : send(res, 204, '', undefined, { 'Cache-Control':'no-store' });
     }
     if (p === '/api/battle-photo') {
       res.setHeader('Cache-Control', 'no-store');
@@ -311,7 +390,9 @@ const handle = async (req, res) => {
       }
     }
     if (p === '/api/mounted') {
-      return send(res, 200, JSON.stringify(session.pack ? [session.pack.mounted] : MODS.map(mountedMod)), MIME['.json']);
+      const folders = session.mountedFiles ? [...session.mountedFiles.keys()] : MODS;
+      const mods = folders.map(folder => ({ ...mountedMod(folder), files: session.mountedFiles?.get(folder) }));
+      return send(res, 200, JSON.stringify(session.pack ? [session.pack.mounted] : mods), MIME['.json']);
     }
     if (p === '/api/modinfo') {
       const e = game && gameFor(url).game.index.get((url.searchParams.get('key') || '').replace(/\//g, '\\').toUpperCase());
@@ -353,10 +434,12 @@ const handle = async (req, res) => {
   } };
 }
 
-if (universalMode) {
-  const { serveUniversal } = await import('./tools/universal-launcher.mjs');
-  await serveUniversal(Number(portArg > 0 ? process.argv[portArg + 1] : process.env.SWR_UNIVERSAL_PORT || 8590), process.argv.includes('--open'), startGame);
-} else if (workshopMode) {
-  const { serveWorkshop } = await import('./tools/workshop-launcher.mjs');
-  serveWorkshop(Number(process.env.SWR_LAUNCHER_PORT ?? 8490), process.argv.includes('--open'), startGame);
-} else await startGame(process.env.SWR_GAME || path.resolve(HERE, '..', 'Star Wars Empire at War'), defaultMods);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (universalMode) {
+    const { serveUniversal } = await import('./tools/universal-launcher.mjs');
+    await serveUniversal(Number(portArg > 0 ? process.argv[portArg + 1] : process.env.SWR_UNIVERSAL_PORT || 8590), process.argv.includes('--open'), startGame);
+  } else if (workshopMode) {
+    const { serveWorkshop } = await import('./tools/workshop-launcher.mjs');
+    serveWorkshop(Number(process.env.SWR_LAUNCHER_PORT ?? 8490), process.argv.includes('--open'), startGame);
+  } else await startGame(process.env.SWR_GAME || path.resolve(HERE, '..', 'Star Wars Empire at War'), defaultMods);
+}

@@ -7,6 +7,33 @@ import { steamCommits, workshopSnapshot } from './workshop-status.mjs';
 import { steamTitles } from './workshop-titles.mjs';
 import { readLibrary } from './workshop-library.mjs';
 import { bindMedia, mediaFile } from './workshop-media.mjs';
+import { recoveryManifest } from '../public/js/game/playset-recovery.js';
+import { openGame } from './megfs.mjs';
+import { playsetLock } from '../public/js/game/playset-lockfile.js';
+import { dependencyIssues } from './workshop-dependencies.mjs';
+
+export async function installedRevision(folder) {
+  const roots = await fs.promises.readdir(folder, { withFileTypes: true });
+  const data = roots.find(entry => entry.isDirectory() && entry.name.toLowerCase() === 'data');
+  if (!data) throw Error('Workshop item no longer has a Data directory.');
+  const version = createHash('sha256');
+  const walk = async (dir, prefix) => {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const file = path.join(dir, e.name),
+        key = prefix + e.name;
+      if (e.isDirectory()) await walk(file, key + '/');
+      else if (e.isFile()) {
+        const hash = createHash('sha256');
+        for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+        version.update(JSON.stringify([key, hash.digest('hex')]));
+      } else throw Error('Linked Workshop files cannot be verified for playset recovery.');
+    }
+  };
+  await walk(path.join(folder, data.name), '');
+  return 'inv1:' + version.digest('hex');
+}
 
 // A playset keeps its save origin between sessions. Never recycle an assignment for another load order.
 function reservePort(home, key) {
@@ -116,7 +143,8 @@ export function titleWorkshop({ home, library, eras, startGame, discover = readL
     const m = load().items.get(id);
     return m && ((m.backdrop && mediaFile(...m.backdrop)) || (m.art && mediaFile(m.folder, path.basename(m.art), 8 * 1024 * 1024)));
   };
-  async function prepare(ids) {
+  const revisions = new Map();
+  function resolveOrder(ids) {
     const { items, ambiguous, game, roots } = load();
     const committed = steamCommits(roots || []);
     if (
@@ -140,28 +168,91 @@ export function titleWorkshop({ home, library, eras, startGame, discover = readL
     if (new Set(sources).size !== ids.length) throw Error('Choose one edition of each mod per playset.');
     if (eras().filter(e => sources.includes(e.id) || ids.includes(e.id)).length > 1)
       throw Error('Choose only one primary overhaul per playset.');
+    return { game, folders: ids.map(id => items.get(id).folder) };
+  }
+  function conflicts(ids) {
+    const { folders } = resolveOrder(ids), seen = new Map();
+    if (ids.length === 1) return { total: 0, rows: [] };
+    for (const [i, folder] of folders.entries()) {
+      const layer = openGame(null, [folder]);
+      try {
+        for (const [file, entry] of layer.index) {
+          let row = seen.get(file);
+          if (!row) seen.set(file, row = { file, ids: [], masked: entry === null });
+          row.ids.push(ids[i]);
+        }
+      } finally { layer.close(); }
+    }
+    const rows = [...seen.values()].filter(row => row.ids.length > 1).sort((a, b) => a.file.localeCompare(b.file));
+    return { total: rows.length, rows: rows.slice(0, 200) };
+  }
+  async function prepare(ids, expected = null) {
+    const { game, folders } = resolveOrder(ids);
     const key = createHash('sha256')
       .update('foc:' + ids.join(','))
       .digest('hex');
+    const fingerprints = await Promise.all(folders.map(installedRevision));
+    if (expected && fingerprints.some((value, i) => expected[i].files !== value))
+      throw Error('Installed Workshop files differ from this save or lockfile. The recorded playset was not opened.');
+    if (active.has(key) && revisions.get(key).some((value, i) => value !== fingerprints[i]))
+      throw Error('This open playset has changed on disk. Save your work and restart Universal before opening it again.');
     if (!active.has(key)) {
       if (active.size >= 3) throw Error('Three playsets are open. Save your games and restart Universal to prepare another.');
       const port = reservePort(process.env.SWR_PLAYSET_HOME || home, key);
+      revisions.set(key, fingerprints);
       active.set(
         key,
         Promise.resolve()
-          .then(() => startGame(game, ids.map(id => items.get(id).folder).reverse(), { port }))
+          .then(() =>
+            startGame(game, folders.slice().reverse(), {
+              port,
+              universalPlayset: true,
+              mountedFiles: new Map(folders.map((folder, i) => [folder, fingerprints[i]]))
+            })
+          )
           .catch(e => {
             active.delete(key);
+            revisions.delete(key);
             throw e;
           })
       );
     }
     return (await active.get(key)).url;
   }
+  let clean;
   return {
     catalog,
     picture,
+    conflicts,
+    async lockfile(ids) {
+      const { folders } = resolveOrder(ids);
+      const files = await Promise.all(folders.map(installedRevision));
+      return playsetLock({ edition: 'foc', mods: ids.map((workshop,i)=>({ source:'mounted', workshop, files:files[i] })) });
+    },
+    diagnostics(ids) {
+      if (!Array.isArray(ids) || ids.length > 64 || !ids.every(id => typeof id === 'string' && /^[1-9]\d{0,19}$/.test(id))) throw Error('Invalid working order.');
+      const { items, roots, ambiguous } = load();
+      const committed = steamCommits(roots || []);
+      return { issues: dependencyIssues([...new Set(ids)], id => {
+        const m = items.get(id);
+        return { installed: !!m && installed(m) && !ambiguous?.has(id) && committed(m) !== false, requirements: m?.requirements };
+      }) };
+    },
+    async safeStart() {
+      const { game } = load();
+      if (!game) throw Error('Forces of Corruption was not found.');
+      const port = reservePort(process.env.SWR_PLAYSET_HOME || home, createHash('sha256').update('foc:safe-stock').digest('hex'));
+      clean ||= Promise.resolve().then(() => startGame(game, [], { port, cleanStock: true })).catch(e => { clean = null; throw e; });
+      return (await clean).url;
+    },
     prepare,
+    recover(content) {
+      const { mods } = recoveryManifest(content);
+      return prepare(
+        mods.map(m => m.workshop),
+        mods
+      );
+    },
     status(id) {
       if (!known.has(id)) throw Error('Choose a known item from this catalog.');
       return workshopSnapshot(load().roots || [], id);
@@ -171,7 +262,7 @@ export function titleWorkshop({ home, library, eras, startGame, discover = readL
       return catalog();
     },
     async close() {
-      await Promise.allSettled([...active.values()].map(async p => (await p).close()));
+      await Promise.allSettled([...active.values(), ...(clean ? [clean] : [])].map(async p => (await p).close()));
     }
   };
 }

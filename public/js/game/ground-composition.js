@@ -2,6 +2,7 @@
 // they never directly assign natural material to a cell. Positive built permissions stay separate.
 import { sinkholeCover } from './sinkhole-cover.js';
 import { meadowCover } from './meadow-cover.js';
+import { steppeCover } from './steppe-cover.js';
 import { badlandCover } from './badland-cover.js';
 import { depositField } from './ground-deposition.js';
 const sat = x => Math.max(0, Math.min(1, x));
@@ -35,9 +36,10 @@ export function composeGround(t, used, review, cover, props, zones) {
     N = w * h,
     c = review,
     slots = c.channels.map(i => used.indexOf(i));
-  if (slots.length !== 7 || slots.some(s => s < 0 || zones.built.has(s))) throw Error('Incomplete natural composition palette');
+  if (slots.length !== (c.kind==='river-steppe' && c.planting ? 8 : 7) || slots.some(s => s < 0 || zones.built.has(s))) throw Error('Incomplete natural composition palette');
   if(c.kind==='sinkhole-shelf')return coverLayout(t,zones,slots,...sinkholeCover(t,c,slots,blur,ramp));
   if(c.kind==='terraced-meadow')return coverLayout(t,zones,slots,...meadowCover(t,c,slots,props,blur,ramp));
+  if(c.kind==='river-steppe')return coverLayout(t,zones,slots,...steppeCover(t,c,slots,blur,ramp));
   if(c.kind==='eroded-badlands')return coverLayout(t,zones,slots,...badlandCover(t,c,slots,blur,ramp));
   if(c.kind==='arid-basin')return aridBasin(t,c,slots,props,zones);
   if(c.kind==='glacial-basin')return glacialBasin(t,c,slots,zones);
@@ -168,11 +170,11 @@ function coverLayout(t,zones,slots,bytes,dominant,cover){
       k = iy * w + ix,
       u = X - ix,
       v = Y - iy;
-    for (let q = 0; q < 7; q++)
+    for (let q = 0; q < Math.min(slots.length,output.length); q++)
       output[q] = (corner(k, q) * (1 - u) + corner(k + 1, q) * u) * (1 - v) + (corner(k + w, q) * (1 - u) + corner(k + w + 1, q) * u) * v;
     return output;
   }
-  return { ...zones, slotAt, slots, bytes, width: w, height: h, sample, corner, coverAt: i => cover?.[i] || 0 };
+  return { ...zones, slotAt, slots, bytes, dominant, width: w, height: h, sample, corner, coverAt: i => cover?.[i] || 0 };
 }
 
 // Hoth: a mostly continuous snow mass. Only a steep face can shed its mantle;
@@ -234,22 +236,31 @@ export function compositionShader(wg) {
   return `${wg ? 'fn composed(L:vec4f,q:vec2f)->vec3f' : 'vec3 composed(vec4 L,vec2 q)'}{
  ${wg ? 'let' : 'vec2'} size=${V}(${wg ? 'textureDimensions(canopyT,0)' : 'textureSize(canopyMap,0)'});${wg ? 'var' : 'vec2'} uv=(clamp(vWorld.xy/20.,${V}(0.),size*${V}(.5,1.)-${V}(1.))+.5)/size;
  ${mut4} a=${at};uv.x+=.5;${mut4} b=${at};
+ ${wg?'let':'float'} mode=${wg?`select(select(${B}.w,1.,${B}.w>=64.),7.,${B}.w>=128.)`:`(${B}.w>=128.?7.:${B}.w>=64.?1.:${B}.w)`};
+ ${wg?'let':'bool'} extra=${B}.w>=64.;
  // Scenic-only material: first sample the exact clamped edge field, then let native forest
  // cover and exposed rock on the hillside replace it. Never project a strip of TED paint to infinity.
- if(${B}.w>1.5){${wg?'let':'vec2'} outside=max(max(-vWorld.xy,vWorld.xy-(size*${V}(.5,1.)-1.)*20.),${V}(0.));
+ if(mode>1.5){${wg?'let':'vec2'} outside=max(max(-vWorld.xy,vWorld.xy-(size*${V}(.5,1.)-1.)*20.),${V}(0.));
  ${wg?'let':'float'} distanceOut=length(outside);${wg?'let':'float'} k=smoothstep(0.,360.,distanceOut);
  ${wg?'let':'float'} rock=.72*smoothstep(.08,.52,1.-n.z);${wg?'let':'float'} duff=.22+.14*sin(vWorld.x*.008+sin(vWorld.y*.004));
- if(${B}.w>5.5){${wg?'let':'float'} face=.85*smoothstep(.05,.31,1.-n.z);${wg?'let':'float'} dry=.12+.55*q.x;a=mix(a,${wg?'vec4f':'vec4'}((1.-face)*(1.-dry),(1.-face)*dry,0.,0.),k);b=mix(b,${wg?'vec4f':'vec4'}(face*.5,face*.5,0.,0.),k);}else if(${B}.w>4.5){${wg?'let':'float'} bed=smoothstep(.026,.24,1.-n.z);${wg?'let':'float'} grit=.09*(1.-bed);${wg?'let':'float'} crust=.16+.53*q.x;${wg?'let':'float'} lean=bed*smoothstep(.12,.63,abs(n.x));a=mix(a,${wg?'vec4f':'vec4'}((1.-bed-grit)*(1.-crust),(1.-bed-grit)*crust,grit,0.),k);b=mix(b,${wg?'vec4f':'vec4'}(bed-lean,lean*step(0.,n.x),lean*(1.-step(0.,n.x)),0.),k);}else if(${B}.w>3.5){${wg?'let':'float'} face=smoothstep(.040,.24,1.-n.z);a=mix(a,${wg?'vec4f':'vec4'}((.965-.51*q.x)*(1.-face),(.035+.51*q.x)*(1.-face),face*.23,face*.77),k);b*=1.-k;}else if(${B}.w>2.5){${wg?'let':'float'} ledge=smoothstep(.035,.24,1.-n.z);a=mix(a,${wg?'vec4f':'vec4'}((1.-ledge)*(.24+.54*q.x),0.,ledge*.20,(1.-ledge)*.14),k);b=mix(b,${wg?'vec4f':'vec4'}(ledge*.80,(1.-ledge)*(.62-.54*q.x),0.,0.),k);}else{a=mix(a,${wg?'vec4f':'vec4'}((1.-rock)*(.78-duff),0.,0.,(1.-rock)*duff),k);b=mix(b,${wg?'vec4f':'vec4'}((1.-rock)*.22,0.,rock,0.),k);}}
+ if(mode>6.5){${wg?'let':'float'} face=.91*smoothstep(.035,.28,1.-n.z);${wg?'let':'float'} dry=.12+.59*q.x;
+ ${wg?'let':'vec3'} axes=pow(abs(n.zxy),${wg?'vec3f':'vec3'}(3.));
+ if(extra){a*=1.-k;b=mix(b,${wg?'vec4f':'vec4'}(axes.xzy*face/(axes.x+axes.y+axes.z),1.-face),k);}
+ else{a=mix(a,${wg?'vec4f':'vec4'}((1.-face)*(1.-dry),(1.-face)*dry,0.,0.),k);b=mix(b,${wg?'vec4f':'vec4'}(axes.xzy*face/(axes.x+axes.y+axes.z),0.),k);}
+ }else if(mode>5.5){${wg?'let':'float'} face=.85*smoothstep(.05,.31,1.-n.z);${wg?'let':'float'} dry=.12+.55*q.x;a=mix(a,${wg?'vec4f':'vec4'}((1.-face)*(1.-dry),(1.-face)*dry,0.,0.),k);b=mix(b,${wg?'vec4f':'vec4'}(face*.5,face*.5,0.,0.),k);}else if(mode>4.5){${wg?'let':'float'} bed=smoothstep(.026,.24,1.-n.z);${wg?'let':'float'} grit=.09*(1.-bed);${wg?'let':'float'} crust=.16+.53*q.x;${wg?'let':'float'} lean=bed*smoothstep(.12,.63,abs(n.x));a=mix(a,${wg?'vec4f':'vec4'}((1.-bed-grit)*(1.-crust),(1.-bed-grit)*crust,grit,0.),k);b=mix(b,${wg?'vec4f':'vec4'}(bed-lean,lean*step(0.,n.x),lean*(1.-step(0.,n.x)),0.),k);}else if(mode>3.5){${wg?'let':'float'} face=smoothstep(.040,.24,1.-n.z);a=mix(a,${wg?'vec4f':'vec4'}((.965-.51*q.x)*(1.-face),(.035+.51*q.x)*(1.-face),face*.23,face*.77),k);b*=1.-k;}else if(mode>2.5){${wg?'let':'float'} ledge=smoothstep(.035,.24,1.-n.z);a=mix(a,${wg?'vec4f':'vec4'}((1.-ledge)*(.24+.54*q.x),0.,ledge*.20,(1.-ledge)*.14),k);b=mix(b,${wg?'vec4f':'vec4'}(ledge*.80,(1.-ledge)*(.62-.54*q.x),0.,0.),k);}else{a=mix(a,${wg?'vec4f':'vec4'}((1.-rock)*(.78-duff),0.,0.,(1.-rock)*duff),k);b=mix(b,${wg?'vec4f':'vec4'}((1.-rock)*.22,0.,rock,0.),k);}}
 
  ${wg ? 'var' : 'vec3'} result=${wg ? 'vec3f' : 'vec3'}(0.); ${mut} built=0.;
  ${mut4} corners=${wg ? 'vec4f' : 'vec4'}((1.-q.x)*(1.-q.y),q.x*(1.-q.y),(1.-q.x)*q.y,q.x*q.y);
  ${mutI} count=11;${mutI} first=0;
- if(${B}.w==0.){corners=forestWeights(q);for(${loop};i<4;i++){for(${wg ? 'var j=0' : 'int j=0'};j<i;j++){if(L[j]==L[i]){corners[j]+=corners[i];corners[i]=0.;break;}}}
+ ${wg?'let':'float'} extraSlot=${B}.w-(${wg?'select(64.,128.,mode>6.5)':'(mode>6.5?128.:64.)'});
+ if(mode==0.){corners=forestWeights(q);for(${loop};i<4;i++){for(${wg ? 'var j=0' : 'int j=0'};j<i;j++){if(L[j]==L[i]){corners[j]+=corners[i];corners[i]=0.;break;}}}
  for(${loop};i<4;i++){if(corners[i]>0. && corners[i]<1.){corners[i]*=forestRank(L[i]);}}corners=max(corners-.004,${wg ? 'vec4f' : 'vec4'}(0.));corners/=dot(corners,${wg ? 'vec4f' : 'vec4'}(1.));count=4;
  }else{
  for(${loop};i<4;i++){if(${t}texV[${I}(L[i])].w>=0.){corners[i]=0.;}built+=corners[i];}
  if(built>=.99999){count=4;}else{if(built==0.){first=4;}${mut} total=0.;for(${loop};i<7;i++){${mut} share=a[i%4];${mut} slot=${A}[i%4];if(i>=4){share=b[i-4];slot=${B}[i-4];}if(share>0. && share<1.){share*=forestRank(slot);}if(i<4){a[i]=share;}else{b[i-4]=share;}total+=share;}
+ if(extra && b.w>0.){if(b.w<1.){b.w*=forestRank(extraSlot);}total+=b.w;}
  a*=(1.-built)/total;b*=(1.-built)/total;}}
  for(${wg ? 'var i=first' : 'int i=first'};i<count;i++){${mut} share=corners[i%4];${mut} slot=L[i%4];if(i>=8){share=b[i-8];slot=${B}[i-8];}else if(i>=4){share=a[i-4];slot=${A}[i-4];}if(share>0.){result+=share*layer(slot);}}
+ if(extra && count==11 && b.w>0.){result+=b.w*layer(extraSlot);}
  return result;}`;
 }

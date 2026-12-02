@@ -68,9 +68,15 @@ export function photoStore(root, stack, game) {
       const file = mediaFile(root, `${row.imageSHA}.jpg`, 12*1024*1024);
       if (!file) return null;
       // A photograph is optional: do not synchronously read/hash a large TED on the game server.
-      const start = entry.off || 0, sha = createHash('sha256');
-      for await (const chunk of fs.createReadStream(entry.meg || entry.file, {start, end:start+entry.size-1})) sha.update(chunk);
-      if (sha.digest('hex') !== row.mapSHA) return null;
+      if (entry.readBytes) {
+        // Universal objects are content-addressed, even if their parent install is offline.
+        // The in-browser check also hashes the actual bytes parsed for this selection.
+        if (path.basename(entry.file) !== row.mapSHA) return null;
+      } else {
+        const start = entry.off || 0, sha = createHash('sha256');
+        for await (const chunk of fs.createReadStream(entry.meg || entry.file, {start, end:start+entry.size-1})) sha.update(chunk);
+        if (sha.digest('hex') !== row.mapSHA) return null;
+      }
       const bytes = await fs.promises.readFile(file.file);
       return digest(bytes) === row.imageSHA ? { bytes, mapSHA: row.mapSHA } : null;
     } catch { return null; }

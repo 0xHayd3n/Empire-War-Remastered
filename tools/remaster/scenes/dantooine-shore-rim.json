@@ -1,0 +1,5 @@
+{
+  "job":"5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4","map":"_MP_LAND_DANTOOINE.TED","stamp":"8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "branch":"liquid","reference":"3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61",
+  "views":[{"id":"bank","grid":[300,1540,32,32,10],"note":"Registered low bank. Follow exposed gravel through wet margin and into the shallows."},{"id":"bank-reverse","camera":[460,1700,150,0.8,1.741592653589793],"grid":[300,1540,32,32,10],"note":"Same bank pivot and distance looking back. Confirm that a shoreline cue does not depend on one direction."},{"id":"other-bank","grid":[4700,1990,36,36,10],"note":"Vegetated inlet opposite the open bank. Read the bed, reeds and shoreline as separate layers."}]
+}

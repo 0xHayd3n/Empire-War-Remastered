@@ -1,9 +1,9 @@
 // The summary and starts in a real three-team battle must agree; selecting a
 // two-team TED may block Start, but must never merge teams or switch the map.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, reducedMotion: 'reduce' });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

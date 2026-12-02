@@ -1,3 +1,4 @@
+import { markAtlasImage } from './portraitbadge.js';
 import { db } from '../gamedata.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell } from './nativepanel.js';
@@ -154,6 +155,7 @@ export class SlicePanel extends NativePanel {
         r = iconCanvasRect(icon);
       slot.img.hidden = false;
       slot.img.src = iconUrl(icon);
+      markAtlasImage(slot.img, row.type, icon);
       slot.img.style.width = (r?.w || 43) + 'px';
       slot.img.style.height = (r?.h || 43) + 'px';
       const name = db.t(row.type.str('Text_ID')) || row.type.name,

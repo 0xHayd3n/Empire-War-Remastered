@@ -1,10 +1,10 @@
 // Mounted Endor, frozen battle: change only the sun. The sky and both depth cameras
 // must turn together without repainting habitat or rebuilding the forest floor.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const gl = process.env.LOOK_BACKEND === 'webgl';
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 800, height: 500 } }),
       errors = [];

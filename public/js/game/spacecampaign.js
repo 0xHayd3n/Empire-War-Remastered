@@ -47,6 +47,8 @@ export function spaceRetreat(game, cb) {
     isLocal: p => (game.setup.net ? !!p.human : p === game.human),
     isSide: p => p.id >= 0 && sides.includes(w.teams.indexOf(p.team)),
     units: going,
+    partial: p => cb.fightingRetreat === true && !game.setup.net && p === game.human,
+    partialUnits: p => going(p).filter(u => !u.isFighter),
     everything: p => [...w.units, ...w.squads].filter(e => e.player === p && !e.dead),
     blocker: p =>
       w.interdictors.some(i => i.team !== p.team)

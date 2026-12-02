@@ -26,17 +26,21 @@ export class LandScenery extends GeometryLevels {
         const authored = fleetLodMeshes(p.inst);
         p.grp.traverse(mesh => {
           if (!mesh.isMesh || mesh.isInstancedMesh || mesh.material?.defines?.SKINNED || Array.isArray(mesh.material)) return;
+          const original = mesh.reviewedScenery?.original || mesh.material;
           parts.push({
             mesh,
             high: mesh.geometry,
-            original: mesh.material,
-            material: sceneryMaterial(mesh.material, role),
+            original,
+            material: sceneryMaterial(original, role),
             authored: authored.get(mesh)
           });
         });
         const sphere = p.inst.drawBox.getBoundingSphere(new T.Sphere());
         this.rows.set(p.grp, { sphere, parts, level: 0 });
-        if (!toggle) for (const part of parts) { part.mesh.material = part.material; part.mesh.modelDetailManaged = true; }
+        if (!toggle) for (const part of parts) {
+          part.mesh.material = part.mesh.reviewedScenery?.material || part.material;
+          part.mesh.modelDetailManaged = true;
+        }
       }
     if (!toggle) return; // Appending a prop must not reset the current LOD of its neighbours.
     for (const row of this.rows.values()) {
@@ -44,7 +48,7 @@ export class LandScenery extends GeometryLevels {
       for (const p of row.parts) {
         p.mesh.modelDetailManaged = on;
         p.mesh.geometry = p.high;
-        p.mesh.material = on ? p.material : p.original;
+        p.mesh.material = p.mesh.reviewedScenery?.material || (on ? p.material : p.original);
       }
     }
   }

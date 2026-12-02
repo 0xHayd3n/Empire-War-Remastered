@@ -52,13 +52,14 @@ export function galaxyOverlays(parent, game) {
     [8, 'Prioritize hero fleet icons']
   ]) {
     const mask = () => (active ? game.filters : startingFilters());
-    check(g, label, !!(mask() & bit), on => {
+    const input=check(g, label, !!(mask() & bit), on => {
       const next = on ? mask() | bit : mask() & ~bit;
       if (active) {
         game.filters = game.galaxy.displayFilters = next;
         game.ui?.refresh();
       } else remember('swr-new-galaxy-overlays', next);
     });
+    input.dataset.guideKey=({1:'income',2:'structures',4:'status',8:'heroes'})[bit];
   }
 }
 export function matchmakingSettings(panel, signal) {

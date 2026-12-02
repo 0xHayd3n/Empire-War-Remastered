@@ -1,13 +1,13 @@
 // Sample the real land shadow and receiver passes through an active mounted map remaster. Use an
 // isolated sloping patch, a boot-height solid and a leaf card with one transparent half;
 // compare the same receiver pixels lit/shadowed rather than relying on absolute map colours.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const gl = process.env.LOOK_BACKEND === 'webgl';
 const world = (process.env.LOOK_WORLD || 'endor').toLowerCase();
 assert(['endor', 'hoth', 'tatooine', 'yavin'].includes(world));
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 800, height: 500 } }),
       errors = [];

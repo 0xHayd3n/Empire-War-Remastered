@@ -1,13 +1,13 @@
 // Mounted Endor, real lakebed material. Compare grain in the regularly spaced scan
 // overlaps with grain in the centres. Identical orthographic footprint on both APIs.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { PNG } = require(path.join(path.dirname(require.resolve('playwright-core')), 'lib/utilsBundle.js'));
 const gl = process.env.LOOK_BACKEND === 'webgl';
 const out = path.join(os.tmpdir(), 'endor-tile-lines', gl ? 'gl' : 'gpu');
 async function main() {
   fs.mkdirSync(out,{recursive:true});
-  const browser = await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser = await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const page = await browser.newPage({viewport:{width:960,height:640},deviceScaleFactor:1}), errors=[];
     page.on('pageerror',e=>errors.push(e.message));

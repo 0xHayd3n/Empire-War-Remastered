@@ -1,6 +1,6 @@
 // Inspect and capture the winning map in the real launcher, not a material ball. Bed-only
 // frame hides just the two optical sheet passes. No map files or unit state are changed.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -15,7 +15,7 @@ const out = path.join(
 );
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1440, height: 810 } });
     p.setDefaultTimeout(90000);

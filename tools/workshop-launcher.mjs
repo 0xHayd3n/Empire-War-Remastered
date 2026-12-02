@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { openBraveGame } from './open-brave-game.mjs';
 import { readLibrary } from './workshop-library.mjs';
 import { workshopPage } from './workshop-view.mjs';
 import { bindMedia, mediaFile } from './workshop-media.mjs';
@@ -85,7 +85,6 @@ export function serveWorkshop(port, openBrowser, startGame) {
   server.listen(port, '127.0.0.1', () => {
     const url = `http://127.0.0.1:${server.address().port}/`;
     console.log(`Workshop launcher: ${url}`);
-    if (openBrowser && process.platform === 'win32') execFile(path.join(process.env.SystemRoot, 'System32', 'rundll32.exe'),
-      ['url.dll,FileProtocolHandler', url], { windowsHide: true }, err => { if (err) console.warn('Open the printed launcher address.'); });
+    if (openBrowser) openBraveGame(url);
   });
 }

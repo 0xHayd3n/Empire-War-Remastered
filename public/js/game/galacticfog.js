@@ -290,6 +290,7 @@ function advance(g, state, viewer, elapsedFrames) {
     v.groundContents = !groundBlocked && !!(mask & VIS.GROUND_CONTENTS);
     v.groundCount = !groundBlocked && !!(mask & (VIS.GROUND_CONTENTS | VIS.GROUND_COUNT));
     v.fleetContents = !spaceBlocked && !!(mask & VIS.FLEET_CONTENTS);
+    if (g.universalPath === 1 && !g.humans && !g.observer && v.fleetContents && v.groundContents && v.discovered) v.surveyed = g.time;
     v.fleetCount = !spaceBlocked && !!(mask & (VIS.FLEET_CONTENTS | VIS.FLEET_COUNT));
     v.fleetPresence = !spaceBlocked && !!(mask & (VIS.FLEET_CONTENTS | VIS.FLEET_COUNT | VIS.FLEET_PRESENCE));
     v.fleetOverlay = !spaceBlocked && !!(mask & (VIS.FLEET_CONTENTS | VIS.FLEET_COUNT | VIS.MOST_POWERFUL));

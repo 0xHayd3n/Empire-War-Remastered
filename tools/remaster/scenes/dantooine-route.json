@@ -1,0 +1,11 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "map": "_MP_LAND_DANTOOINE.TED",
+  "edition": "foc",
+  "order": [],
+  "mode": "instant",
+  "stamp": "8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "question": "Can you pick out the moving squad at the muster, then distinguish the worn crossing from the rocky shoulder as the camera approaches and leaves the ruin?",
+  "stops": ["squad", "command", "approach-near", "ruin-crossing", "reverse", "return"],
+  "between": 2
+}

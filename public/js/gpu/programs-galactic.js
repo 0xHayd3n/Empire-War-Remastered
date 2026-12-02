@@ -1,4 +1,6 @@
 import { families, PASS_WGSL, simple, texBinding, col3, vec4, num } from './programs.js';
+import { mediumVertex, mediumVertGPU, mediumFragment, starsVertex, starsGPU } from '../game/spiral-shaders.js';
+import { galaxyPlanetFilm } from '../galaxy-planet-film.js';
 import { airColumn } from '../planetshine.js';
 import { planetVertex } from '../planetshader.js';
 
@@ -14,13 +16,13 @@ struct Planet {
   fillDir2: vec3f, orbitalAir: f32,
   fillColor2: vec3f, cloudLayer: f32,
   ambient: vec3f, planetColumn: f32,
-  emissive: vec3f, _d: f32,
-  diffuse: vec3f, _e: f32,
-  specular: vec3f, _f: f32,
-  sunSpecular: vec3f, _g: f32,
+  emissive: vec3f, galaxyExposure: f32,
+  diffuse: vec3f, hasRelief: f32,
+  specular: vec3f, hasCloudRelief: f32,
+  sunSpecular: vec3f, hasNightLights: f32,
   cityColor: vec3f, _h: f32,
   atmosphere: vec4f,
-  lightScale: vec4f,
+  lightScale: vec4f, planetFinish: vec2f,
 }
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
@@ -59,6 +61,7 @@ fn fillLight(n: vec3f, d: vec3f, color: vec3f) -> vec3f {
     D.PLANET_FIXED
       ? `
   worldNormal=normalize(inverseRotation*i.normal/determinant);
+  o.vLight=vec3f(0.0,0.0,dot(worldNormal,U.sunDir));
   o.vFill=clamp(U.emissive+U.diffuse*U.ambient+U.diffuse*U.lightScale.rgb*(
     U.sunColor*max(dot(worldNormal,U.sunDir),0.0)
     +U.fillColor*max(dot(worldNormal,U.fillDir),0.0)
@@ -90,8 +93,10 @@ fn fillLight(n: vec3f, d: vec3f, color: vec3f) -> vec3f {
   ${
     D.PLANET_FIXED
       ? `
+  ${galaxyPlanetFilm(true, true, true)}
   return vec4f(2.0*v.vFill*mix(base.rgb,cloud.rgb,cloud.a),v.vAlpha);`
       : `
+  ${galaxyPlanetFilm(true, !!D.PLANET_DX8)}
   let decodedNormal=normal.rgb*2.0-1.0;
   var rim=v.vRim; var sunVis=1.0; var air=vec3f(0.0);
   let shell=U.planetColumn>0.0 && U.atmosphere.a>0.0 && max(U.atmosphere.r,max(U.atmosphere.g,U.atmosphere.b))>0.0;
@@ -154,7 +159,7 @@ const planet = {
   ],
   textures: m => ['map', 'normalMap', 'cloudMap', 'cloudNormalMap'].map(k => m.uniforms[k] && m.uniforms[k].value),
   block: {
-    size: 224,
+    size: 240,
     fill(m, f) {
       const U = m.uniforms;
       const c = (o, k) => col3(f, o, U[k] && U[k].value);
@@ -176,9 +181,15 @@ const planet = {
       c(32, 'diffuse');
       c(36, 'specular');
       c(40, 'sunSpecular');
+      f[31] = num(U.galaxyExposure);
+      f[35] = num(U.hasRelief);
+      f[39] = num(U.hasCloudRelief);
+      f[43] = num(U.hasNightLights);
       c(44, 'cityColor');
       vec4(f, 48, U.atmosphere && U.atmosphere.value);
       vec4(f, 52, U.lightScale && U.lightScale.value);
+      f[56] = U.planetFinish?.value.x ?? 0.006;
+      f[57] = U.planetFinish?.value.y ?? 1;
     }
   },
   params() {}
@@ -213,6 +224,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 
 const routeQuads = simple({
   name: 'routeQuads',
+  variant: m => m.defines?.LANE_OPAQUE ? 'opaque' : m.defines?.LANE_MODULATE ? 'modulate' : 'rgba',
   textures: ['map'],
   match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.map && m.vertexShader.includes('attribute vec3 aAcross;'),
   vertex: () => [
@@ -223,12 +235,16 @@ const routeQuads = simple({
     ['aWidth', 1, 4],
     ['aColor', 4, 5]
   ],
-  code: () =>
+  code: m =>
     `
 struct VIn { @location(0) position: vec3f, @location(1) side: f32, @location(2) uv: vec2f, @location(3) aAcross: vec3f, @location(4) aWidth: f32, @location(5) aColor: vec4f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vColor: vec4f }
 @vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vColor = i.aColor; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position + i.aAcross * i.side * i.aWidth * .5, 1.0)); return o; }` +
-    FLAT_FS('v.vColor')
+    (m.defines?.LANE_OPAQUE || m.defines?.LANE_MODULATE ? `
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let rgb = textureSample(mapT, mapS, v.vUv).rgb * v.vColor.rgb;
+  return ${m.defines.LANE_MODULATE ? 'vec4f(mix(vec3f(1.0), rgb, v.vColor.a), 1.0)' : 'vec4f(rgb, v.vColor.a)'};
+}` : FLAT_FS('v.vColor'))
 });
 
 const colored = (name, n, test) =>
@@ -252,4 +268,13 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 const routeSparks = colored('routeSparks', 4, '\nattribute vec4 aColor;\nvarying vec2 vUv;');
 const fleetLines = colored('fleetLines', 3, '\nattribute vec3 aColor;\nvarying vec2 vUv;');
 
-families.push(planet, route, routeQuads, routeSparks, fleetLines);
+const spiralMedium = simple({
+  name: 'spiralMedium', match: m => m.vertexShader === mediumVertex, textures: ['grain'],
+  params: [['form','v4'],['axis','v4'],['armTint','c3'],['coreTint','c3'],['diskLight','f']],
+  vertex: () => [['position', 3, 0]], code: () => mediumVertGPU + mediumFragment(true)
+});
+const spiralStars = simple({
+  name: 'spiralStars', match: m => m.vertexShader === starsVertex, params: [['pixels', 'f'], ['stellarLight','v2']],
+  vertex: () => [['position', 3, 0]], perInstance: [['source', 4, 1], ['radiance', 3, 2]], code: () => starsGPU
+});
+families.push(planet, route, routeQuads, routeSparks, fleetLines, spiralMedium, spiralStars);

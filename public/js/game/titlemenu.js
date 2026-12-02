@@ -4,6 +4,10 @@ import { onLanguageChange } from '../language.js';
 import { flightDeck } from './flightdeck.js';
 import { playTabs } from './playtabs.js';
 import { mountSocial, watchBell } from './socialpanel.js';
+import { mountLaunchDeck } from './launchdeck.js';
+import { mountHomeFlightDeck } from './homeflightdeck.js';
+import { mountHomeBattlefield } from './homebattlefield.js';
+import { mountHomePatrol } from './homepatrol.js';
 
 const single = 'IDC_MAIN_MENU_SINGLE_PLAYER_GAMES',
   multi = 'IDC_MAIN_MENU_MULTIPLAYER';
@@ -46,7 +50,7 @@ function glyph(key) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${icon[key]}</svg>`;
 }
 
-export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, findMatch, mapRotation } = {}) {
+export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, findMatch, mapRotation, profile } = {}) {
   const known = new Set([
     ...chrome,
     single,
@@ -81,7 +85,14 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     grid = $('.mode-grid'),
     back = $('.mode-back'),
     drawer = $('dialog');
-  let flight = null;
+  const homePreview = document.querySelector('meta[name="swr-universal"]') &&
+      new URLSearchParams(location.search).get('universal-home'),
+    survey = homePreview === 'campaign-survey' && allowed('IDC_CUSTOM_CAMPAIGN_BUTTON'),
+    battlefieldHome = homePreview === 'battlefield-first' && profile && allowed('IDC_SKIRMISH_GAMES_BUTTON'),
+    patrolHome = homePreview === 'patrol-home' && !!profile,
+    flightHome = homePreview === 'flight-deck' || battlefieldHome,
+    preview = survey || homePreview === 'launch-deck' || flightHome || patrolHome;
+  let launchDeck, homeDeck, battlefield, patrol, onlineEntry, coverRequest, flight = null;
   let section = 'home',
     playEntry = 'TITLE_PLAY',
     lane = 'solo',
@@ -106,7 +117,11 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     parent.append(b);
     return b;
   };
-  const find = id => [...veil.querySelectorAll('[data-id]')].find(b => b.dataset.id === id);
+  const find = id => {
+    const matches = [...veil.querySelectorAll('[data-id]')].filter(b => b.dataset.id === id);
+    return (flightHome && matches.length > 1 && matches.find(b => b.checkVisibility())) || matches[0];
+  };
+  const modeRows = isSolo => isSolo ? solo : canMatch ? multiplayerDoors : online;
   const focus = () => {
     const fallback = section === 'home' ? find('TITLE_PLAY') : veil.hasAttribute('data-immersive') ? find('FLIGHT_PLAYLIST') : back;
     (active?.isConnected && active.checkVisibility() && !active.disabled ? active : fallback)?.focus({ preventScroll: true });
@@ -121,7 +136,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
   };
   const settle = (from, to) => {
     calm();
-    if (from === to || typeof body.animate !== 'function' || !$('.flight-deck').hidden) return;
+    if (from === to || (patrolHome && to === 'home') || typeof body.animate !== 'function' || !$('.flight-deck').hidden) return;
     if (menuMotion.matches) return;
     const depth = { home: 0, play: 1, workshop: 1, customize: 1, custom: 2, multi: 2 },
       forward = (depth[to] ?? 0) >= (depth[from] ?? 0),
@@ -233,10 +248,18 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
   function goBack() {
     if (flight?.back()) return;
     if (section === 'multi' || section === 'custom') {
+      if (onlineEntry) return show('home', onlineEntry);
       lane = 'online';
       return show('play', !canMatch ? multi : section === 'custom' ? 'PLAY_CUSTOM' : 'PLAY_MATCHMAKING');
     }
     show('home', section === 'play' ? playEntry : 'TITLE_' + section.toUpperCase());
+  }
+  function refreshPatrolCover() {
+    coverRequest?.abort();
+    const request = coverRequest = new AbortController();
+    import('./recentcampaigns.js').then(m => m.latestCampaignCover(request.signal)).catch(() => null).then(art => {
+      if (!request.signal.aborted) launchDeck.setCheckpointArt(art);
+    });
   }
   function show(which, focusId, confirmed = false) {
     const guard = $('.command-desk').firstChild?.leaveDraft;
@@ -254,6 +277,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     deck.hidden = which !== 'multi' || !canMatch;
 
     section = which;
+    coverRequest?.abort();
     const home = which === 'home',
       play = which === 'play',
       ticket = ++generation;
@@ -267,15 +291,26 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     browser.replaceChildren();
     browser.hidden = !play;
     body.hidden = home;
-    $('.home-rail').hidden = !home;
+    $('.home-rail').hidden = !home || preview;
     $('.home-body').hidden = !home;
-    $('.home-feature').replaceChildren();
+    $('.home-feature')?.replaceChildren();
     veil.scrollTop = 0;
     veil.dataset.section = which;
     grid.replaceChildren();
-    showNotices(home ? def : which === 'custom' || which === 'multi' ? multiDef : null);
+    showNotices(home ? noticeForHome() : which === 'custom' || which === 'multi' ? multiDef : null);
     if (home) {
-      feature(ticket);
+      if (launchDeck) {
+        launchDeck.reset();
+        if (allowed('CONTINUE') && patrolHome) refreshPatrolCover();
+        else if (allowed('CONTINUE')) {
+          launchDeck.setCheckpoint('loading');
+          Promise.resolve().then(latest).then(row => {
+            if (ticket === generation) launchDeck.setCheckpoint(row ? 'ready' : 'empty', row);
+          }).catch(() => {
+            if (ticket === generation) launchDeck.setCheckpoint('error');
+          });
+        }
+      } else feature(ticket);
       veil.scrollTop = homeScroll;
       if (focusId) {
         active = find(focusId);
@@ -313,7 +348,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
       playTabs(browser, tabs, lane, (panel, selected) => {
         lane = selected;
         const isSolo = lane === 'solo';
-        renderTiles(panel, isSolo ? solo : canMatch ? multiplayerDoors : online);
+        renderTiles(panel, modeRows(isSolo));
         showNotices(isSolo ? singleDef : multiDef);
       });
     } else {
@@ -323,6 +358,34 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     active = find(focusId) || back;
     focus();
     settle(from, which);
+  }
+  function noticeForHome() {
+    const opened = homeDeck?.lane();
+    return opened ? { controls: [...def.controls, ...(opened === 'solo' ? singleDef : multiDef).controls] } : def;
+  }
+  function renderHomeModes(panel, lane) {
+    const list = document.createElement('div');
+    list.className = 'fh-manifest';
+    panel.append(list);
+    for (const [id, label, key, , copy, family] of modeRows(lane === 'solo')) {
+      if (!allowed(id) && !(canMatch && multiplayerDoors.some(row => row[0] === id))) continue;
+      const tile = document.createElement('div');
+      tile.className = 'fh-slot';
+      list.append(tile);
+      const labelText = key === 'network' ? label : text(id, label);
+      const b = button(tile, id, labelText);
+      b.className = 'fh-mode';
+      b.setAttribute('aria-label', labelText);
+      b.disabled = key === 'network';
+      const desc = document.createElement('small');
+      desc.textContent = copy;
+      b.append(desc);
+      if (family && allowed('IDC_LOAD_GAME_MAIN')) {
+        const load = button(tile, 'load-' + family, 'Load save');
+        load.className = 'fh-load';
+        load.setAttribute('aria-label', 'Load ' + labelText + ' save');
+      }
+    }
   }
   function showNotices(definition) {
     const notices = $('.title-notices');
@@ -365,9 +428,9 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     }
   }
   const textPlay = () => db.t('TEXT_BUTTON_PLAY') || 'Play';
-  const playButton = button(nav, 'TITLE_PLAY', '');
-  playButton.innerHTML = `<span>${glyph('launch')}<b class="play-label"></b></span>`;
-  for (const [label, tag, copy, photo, scene] of [
+  const playButton = preview ? null : button(nav, 'TITLE_PLAY', '');
+  if (playButton) playButton.innerHTML = `<span>${glyph('launch')}<b class="play-label"></b></span>`;
+  for (const [label, tag, copy, photo, scene] of preview ? [] : [
     ['Workshop', 'Mod exchange', 'Browse mods and build playsets.', 'story', 'relay'],
     ['Army Painter', 'Faction markings', 'Paint a livery for your armies and fleets.', 'archive', 'fleet']
   ]) {
@@ -393,6 +456,37 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     b.setAttribute('aria-haspopup', 'dialog');
     b.setAttribute('aria-expanded', 'false');
   }
+  if (preview) {
+    const tools = [find('bell'), find('cog')];
+    if (flightHome) {
+      veil.dataset.homeFlightDeck = '';
+      homeDeck = launchDeck = mountHomeFlightDeck($('.home-body'), { button, tools, prefetch, canContinue: allowed('CONTINUE') });
+      if (battlefieldHome) {
+        veil.dataset.homeBattlefield = '';
+        $('#fh-departures-label').textContent = 'More ways to play';
+        const modes = document.createElement('button');
+        modes.type = 'button';
+        modes.className = 'bf-modes-link';
+        modes.textContent = 'Other modes';
+        modes.onclick = () => find('TITLE_PLAY')?.focus();
+        $('.fh-brand').replaceWith(modes);
+        const field = document.createElement('div');
+        field.className = 'home-battlefield';
+        $('.fh-identity').replaceWith(field);
+        battlefield = mountHomeBattlefield(field, { button, profile });
+      }
+    } else {
+      veil.dataset.launchDeck = '';
+      launchDeck = mountLaunchDeck($('.home-body'), { button, survey, patrol: patrolHome, prefetch, tools, canContinue: allowed('CONTINUE') });
+      if (patrolHome) {
+        veil.dataset.homePatrol = '';
+        const title = $('.ld-title');
+        $('.ld-brand').replaceWith(title);
+        $('.ld-identity').remove();
+        if (profile === 'stock') patrol = mountHomePatrol(veil);
+      }
+    }
+  }
   $('.title-bar').onkeydown = e => {
     const all = [...$('.title-bar').querySelectorAll('button')],
       i = all.indexOf(e.target);
@@ -404,7 +498,13 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     }
   };
   veil.addEventListener('keydown', e => {
-    if ((e.key === 'Escape' || (e.key === 'Backspace' && veil.hasAttribute('data-immersive') && !e.target.closest('input,textarea,[contenteditable=true]'))) && !e.defaultPrevented && !drawer.open && section !== 'home') {
+    if (e.defaultPrevented || drawer.open) return;
+    if (section === 'home') {
+      if (e.key === 'Escape' && !busy && homeDeck?.close()) {
+        e.preventDefault();
+        showNotices(def);
+      }
+    } else if (e.key === 'Escape' || (e.key === 'Backspace' && veil.hasAttribute('data-immersive') && !e.target.closest('input,textarea,[contenteditable=true]'))) {
       e.preventDefault();
       goBack();
     }
@@ -426,27 +526,39 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     active = drawer.open ? source : b;
     if (drawer.open) closeDrawer(); // Hand a native action focus immediately; never stack it behind the sidebar.
     if (id === 'TITLE_WORKSHOP' || id === 'TITLE_CUSTOMIZE') return show(id.slice(6).toLowerCase());
-    if (id === 'PLAY_MATCHMAKING') return show('multi', 'FLIGHT_PLAYLIST');
-    if (id === 'PLAY_CUSTOM') return show('custom', 'IDC_OK_MAIN');
+    if (id === 'PLAY_MATCHMAKING' || id === 'PLAY_CUSTOM') {
+      onlineEntry = homeDeck && section === 'home' ? id : null;
+      return id === 'PLAY_MATCHMAKING' ? show('multi', 'FLIGHT_PLAYLIST') : show('custom', 'IDC_OK_MAIN');
+    }
+    if (section === 'home' && homeDeck?.toggle(id)) {
+      showNotices(noticeForHome());
+      return;
+    }
     if (id === 'TITLE_PLAY' || id === 'BROWSE_MODES') {
       playEntry = id;
       return show('play', 'TITLE_BACK');
     }
     busy = true;
     try {
-      await actions.get(id)?.();
+      await actions.get(id)?.(id === 'TITLE_BATTLEFIELD' ? battlefield?.selection() : undefined);
     } finally {
       busy = false;
     }
   });
   const repaint = () => {
-    playButton.querySelector('.play-label').textContent = textPlay();
+    if (homeDeck) homeDeck.populate(renderHomeModes);
+    else if (launchDeck) launchDeck.setPlayLabel(textPlay());
+    else playButton.querySelector('.play-label').textContent = textPlay();
     show(section);
   };
   const unsub = onLanguageChange(repaint);
   repaint();
   document.body.append(veil);
+  battlefield?.start();
+  patrol?.start();
   const stopBell = watchBell(find('bell'), drawer);
+  const changed = () => { if (section === 'home') refreshPatrolCover(); };
+  if (patrolHome && allowed('CONTINUE')) addEventListener('swr-save-list-changed', changed);
   return {
     veil,
     ctl: find,
@@ -455,6 +567,9 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
     on: (id, fn) => actions.set(id, fn),
     close() {
       flight?.dispose();
+      patrol?.close();
+      coverRequest?.abort();
+      removeEventListener('swr-save-list-changed', changed);
       calm();
       generation++;
       closeDrawer();

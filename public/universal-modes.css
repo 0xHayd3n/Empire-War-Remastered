@@ -6,6 +6,7 @@
 @import url('command-factions.css');
 @import url('skirmish-seat-cards.css');
 @import url('universal-settings.css');
+@import url('gameplay-guide.css');
 
 /* Saves keep their mounted staging dialogs and fallback picker. */
 .uc-window {
@@ -87,4 +88,12 @@
 }
 .era-panel footer {
   margin-top: 18px;
+}
+.era-archive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.era-replay-status:empty {
+  display: none;
 }

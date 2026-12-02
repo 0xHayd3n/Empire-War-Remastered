@@ -37,6 +37,26 @@ export function naturalSlot(role, shader, texture) {
   if (slot !== 'auto') return slot;
   return role === 'auto' ? '' : role;
 }
+// Native 2K scan: world-scale triplanar mapping keeps the original silhouette
+// and prevents stretching across old atlas seams. Signed XY normal slopes are
+// projected onto the actual face; alpha of the surface map is roughness.
+export function sceneryProjection(wg) {
+  const V=wg?'vec3f':'vec3', L=wg?'let':'vec3', F=wg?'let':'vec4',
+    p=wg?'v.vWorldPos*D.colorization.w':'vWorldPos*colorization.w',
+    sample=(normal,axis)=>wg
+      ? `textureSample(${normal?'normalT,normalS':'mapT,mapS'},scP.${axis})`
+      : `texture2D(${normal?'normalMap':'map'},scP.${axis})`;
+  return `
+    ${L} scP=${p};
+    ${L} aw=abs(n); ${L} bw=aw*aw*aw*aw; ${L} sw=bw/max(dot(bw,${V}(1.)),.0001);
+    ${F} sx=${sample(true,'yz')}; ${F} sy=${sample(true,'xz')}; ${F} sz=${sample(true,'xy')};
+    albedo=${sample(false,'yz')}.rgb*sw.x+${sample(false,'xz')}.rgb*sw.y+${sample(false,'xy')}.rgb*sw.z;
+    ${L} tx=sx.xyz*2.-1.; ${L} ty=sy.xyz*2.-1.; ${L} tz=sz.xyz*2.-1.;
+    ${L} slope=${V}(0.,tx.x,tx.y)*sw.x+${V}(ty.x,0.,ty.y)*sw.y+${V}(tz.x,tz.y,0.)*sw.z;
+    n=normalize(n+(slope-dot(slope,n)*n)*.83);
+    gloss=1.-dot(${V}(sx.a,sy.a,sz.a),sw);`;
+}
+
 // The authored normal supplies relief; a white legacy alpha channel on a rock is
 // not a polished coating. Diffuse lighting already includes the map sun, sky,
 // cloud/cast visibility, soil and bolt lights. A wet dielectric still isn't metal.

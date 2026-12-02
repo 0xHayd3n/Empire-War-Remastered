@@ -1,9 +1,9 @@
 // Compare accepted movement on two clean stock lanes. No manual foot events,
 // no edit of the height buffer, and no direct call to a footprint producer.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ serviceWorkers: 'block' }),
       errors = [];

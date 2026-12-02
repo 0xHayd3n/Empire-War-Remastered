@@ -1,6 +1,8 @@
 import { createBoarding, recoveredPrize } from './derelicttactical.js';
+import { yardType } from './relief-operation.js';
 import { placeVessel, vesselResult } from './campaignvessels.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
+import { isMarkerRole } from './markerrole.js';
 
 import { db } from '../gamedata.js';
 import { tacticalTransportType } from './invasion.js';
@@ -330,9 +332,8 @@ function placeAtMarker(unit, marker) {
 }
 
 export function markers(map, name) {
-  const want = name.toUpperCase().replace(/[\s_]+/g, ' ');
   return map.objects
-    .filter(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === want)
+    .filter(o => isMarkerRole(o.type, name))
     .map(o => ({ x: o.pos[0], y: o.pos[1], z: o.pos[2] || 0, heading: (o.rot[2] * Math.PI) / 180 }));
 }
 
@@ -460,7 +461,7 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
     y: -defend.y || 0
   };
   {
-    const m = map.objects.find(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === 'ATTACKER ENTRY POSITION');
+    const m = map.objects.find(o => isMarkerRole(o.type, 'Attacker Entry Position'));
     const p = ((m?.rot[1] || 0) * Math.PI) / 180,
       y = ((m?.rot[2] || 0) * Math.PI) / 180;
     w.retreatDir = { x: -Math.cos(p) * Math.cos(y), y: -Math.cos(p) * Math.sin(y), z: Math.sin(p) };
@@ -585,13 +586,27 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
       t.spawnPoints.push({ x: at.x, y: at.y, heading: Number.isFinite(at.heading) ? at.heading : Math.atan2(-at.y, -at.x) });
     }
   if (cb.recovery) createBoarding(cb, book);
+  if (cb.relief === 'supported') {
+    const t = db.type(yardType);
+    const a = Math.atan2(defend.y - entry.y, defend.x - entry.x);
+    const at = (v, lo, hi) => Math.max(lo + 200, Math.min(hi - 200, v));
+    if (t) {
+      const x = at(entry.x - 460 * Math.sin(a), w.min.x, w.max.x);
+      const y = at(entry.y + 460 * Math.cos(a), w.min.y, w.max.y);
+      const yard = w.spawn(t, owner(teams[cb.attacker.team]), x, y, a);
+      if (yard) {
+        yard.reliefSupport = true;
+        book.reliefYard = yard;
+      }
+    }
+  }
   w.recountPop();
   return book;
 }
 
 export function sideBeaten(w, team) {
   for (const u of w.units)
-    if (!u.dead && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
+    if (!u.dead && !u.reliefSupport && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
   for (const s of w.squads) if (!s.dead && s.player.team === team && s.player.id >= 0 && spaceVictoryRelevant(s.type)) return false;
   return true;
 }
@@ -668,6 +683,7 @@ export function battleResult(w, book, cb, winnerTeam) {
     planet: cb.planet,
     ...vesselResult(cb, book, alive),
     ...(cb.recovery ? recoveredPrize(cb, book, winnerTeam, alive) : {}),
+    ...(cb.relief ? { relief: cb.relief } : {}),
     alive,
     station: !!(book.station && !book.station.dead),
     stationLevel,

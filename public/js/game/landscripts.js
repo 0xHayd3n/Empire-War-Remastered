@@ -672,6 +672,13 @@ export class LandScripts {
               u.scriptZ = z;
             }
           }
+          // A scripted jump is not travel: any existing tread trail resumes from the
+          // landed position instead of smearing marks back across the skipped ground.
+          if (u.markAt) {
+            u.markAt[0] = u.x;
+            u.markAt[1] = u.y;
+          }
+          if (u.tracks) u.tracks.gone = 0;
         }
         q.foe = null;
         q.march = null;

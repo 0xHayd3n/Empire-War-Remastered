@@ -1,3 +1,7 @@
+import { fallbackPortraitUrl, markPortrait, portraitClassLabel } from './portraitbadge.js';
+import { CommandDeck } from './commanddeck.js';
+import { battleLineHealth, decorateBattleLineClass, decorateBattleLineSlot, setBattleLineSlotInput } from './battleline-roster.js';
+import { TacticalPortraits } from './tactical-portrait.js';
 import { reserveCards, reserveSignature, wireReserveCard } from './reservecards.js';
 import { FAST_FORWARD } from './galacticspeed.js';
 import { db, loadFileList } from '../gamedata.js';
@@ -7,11 +11,11 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, warmIcons, iconAdditiveUrl } from '../icons.js';
+import { iconUrl, iconCanvasRect, visibleIconRect, warmIcons, iconAdditiveUrl } from '../icons.js';
 import { fontFamily } from '../fonts.js';
-import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
+import { buildCost, isUpgradeType, companySpaceUnits, spacePop, reinforcePop } from './sim.js';
 import { parseAbilities } from './abilities.js';
-import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
+import { layoutSelectionPanels, layoutSpaceStackCards, slotClickSelection } from './commandbargroups.js';
 import { abilityLocked } from './blackmarket.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
@@ -65,6 +69,14 @@ export function iconNameFor(type) {
   return name;
 }
 
+export function battlePortraitUrl(type, alternate = null) {
+  for (const candidate of alternate && alternate !== type ? [type, alternate] : [type]) {
+    const name = iconNameFor(candidate);
+    if (visibleIconRect(name)) return iconUrl(name);
+  }
+  return fallbackPortraitUrl(type);
+}
+
 const memberIconCache = new WeakMap();
 function memberIcons() {
   let m = memberIconCache.get(db.types);
@@ -88,10 +100,20 @@ const ABILITY_ICONS = {
   MISSILE_SHIELD: 'i_sa_missile_jammer',
   CONCENTRATE_FIRE: 'i_sa_all_ships_concentrate_fire'
 };
-const abilityIcon = (kind, override) =>
-  (override && iconUrl(override)) ||
-  iconUrl((ABILITY_ICONS[kind] || 'i_sa_' + kind.toLowerCase()) + '.tga') ||
-  iconUrl('i_sa_blank_button.tga');
+const abilityArt = (kind, override) => {
+  const name = [override, (ABILITY_ICONS[kind] || 'i_sa_' + kind.toLowerCase()) + '.tga'].find(n => n && iconUrl(n));
+  return { name, url: iconUrl(name || 'i_sa_blank_button.tga') };
+};
+const abilityIcon = (kind, override) => abilityArt(kind, override).url;
+// Definitions are mount-scoped. Two units can share a handler kind but carry
+// different authored art and copy; do not keep the previous card's face.
+const abilityFaceKeys = new WeakMap();
+function abilityFaceKey(def) {
+  if (!abilityFaceKeys.has(def)) {
+    abilityFaceKeys.set(def, JSON.stringify([def.kind, def.icon, def.text, def.label, def.description, def.target, def.autofire]));
+  }
+  return abilityFaceKeys.get(def);
+}
 
 export function uiBoneTransforms(model) {
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
@@ -448,8 +470,19 @@ function keyBadge(b, id, fixed = null) {
   tag.style.top = art.length ? Math.min(...art.map(l => parseFloat(l.style.top))) + 1 + 'px' : '';
 }
 
+import { faceplateParts } from './faceplateparts.js';
+import {mountElementGeometry} from './elementgeometry.js';
+import { NativeHudLayout } from './nativehudlayout.js';
 export class CommandBar {
-  constructor(game, ui, data) {
+  // Artwork-only view: same shell, layers and painter, without installing a HUD,
+  // registering hotkeys or constructing a game.
+  static artwork(root, data, factionName) {
+    return Object.assign(Object.create(CommandBar.prototype), {
+      root, comps: data.comps, shell: data.shell, skin: data.skins?.get(factionName.toUpperCase()),
+      player: { factionName }, scale: 1, readouts: {}, slots: [], queueSlots: [], heroBars: {}
+    });
+  }
+  constructor(game, ui, data, mode = 'space') {
     this.game = game;
     this.ui = ui;
     this.world = game.world;
@@ -484,14 +517,22 @@ export class CommandBar {
     }
     this.reinforceOpen = false;
     this.scale = Math.min(innerHeight / 768, innerWidth / 1024);
+    this.unmountGeometry=mountElementGeometry(mode);
     this.build();
     this.makePadMenu();
     this.resize();
+    this.commandDeck = new CommandDeck(this, mode);
+    this.nativeHudLayout = new NativeHudLayout(this, mode);
     this.onResize = () => this.resize();
     addEventListener('resize', this.onResize);
   }
 
   destroy() {
+    this.portraits?.dispose();
+    this.nativeHudLayout?.destroy();
+    this.unmountGeometry?.();
+    this.disposeFaceplateLayout?.();
+    this.commandDeck?.restore();
     if (tipBar === this) tipBar = null;
     const mm = document.getElementById('minimap');
     if (mm && this.minimapHome) {
@@ -548,6 +589,7 @@ export class CommandBar {
     const s = Math.min(innerHeight / 768, innerWidth / 1024);
     this.scale = s;
     this.root.style.transform = `scale(${s})`;
+    this.commandDeck?.resize();
     const win = document.getElementById('reinforceWin'),
       side = document.getElementById('sidebar');
     win.style.transform = side.style.transform = `scale(${s})`;
@@ -700,6 +742,7 @@ export class CommandBar {
           .split(/\s+/)[0]
       : '';
     b.title = title || (tipId && db.t(tipId)) || '';
+    if (!this.game) return b;
     b.onmouseenter = () => {
       if (!b.classList.contains('dis')) this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
     };
@@ -715,10 +758,11 @@ export class CommandBar {
     const kinds = this.abilityKinds(),
       kind = kinds[n - 1];
     if (!kind) return null;
-    return { kind, units: (this.abilityButtons || []).filter(r => r.def.kind === kind).flatMap(r => r.units) };
+    const grouped = this.groupedAbilityUnits?.filter(c => c.defs.some(def => def.kind === kind)).flatMap(c => c.units.filter(u => u.abilities.some(a => a.def.kind === kind)));
+    return { kind, units: grouped ?? (this.abilityButtons || []).filter(r => r.def.kind === kind).flatMap(r => r.units) };
   }
   abilityKinds() {
-    return [...new Set((this.abilityButtons || []).map(r => r.def.kind))];
+    return [...new Set(this.groupedAbilityUnits?.flatMap(c => c.defs.map(def => def.kind)) ?? (this.abilityButtons || []).map(r => r.def.kind))];
   }
   abilityTips() {
     const kinds = this.abilityKinds();
@@ -786,7 +830,7 @@ export class CommandBar {
     return t;
   }
 
-  async drawFaceplate({ exclude = [], splitTop = false } = {}) {
+  async drawFaceplate({ exclude = [], splitTop = false, still = false } = {}) {
     const f = this.player.factionName.toUpperCase();
     const altOf = n => {
       const m = /_ALT(\d+)$/.exec(n);
@@ -813,8 +857,9 @@ export class CommandBar {
     g.imageSmoothingQuality = 'high';
     const images = new Map();
     for (const mesh of pick) images.set(mesh, await loadTextureCanvas(this.skinTexture(mesh.texture)).catch(() => null));
+    if(!cv.isConnected)return;
     const toPlate = (x, y) => [x * k, (H - y) * k];
-    const paintMesh = (ctx, mesh, shift = null) => {
+    const paintMesh = (ctx, mesh, shift = null, map = toPlate) => {
       const img = images.get(mesh);
       if (!img) return;
       const shade = meshShade(mesh),
@@ -822,7 +867,7 @@ export class CommandBar {
         moved = shift ? { ...mesh, verts: mesh.verts.map(v => ({ ...v, u: v.u + shift[0], v: v.v + shift[1] })) } : mesh;
       ctx.save();
       if (shade.additive) ctx.globalCompositeOperation = 'lighter';
-      drawMesh(ctx, art, moved, toPlate);
+      drawMesh(ctx, art, moved, map);
       ctx.restore();
     };
     for (const mesh of pick) paintMesh(g, mesh);
@@ -840,6 +885,11 @@ export class CommandBar {
         }
     } catch {}
     this.solid = { W, H, C, mw, mh, mask, cut: mh, topH: 0, contentW: Math.max(0, ...pick.map(m => m.rect.x + m.rect.w)) };
+    if (still) {
+      if (splitTop) this.splitTopPlate(cv, g, k);
+      return [...images.values()].some(Boolean);
+    }
+    const detached=new Map();
     const scrolling = pick.filter(m => meshShade(m).scroll && images.get(m));
     this.scrollLayer?.remove();
     this.scrollLayer = null;
@@ -869,14 +919,19 @@ export class CommandBar {
         lg.clearRect(0, 0, layer.width, layer.height);
         for (const mesh of scrolling) {
           const r = meshShade(mesh).scroll;
-          paintMesh(lg, mesh, [(t * r[0]) % 1, (t * r[1]) % 1]);
+          const shift=[(t * r[0]) % 1, (t * r[1]) % 1], part=detached.get(mesh);
+          if(part)part.draw(shift);else paintMesh(lg, mesh, shift);
         }
+        this.nativeHudLayout?.art?.paint(layer);
       };
       this.scrollFrame = requestAnimationFrame(tick);
     }
     this.plateTop?.remove();
     this.plateTop = null;
     if (splitTop) this.splitTopPlate(cv, g, k);
+    this.disposeFaceplateLayout?.();
+    this.disposeFaceplateLayout=faceplateParts(this,{pick,images,paintMesh,scrolling,detached,k,cv,g});
+    this.nativeHudLayout?.invalidate();
   }
 
   splitTopPlate(cv, g, k) {
@@ -923,7 +978,8 @@ export class CommandBar {
       const r = cv.getBoundingClientRect();
       if (!r.width || cx < r.left || cy < r.top || cx >= r.right || cy >= r.bottom) return false;
       const x = Math.floor((((cx - r.left) / r.width) * S.W) / S.C),
-        y = Math.floor((((cy - r.top) / r.height) * refH) / S.C);
+        fracY = (cy - r.top) / r.height,
+        y = Math.floor(((cv.hasAttribute('data-hud-mirrored') ? 1 - fracY : fracY) * refH) / S.C);
       return y >= first && S.mask[y * S.mw + x] === 1;
     };
     return at(this.plate, S.H, S.cut) || (!!this.plateTop && at(this.plateTop, S.topH, 0));
@@ -1018,6 +1074,7 @@ export class CommandBar {
         ui.arm(ui.armed === 'special' ? null : 'special');
       }
     });
+    if (sw?.type?.name && /ION[ _-]*CANNON/i.test(sw.type.name)) this.bWeapon.dataset.supportWeapon = 'ion';
     this.bWeapon.classList.add('dis');
     {
       const b = this.bWeapon,
@@ -1041,13 +1098,28 @@ export class CommandBar {
     this.bReinforce = this.button('b_reinforcement', {
       onClick: () => {
         if (game.reinforcementsEnabled?.[String(p.factionName || '').toUpperCase()] === false) return;
-        this.reinforceOpen = !this.reinforceOpen;
+        if (this.root.hasAttribute('data-battle-line') && this.commandDeck?.deployment) {
+          const bank = this.commandDeck.deployment;
+          if (bank.mode === 'reserve') bank.close(true);
+          else bank.openReserves();
+          return;
+        }
+        if (this.reinforceOpen) return this.closeReinforcements();
+        this.reinforceOpen = true;
         this.reinSig = '';
-        if (this.reinforceOpen) game.audio.play(p.faction.str('Reinforcements_Selection_SFXEvent'));
+        game.audio.play(p.faction.str('Reinforcements_Selection_SFXEvent'));
         this.refresh();
       },
       title: db.t('TEXT_TOOLTIP_REINFORCEMENTS') || 'Reinforcements'
     });
+    this.bReinforce.setAttribute('role', 'button');
+    this.bReinforce.tabIndex = 0;
+    this.bReinforce.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) this.bReinforce.click();
+    };
     this.bReinforce.style.setProperty('--flash', css(this.tex('b_reinforcement', 'Flash_Texture_Name')));
     // The flash texture outlines the button's square backing; a button drawn without one (a round mod icon) blinks its icon.
     this.bReinforce.classList.toggle('hb-flash-icon', !this.tex('b_reinforcement', 'Blank_Texture_Name'));
@@ -1136,6 +1208,8 @@ export class CommandBar {
       if (tipBar !== this) return;
       if (this.ui) this.refreshInfo();
       this.tips.update();
+      this.commandDeck?.hologram?.update();
+      this.commandDeck?.syncReadouts();
       this.lightLoop();
       requestAnimationFrame(fade);
     };
@@ -1181,7 +1255,34 @@ export class CommandBar {
     s.onclick = ev => this.slotClick(i, ev);
     s.onmouseenter = () => this.slotHover(i);
     s.onmouseleave = () => this.hideInfo();
+    s.onfocus = () => this.slotHover(i);
+    s.onblur = () => this.hideInfo();
+    s.onkeydown = e => {
+      if (!s.hasAttribute('data-roster-input') || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) this.slotClick(i, e);
+    };
     return { el: s, hp, sh, item: null };
+  }
+
+  paintPortrait(node, type, unit, models = true, building = false) {
+    markPortrait(node, node.classList.contains('deck-holo-render') ? null : type);
+    const land = this.game.land === true,
+      members = unit?.members || unit?.fighters,
+      bodies = !type || !models ? [] : members?.length ? members.filter(u => u?.type && !u.dead).map(u => u.type) :
+        land ? [] : [...companySpaceUnits(type), ...type.list('Squadron_Units').map(n => db.type(n)).filter(Boolean)];
+    const name = type ? iconNameFor(type) : '';
+    const atlas = visibleIconRect(name) ? iconUrl(name) : '';
+    let memberAtlas = '';
+    if (!atlas) for (const body of bodies) {
+      if (body === type) continue;
+      const source = iconNameFor(body);
+      if (visibleIconRect(source)) { memberAtlas = iconUrl(source); break; }
+    }
+    (this.portraits ||= new TacticalPortraits(this.game.portraitPrep)).bind(node, {
+      type, atlas, name, memberAtlas, fallback: type && !atlas && !memberAtlas ? fallbackPortraitUrl(type) : '', land, bodies, models, building
+    });
   }
 
   layout() {
@@ -1209,11 +1310,13 @@ export class CommandBar {
         this.unitScroll = 0;
         this.unitScrollSelection = new Set(units);
       }
-      const { items, columns, totalColumns, scrollColumns } = layoutSelectionPanels(units, held, skip, this.unitScroll);
+      const stacked = !this.game.land && this.root.hasAttribute('data-battle-line');
+      const native = layoutSelectionPanels(units, held, skip, stacked ? 0 : this.unitScroll);
+      const { items, totalColumns, scrollColumns } = stacked ? layoutSpaceStackCards(units, held, skip, this.unitScroll) : native;
       this.unitScroll = scrollColumns;
       this.barMode = 'units';
       this.buildBar?.set(totalColumns, 12 - skip, scrollColumns);
-      return { mode: 'units', items, columns };
+      return { mode: 'units', items, columns: native.columns };
     }
     this.barMode = 'build';
     const b = ui.builder();
@@ -1283,11 +1386,22 @@ export class CommandBar {
           false
         );
       else ui.select(slotClickSelection(it), false);
-    } else if (it.build) {
-      const r = this.game.command({ c: 'build', b: it.builder.id, type: it.build.name, n: ev.shiftKey ? 5 : 1 });
-      if (!(r && r.why)) this.game.audio.play('GUI_Button_Press_2_SFX');
-    }
+    } else if (it.build) this.orderProduction(it.builder, it.build, ev);
     ui.hudTimer = 0;
+  }
+
+  noteProductionReady(type) {
+    const ready = (this.battleProductionReady ||= new Map());
+    ready.set(type, 1 + (ready.get(type) || 0));
+  }
+  productionCost(type) { return String(buildCost(type)); }
+  reservePopulation(type) { return this.ui.world?.popOf?.(type) ?? reinforcePop(type); }
+  orderProduction(builder, type, event, padButton) {
+    const shift = event.shiftKey && (padButton === undefined || (padButton && /^(true|yes)$/i.test(padButton.val('Click_Shift'))));
+    const r = this.game.command({ c: 'build', b: builder.id, type: type.name, n: shift ? 5 : 1 });
+    if (!(r && r.why)) this.game.audio.play(padButton?.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
+    this.ui.hudTimer = 0;
+    return r;
   }
 
   slotHover(i) {
@@ -1307,8 +1421,18 @@ export class CommandBar {
     };
   }
 
-  showInfo(type, { builder = null, pinned = false, flagship = false, reserveLabel = '', unitName = '' } = {}) {
-    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + reserveLabel + (unitName ? '|' + unitName : '');
+  showInfo(
+    type,
+    { builder = null, pinned = false, flagship = false, reserveLabel = '', unitName = '', compactBuild = false } = {}
+  ) {
+    const key =
+      type.name +
+      '|' +
+      (builder ? builder.id : '') +
+      (flagship ? '|flagship' : '') +
+      (compactBuild ? '|build' : '') +
+      reserveLabel +
+      (unitName ? '|' + unitName : '');
     this.infoPinned = pinned;
     const box = this.info;
     if (this.infoKey === key) {
@@ -1340,8 +1464,7 @@ export class CommandBar {
         .list(k)
         .map(n => db.type(n))
         .filter(Boolean)
-        .map(t => iconUrl(iconNameFor(t)))
-        .filter(Boolean)
+        .filter(t => iconUrl(iconNameFor(t)))
         .slice(0, 3);
     const good = icons('Encyclopedia_Good_Against'),
       bad = icons('Encyclopedia_Vulnerable_To');
@@ -1356,13 +1479,22 @@ export class CommandBar {
       use = this.world.tacticalPop?.(type) ?? src('Population_Value').num('Population_Value', 0),
       pop = use > 0 ? -use : type.num('Additional_Population_Capacity', 0);
     box.classList.remove('hint');
-    box.innerHTML = `<div class="etop"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
+    box.innerHTML = `<div class="etop${compactBuild ? ' deck-build-preview' : ''}"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
       <div class="ebody"><div class="eclass"><span></span><span class="eabil"></span></div><div class="eline"></div>
       <p class="etext"></p><p class="ewhy"></p>
       <div class="eagainst"><div class="good"><em></em><div class="eframe"></div></div><div class="bad"><em></em><div class="eframe"></div></div></div></div>`;
     const q = sel => box.querySelector(sel);
     q('.etop').style.backgroundImage = css(iconUrl('e_topbar.tga'));
-    q('.eicon').style.backgroundImage = css(iconUrl(iconNameFor(type)));
+    const icon = q('.eicon');
+    if (this.commandDeck?.hologram?.active && (!compactBuild || !isUpgradeType(type))) {
+      const portrait = el('deck-holo-render', icon);
+      icon.classList.add('deck-holo-figure');
+      this.paintPortrait(portrait, type, null, true, true);
+      decorateBattleLineClass(icon, type);
+    } else {
+      icon.style.backgroundImage = css(iconUrl(iconNameFor(type)));
+      markPortrait(icon, type);
+    }
     q('.etop b').textContent = flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name;
     q('.epop').textContent = pop ? String(Math.abs(pop)) : '';
     q('.epop').classList.toggle('adds', pop > 0);
@@ -1370,6 +1502,13 @@ export class CommandBar {
     q('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
     // a unit with its own name (ShipNameTextFiles) shows it in quotes in place of its class
     q('.eclass span').textContent = unitName ? `"${unitName}"` : cls;
+    const classLabel = portraitClassLabel(type);
+    if (classLabel && classLabel.toLowerCase() !== cls?.trim().toLowerCase()) {
+      const detail = document.createElement('div');
+      detail.className = 'portrait-word-detail';
+      detail.textContent = `Class: ${classLabel}`;
+      q('.eline').after(detail);
+    }
     for (const a of abil) {
       const i = document.createElement('i');
       i.style.backgroundImage = `${css(abilityIcon(a.kind, a.icon))}, ${css(this.tex('special_button_00', 'Blank_Texture_Name'))}`;
@@ -1384,9 +1523,10 @@ export class CommandBar {
       d.querySelector('em').textContent = label;
       const f = d.querySelector('.eframe');
       f.style.setProperty('--frame', css(iconUrl('e_against_frame.tga')));
-      for (const url of list) {
+      for (const t of list) {
         const i = document.createElement('i');
-        i.style.backgroundImage = css(url);
+        i.style.backgroundImage = css(iconUrl(iconNameFor(t)));
+        markPortrait(i, t);
         f.appendChild(i);
       }
     };
@@ -1446,7 +1586,7 @@ export class CommandBar {
 
   lightLoop() {
     const box = this.info,
-      want = !!box && !box.classList.contains('hidden'),
+      want = !!box && !box.classList.contains('hidden') && !this.commandDeck?.hologram?.active,
       at = this.movieAt;
     if (!at) return;
     let L = this.light;
@@ -1497,7 +1637,9 @@ export class CommandBar {
     });
   }
 
-  showHint(text, seconds) {
+  showHint(text, seconds, urgent = true) {
+    const holo = this.commandDeck?.hologram;
+    if (holo?.active) return holo.advice(text, seconds, urgent);
     const box = this.info;
     this.infoKey = 'hint';
     this.infoPinned = false;
@@ -1538,8 +1680,10 @@ export class CommandBar {
           }
         : null;
     }
-    const target = this.tipTarget || this.hoverTip;
-    if (target || !hinting) this.tips.hover(target);
+    const hologram = this.commandDeck?.hologram;
+    const target = this.commandDeck?.deployment?.tip() || this.tipTarget || hologram?.controlTip() || (!hologram?.active && this.hoverTip);
+    if (hologram?.active && !target && this.tips.popup) this.tips.destroy();
+    else if (target || !hinting) this.tips.hover(target);
   }
 
   weaponOf() {
@@ -1577,8 +1721,7 @@ export class CommandBar {
           this.game.audio.play('GUI_Bad_Sound');
           return;
         }
-        const r = this.game.command({ c: 'build', b: M.pad.id, type: slot.type.name, n: ev.shiftKey && c && /^(true|yes)$/i.test(c.val('Click_Shift')) ? 5 : 1 });
-        if (!(r && r.why)) this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
+        this.orderProduction(M.pad, slot.type, ev, c || null);
         this.hideInfo();
         this.ui.hudTimer = 0;
       };
@@ -1620,7 +1763,8 @@ export class CommandBar {
         const t = opts[i] || null;
         b.type = t;
         b.el.classList.toggle('on', !!t);
-        b.el.querySelector('.ic').style.backgroundImage = t ? css(iconUrl(iconNameFor(t))) : 'none';
+        const icon = b.el.querySelector('.ic');
+        this.paintPortrait(icon, t);
         b.el.querySelector('.cost').textContent = t ? buildCost(t) : '';
       });
     }
@@ -1654,6 +1798,7 @@ export class CommandBar {
     const shown =
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
     const tech = `${db.t('TEXT_TECH') || 'Tech:'} ${shown}`;
+    if (this.tTech.dataset.era !== String(shown)) this.tTech.dataset.era = shown;
     if (this.tTech.textContent !== tech) {
       this.tTech.textContent = tech;
       this.tPop.textContent = '';
@@ -1677,6 +1822,7 @@ export class CommandBar {
       if (on) this.weaponClock.style.setProperty('--cd', 100 * charge + '%');
     }
     this.superLaser?.refresh();
+    this.bPing.toggleAttribute('data-beacon-available', !!game.teamPingAvailable?.());
     this.bPing.classList.toggle('dis', !game.beaconReady?.());
     this.bPing.classList.toggle('sel', ui.armed === 'beacon');
     this.bReinforce.classList.toggle('flash', reinforcing && p.reinforcements.length > 0 && !this.reinforceOpen);
@@ -1692,11 +1838,13 @@ export class CommandBar {
       '|' +
       L.items
         .map(it =>
-          it ? (it.held ? 'h' : '') + (it.group ? 'g' + it.unit.id + 'x' + it.group.length : it.unit ? 'u' + it.unit.id : 'b' + it.build.name) : ''
+          it ? (it.held ? 'h' : '') + (it.group ? 'g' + it.group.map(u => u.id).join('/') : it.unit ? 'u' + it.unit.id : 'b' + it.build.name) : ''
         )
         .join(',');
-    if (sig !== this.sig) {
+    const battleLine = this.root.hasAttribute('data-battle-line');
+    if (sig !== this.sig || battleLine !== this.battleLineSlots) {
       this.sig = sig;
+      this.battleLineSlots = battleLine;
       L.items.forEach((it, i) => {
         const s = this.slots[i];
         s.item = it;
@@ -1704,16 +1852,17 @@ export class CommandBar {
         s.el.classList.toggle('on', !!it);
         s.el.classList.toggle('build', !!(it && it.build));
         const ic = s.el.querySelector('.ic');
-        ic.style.backgroundImage = type ? css(iconUrl(iconNameFor(type))) : 'none';
+        this.paintPortrait(ic, type, it?.unit);
+        if (battleLine && it?.unit) decorateBattleLineSlot(s.el, it.unit);
+        setBattleLineSlotInput(s.el, battleLine && it?.unit);
         let tint = s.el.querySelector('.tint');
         if (it && it.held) {
           if (!tint) {
             tint = document.createElement('i');
             tint.className = 'tint';
-            tint.style.cssText = 'background:rgb(230,230,40);mix-blend-mode:multiply;pointer-events:none;mask-size:100% 100%;-webkit-mask-size:100% 100%';
+            tint.style.cssText = 'background:rgb(230,230,40);mix-blend-mode:multiply;pointer-events:none;mask:var(--slot-portrait,none) center/contain no-repeat';
             ic.after(tint);
           }
-          tint.style.maskImage = tint.style.webkitMaskImage = ic.style.backgroundImage;
           tint.hidden = false;
         } else if (tint) tint.hidden = true;
         s.el.querySelector('.cost').textContent = it && it.build ? buildCost(it.build) : '';
@@ -1727,10 +1876,23 @@ export class CommandBar {
         b.style.display = x ? '' : 'none';
         if (x) b.style.backgroundImage = css(this.tex('special_border_00', 'Icon_Alternate_Texture_Name', x.part));
       });
-      const mine = L.columns.filter(
+      const nativePanels = L.columns.filter(
         c => !c.held && c.units[0].player === p && c.col === c.first && this.rect('special_button_' + String(c.col * 2).padStart(2, '0'))
       );
-      const abilityKey = mine.map(c => c.col + '+' + c.span + ':' + c.defs.map(def => def.kind).join('/')).join(',');
+      const mine = battleLine ? L.items.flatMap((entry, slot) => {
+        if (!entry?.unit || entry.held || entry.unit.player !== p || !entry.unit.abilities?.length) return [];
+        // A space stack can contain different cooldown or targeting states.
+        // Offer individual abilities after drilling down, not an ambiguous
+        // copy of the lead ship's controls. Selection-wide hotkeys stay native.
+        if (entry.direct && entry.group) return [];
+        const col = Math.floor(slot / 2);
+        const defs = [...new Map(entry.unit.abilities.map(({ def }) => [def.kind, def])).values()];
+        return [{ col, first: col, span: 1, defs, slot, units: entry.group || [entry.unit] }];
+      }) : nativePanels;
+      this.groupedAbilityUnits = battleLine ? nativePanels : null;
+      const abilityKey = (battleLine ? 'cards|' : 'native|') + mine.map(c =>
+        (c.slot ?? c.col) + '+' + c.span + ':' + c.defs.map(battleLine ? abilityFaceKey : def => def.kind).join('/')
+      ).join(',');
       // a panel's first ability button sits centred over it, each further one half a column to the right
       const abilityRect = (first, span, k) => {
         const own = this.rect('special_button_' + String(first * 2 + span - 1 + k).padStart(2, '0'));
@@ -1745,22 +1907,24 @@ export class CommandBar {
           c.defs.forEach((def, k) => {
             const rec = this.abilityButtons[i++];
             rec.units = unitsWith(c.units, def.kind);
-            rec.b.style.left = abilityRect(c.first, c.span, k).x + 'px';
+            rec.b.style.left = (abilityRect(c.first, c.span, k)?.x || 0) + 'px';
           });
         }
       } else {
         this.abilityKey = abilityKey;
+        for (const { b } of this.abilityButtons || []) b.remove();
         this.abilityLayer.replaceChildren();
         this.abilityButtons = [];
-        for (const { col, first, span, units, defs } of mine) {
+        for (const { col, first, span, units, defs, slot = first * 2 } of mine) {
           defs.forEach((def, k) => {
             const b = el('hab', this.abilityLayer);
             b.dataset.component = 'SPECIAL_BUTTON_' + String(col * 2 + span - 1 + k).padStart(2, '0');
             b._ability = def.kind;
-            const place = abilityRect(first, span, k);
+            const place = abilityRect(first, span, k) || { x: 0, y: 0, w: 24, h: 23 };
             b.style.cssText = `left:${place.x}px;bottom:${place.y}px;width:${place.w}px;height:${place.h}px`;
             b.style.setProperty('--blank', css(this.tex('special_button_00', 'Blank_Texture_Name')));
-            b.style.setProperty('--icon', css(def.text ? iconUrl('i_sa_blank_button.tga') : abilityIcon(def.kind, def.icon)));
+            const art = abilityArt(def.kind, def.icon);
+            b.style.setProperty('--icon', css(def.text ? iconUrl('i_sa_blank_button.tga') : art.url));
             b.style.setProperty('--over', css(this.tex('special_button_00', 'Mouse_Over_Texture_Name')));
             b.style.setProperty('--sel', css(this.tex('special_button_00', 'Selected_Texture_Name')));
             b.style.setProperty('--dark', css(this.tex('special_button_00', 'Disabled_Texture_Name')));
@@ -1788,18 +1952,29 @@ export class CommandBar {
             const rec = {
               b,
               def,
+              slot,
+              art,
               units: unitsWith(units, def.kind),
               rest:
                 (def.target === 'unit' ? ' — then click an enemy' : def.target === 'point' ? ' — then click a location' : '') +
                 (def.autofire ? ' · right-click: auto-fire' : '')
             };
             b.onclick = () => {
+              if (b.getAttribute('aria-disabled') === 'true') return;
               this.game.audio.play('GUI_Button_Press_2_SFX');
               ui.useAbility(def.kind, rec.units);
             };
             b.onmouseenter = () =>
               (this.tipTarget = { id: 'ability|' + def.kind, key: 'ability|' + def.kind + '|' + rec.hint, show: () => this.showAbility(rec) });
             b.onmouseleave = () => this.hideInfo();
+            b.onfocus = b.onmouseenter;
+            b.onblur = b.onmouseleave;
+            b.onkeydown = e => {
+              if (b.tabIndex !== 0 || (e.key !== 'Enter' && e.key !== ' ')) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (!e.repeat) b.click();
+            };
             b.oncontextmenu = ev => {
               ev.preventDefault();
               ev.stopPropagation();
@@ -1818,16 +1993,19 @@ export class CommandBar {
         }
         this.abilityTips();
       }
+      this.commandDeck?.refreshAbilityPlacement();
     }
     for (const s of this.slots) {
       const it = s.item;
-      if (!it || it.group) continue;
+      if (!it || (it.group && !battleLine)) continue;
       if (it.unit) {
         const u = it.unit,
-          f = u.healthFrac;
+          f = it.group ? battleLineHealth(it) : u.healthFrac;
+        if (it.group) s.hp.style.display = '';
         s.hp.firstChild.style.width = 100 * f + '%';
+        if (battleLine) s.hp.style.setProperty('--roster-health-tone', f <= 0.25 ? '#ef7767' : f <= 0.5 ? '#e9bd6c' : '#73d278');
         s.hp.firstChild.style.backgroundImage = css(iconUrl(`i_bar_health_small${Math.max(0, Math.min(10, Math.round(f * 10)))}.tga`));
-        const hasShield = !u.isSquad && u.maxShield > 0;
+        const hasShield = !it.group && !u.isSquad && u.maxShield > 0;
         s.sh.style.display = hasShield ? '' : 'none';
         if (hasShield) s.sh.firstChild.style.width = (u.shieldBarDown ? 0 : (100 * u.shield) / u.maxShield) + '%';
       } else {
@@ -1845,12 +2023,18 @@ export class CommandBar {
         s.el.querySelector('.num').textContent = done || q || '';
       }
     }
-    for (const { b, def, units } of this.abilityButtons || []) {
+    for (const rec of this.abilityButtons || []) {
+      const { b, def, units } = rec;
       const states = units
         .filter(u => !u.dead)
         .map(u => u.abilityState(def.kind))
         .filter(Boolean);
-      if (!states.length) continue;
+      if (!states.length) {
+        rec.deckAbilityPhase = null;
+        b.removeAttribute('data-deck-ready');
+        b.removeAttribute('data-deck-ready-pulse');
+        continue;
+      }
       const active = states.some(a => a.active),
         ready = states.some(a => !a.active && a.cooldown <= 0);
       b.classList.toggle('sel', active || ui.armed === 'ability:' + def.kind);
@@ -1863,13 +2047,27 @@ export class CommandBar {
         (!!def.mustBuy && abilityLocked(this.world.campaign, def, this.world.marketOf(units[0]))) ||
           (!!this.world.abilityBlocked && units.every(u => u.dead || this.world.abilityBlocked(u, def.kind)))
       );
+      const readyInk = battleLine && ready && !active && !b.classList.contains('off');
+      const phase = !battleLine || b.classList.contains('off') ? null : readyInk ? 'ready' : 'waiting';
+      const sameUnits = rec.deckAbilityUnits?.length === units.length && units.every((u, i) => rec.deckAbilityUnits[i] === u);
+      b.toggleAttribute('data-deck-ready', !!readyInk);
+      if (phase !== 'ready' || !sameUnits) b.removeAttribute('data-deck-ready-pulse');
+      else if (rec.deckAbilityPhase === 'waiting') b.setAttribute('data-deck-ready-pulse', '');
+      rec.deckAbilityPhase = phase;
+      if (!sameUnits) rec.deckAbilityUnits = units;
+      if (b.tabIndex === 0) {
+        b.setAttribute('aria-pressed', String(b.classList.contains('sel')));
+        b.setAttribute('aria-disabled', String(b.classList.contains('off')));
+      }
       const cd =
         !active && !ready ? Math.min(...states.map(a => (a.cooldown > 0 ? a.cooldown / (a.span || def.recharge || a.cooldown) : 0))) : 0;
       const left = Math.max(0, Math.min(1, cd));
       b.firstChild.style.display = left > 0 && left < 1 ? '' : 'none';
       b.firstChild.style.setProperty('--cd', 100 * (1 - left) + '%');
     }
+    this.commandDeck?.refreshSelection();
     this.refreshQueue();
+    this.commandDeck?.deployment?.update(battleLine);
     this.refreshSidebar();
     this.refreshHeroes();
     this.refreshReinforce();
@@ -1879,27 +2077,45 @@ export class CommandBar {
     const w = this.world,
       p = this.player,
       ships = [],
-      research = [];
+      research = [],
+      portraitQueue = this.root.hasAttribute('data-battle-line'),
+      seen = portraitQueue && this.game.land ? new Set() : null;
     for (const u of w.units) {
       if (u.dead || !u.buildQueues.size) continue;
-      for (const [name, q] of w.queuesOf(u, p)) q.forEach(it => (isUpgradeType(it.type) ? research : ships).push({ u, name, it }));
+      for (const [name, q] of w.queuesOf(u, p))
+        q.forEach((it, index) => {
+          // Land squads can expose the same side-wide queue through several builders.
+          if (seen?.has(it)) return;
+          seen?.add(it);
+          (isUpgradeType(it.type) ? research : ships).push({ u, name, it, index });
+        });
     }
     this.queueSlots.forEach((q, i) => {
       const x = i < 5 ? ships[i] : research[i - 5];
+      q.toggleAttribute('data-deck-queue', portraitQueue && !!x);
       q._item = x || null;
       q.style.display = x ? '' : 'none';
       if (!x) {
+        this.portraits?.release(q.firstElementChild);
         if (this.queueHovered === i && this.tipTarget?.id?.startsWith('queue' + i + '|')) this.hideInfo();
         return;
       }
-      const url = iconUrl(iconNameFor(x.it.type));
-      if (q._url !== url) {
-        q._url = url;
-        q.querySelector('.ic').style.backgroundImage = css(url);
+      const building = portraitQueue && !isUpgradeType(x.it.type);
+      this.paintPortrait(q.firstElementChild, x.it.type, null, building, building);
+      const first = x.index === 0;
+      const rail = q.querySelector('.prog');
+      const remaining = x.it.total > 0 ? Math.max(0, Math.min(1, x.it.left / x.it.total)) : 1;
+      const progress = first ? Math.round(100 * (1 - remaining)) : 0;
+      rail.style.height = 100 * remaining + '%';
+      if (portraitQueue) {
+        if (!rail.classList.contains('deck-build-progress')) rail.classList.add('deck-build-progress');
+        q.style.setProperty('--deck-build-progress', progress + '%');
+        if (q._deckQueueType !== x.it.type) {
+          q._deckQueueType = x.it.type;
+          decorateBattleLineSlot(q, { type: x.it.type, player: p });
+        }
       }
-      const first = x.u.buildQueues.get(x.name)[0] === x.it;
-      q.querySelector('.prog').style.height = 100 * (x.it.left / x.it.total) + '%';
-      q.lastChild.textContent = first ? Math.round(100 * (1 - x.it.left / x.it.total)) + '%' : '';
+      q.querySelector(':scope > span:not(.deck-unit-class)').textContent = first ? progress + '%' : portraitQueue ? 'Queued' : '';
       q.setAttribute('aria-label', (db.t(x.it.type.str('Text_ID')) || x.it.type.name) + ' — click to cancel');
       if (this.queueHovered === i && this.tipTarget?.id !== 'queue' + i + '|' + x.it.type.name) this.queueHover(i, true);
     });
@@ -1926,6 +2142,7 @@ export class CommandBar {
     }
     const wx = w.weatherNow?.();
     if (wx) rows.unshift({ weather: wx });
+    if (this.root.hasAttribute('data-battle-line')) rows.splice(wx ? 1 : 0);
     const sig = rows.map(r => (r.weather ? 'wx:' + r.weather.icon : r.type.name + (r.it ? '*' : ''))).join();
     if (sig !== this.sideSig) {
       this.sideSig = sig;
@@ -2002,9 +2219,16 @@ export class CommandBar {
     this.ui.select([h.e], ev.shiftKey);
   }
 
-  heroHover(h, on) {
-    if (on) this.tipOn('hero' + h.e.id, h.type);
-    else this.hideInfo();
+  heroHover(slot) {
+    this.heroTipSlot = slot;
+    if (slot) {
+      const { e, type } = slot._h;
+      this.tipOn('hero' + e.id, type);
+      this.heroTarget = this.tipTarget;
+    } else {
+      if (this.heroTarget && this.tipTarget === this.heroTarget) this.hideInfo();
+      this.heroTarget = null;
+    }
   }
 
   // A build queue item shows the encyclopedia popup of what it builds, as its unit button does.
@@ -2027,6 +2251,9 @@ export class CommandBar {
     const sig = list.map(h => h.e.id).join();
     if (sig !== bar.sig) {
       bar.sig = sig;
+      // Removing a hovered portrait does not dispatch mouseleave (Marschitect, 95969cd).
+      if (this.heroTipSlot && bar.el.contains(this.heroTipSlot)) this.heroHover(null);
+      if (this.portraits) for (const face of bar.el.querySelectorAll('.heroslot .face')) this.portraits.release(face);
       bar.el.replaceChildren();
       bar.el.style.display = list.length ? '' : 'none';
       if (!list.length) return;
@@ -2072,28 +2299,28 @@ export class CommandBar {
         d.innerHTML = '<i class="ring"></i><i class="face"></i><i class="over"></i><i class="hp"><b></b></i>';
         const [ring, face, over, hp] = d.children;
         const inset = ((1 - scale) / 2) * 100;
-        face.style.cssText = `inset:${inset}%;background-image:${css(iconUrl(iconNameFor(h.type)))}`;
+        face.style.cssText = `inset:${inset}%`;
+        this.paintPortrait(face, h.type, h.e);
         ring.style.backgroundImage = css(this.tex(id, 'Blank_Texture_Name'));
         over.style.backgroundImage = css(this.tex(id, 'Mouse_Over_Texture_Name'));
         hp.style.backgroundImage = css(this.tex('hero_hb_' + side + '00', 'Bar_Texture_Name'));
-        // The encyclopedia popup the unit buttons show, not a native title, for every hero icon, own or not.
+        // Every hero icon uses the encyclopedia tooltip, not the native title.
         d.setAttribute('aria-label', db.t(h.type.str('Text_ID')) || h.type.name.replace(/_/g, ' '));
-        d.onmouseenter = () => this.heroHover(d._h, true);
-        d.onmouseleave = () => this.heroHover(d._h, false);
+        const own = good && h.e.player === this.player;
+        d.onmouseenter = () => {
+          if (own) this.game.audio.play(this.comp(id).val('Mouse_Over_SFX'));
+          this.heroHover(d);
+        };
+        d.onmouseleave = () => { if (this.heroTipSlot === d) this.heroHover(null); };
         d.onmousedown = ev => ev.stopPropagation();
-        if (good && h.e.player === this.player) {
+        if (own) {
           const c = this.comp(id);
-          d.onmouseenter = () => {
-            this.game.audio.play(c.val('Mouse_Over_SFX'));
-            this.heroHover(d._h, true);
-          };
           d.onclick = ev => {
             ev.stopPropagation();
             this.game.audio.play(c.val('Click_SFX'));
             this.heroClick(d._h, ev);
           };
           d.ondblclick = () => this.heroFocus(d._h);
-          d.onmousedown = ev => ev.stopPropagation();
         }
         d._h = h;
         bar.el.appendChild(d);
@@ -2116,6 +2343,17 @@ export class CommandBar {
     }
   }
 
+  closeReinforcements() {
+    const win = document.getElementById('reinforceWin');
+    const restoreFocus = win?.contains(document.activeElement);
+    this.reinPress = null;
+    this.reinforceOpen = false;
+    this.reinSig = '';
+    this.ui.cancelPlacing();
+    this.refresh();
+    if (restoreFocus) this.bReinforce?.focus({ preventScroll: true });
+  }
+
   refreshReinforce() {
     const win = document.getElementById('reinforceWin'),
       p = this.player;
@@ -2133,8 +2371,10 @@ export class CommandBar {
       return;
     }
     this.reinSig = sig;
+    const opening = this.reinforceOpen && win.classList.contains('hidden');
     win.classList.toggle('hidden', !this.reinforceOpen);
     if (!this.reinforceOpen) return;
+    if (this.portraits) for (const slot of win.querySelectorAll('.rslot')) this.portraits.release(slot);
     win.replaceChildren();
     const mesh = this.rshell.get('REINFORCEMENT_WINDOW_ALT' + (rows - 1));
     if (!mesh) return;
@@ -2178,9 +2418,9 @@ export class CommandBar {
       const r = Math.floor(i / grid.cols),
         c = i % grid.cols;
       const s = at(el('rslot', win), grid.x[c], grid.y[r], 43, 43);
-      s.style.backgroundImage = css(iconUrl(iconNameFor(t)));
       s.style.setProperty('--over', css(iconAdditiveUrl('i_button_unit_frame_select.tga')));
       s.innerHTML = `<span>${n > 1 ? n : ''}</span>`;
+      this.paintPortrait(s, t, null);
       const tip = 'rein' + i;
       s.onmouseenter = () => this.tipOn(tip, t, null, card.detail);
       if (full(t)) {
@@ -2201,10 +2441,15 @@ export class CommandBar {
     close.style.setProperty('--icon', css(iconUrl('i_reinforcement_button.tga')));
     close.style.setProperty('--over', css(iconUrl('i_reinforcement_button_mouse_over.tga')));
     close.textContent = db.t('TEXT_BUTTON_CLOSE') || 'CLOSE';
-    close.onclick = () => {
-      this.reinforceOpen = false;
-      this.reinSig = '';
-      this.refresh();
+    close.setAttribute('role', 'button');
+    close.tabIndex = 0;
+    close.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) close.click();
     };
+    close.onclick = () => this.closeReinforcements();
+    if (opening) this.commandDeck?.revealReserves();
   }
 }

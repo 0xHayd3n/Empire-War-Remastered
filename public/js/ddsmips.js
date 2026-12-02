@@ -10,10 +10,11 @@ export function mipsFit(width, height) {
   return true;
 }
 
-function downsample(rgba, w, h, next, offset = 0) {
+function* downsample(rgba, w, h, next, offset = 0) {
   const nw = Math.max(1, w >> 1),
     nh = Math.max(1, h >> 1);
   for (let y = 0; y < nh; y++) {
+    if (y && !(y % 16)) yield;
     const row = y * 2 * w,
       row1 = Math.min(h - 1, y * 2 + 1) * w;
     for (let x = 0; x < nw; x++) {
@@ -30,7 +31,7 @@ function downsample(rgba, w, h, next, offset = 0) {
 
 // The GPU already has a compressed top level. Only its half-size RGBA result is
 // needed here. Decode whole rows of DXT blocks into one reusable 16-row strip.
-function firstMip(src, width, height, kind) {
+function* firstMip(src, width, height, kind) {
   const rows = 16,
     blockRowBytes = Math.ceil(width / 4) * (kind === 1 ? 8 : 16);
   const w = Math.max(1, width >> 1),
@@ -41,24 +42,48 @@ function firstMip(src, width, height, kind) {
     const at = (y / 2) * blockRowBytes,
       count = Math.min(height - 2 * y, rows);
     decodeDXT(src.subarray(at, at + Math.ceil(count / 4) * blockRowBytes), width, count, kind, strip);
-    downsample(strip, width, count, next, y * w * 4);
+    yield* downsample(strip, width, count, next, y * w * 4);
+    yield;
   }
   return next;
 }
 
+function finish(steps) {
+  let step;
+  do { step = steps.next(); } while (!step.done);
+  return step.value;
+}
 export function buildMips(src, width, height, kind) {
+  return finish(mipSteps(src, width, height, kind));
+}
+// Decoder workers normally own this job. A blocked worker or slow cold startup
+// must not put a whole 2K DXT chain into one camera-frame callback on the page.
+const giveTurn = () => globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+export async function buildMipsCooperatively(src, width, height, kind, pause = giveTurn, budget = 4) {
+  const steps = mipSteps(src, width, height, kind);
+  let until = performance.now() + budget;
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (performance.now() >= until) {
+      await pause();
+      until = performance.now() + budget;
+    }
+  }
+}
+function* mipSteps(src, width, height, kind) {
   if (width === 1 && height === 1) return [];
   let w = Math.max(1, width >> 1),
     h = Math.max(1, height >> 1);
-  let rgba = firstMip(src, width, height, kind);
+  let rgba = yield* firstMip(src, width, height, kind);
   const out = [];
   for (;;) {
-    out.push({ data: encodeDXT(rgba, w, h, kind), width: w, height: h });
+    out.push({ data: yield* encodeSteps(rgba, w, h, kind), width: w, height: h });
     if (w === 1 && h === 1) return out;
     const nw = Math.max(1, w >> 1),
       nh = Math.max(1, h >> 1);
     const next = new Uint8Array(nw * nh * 4);
-    downsample(rgba, w, h, next);
+    yield* downsample(rgba, w, h, next);
     rgba = next;
     w = nw;
     h = nh;
@@ -69,6 +94,9 @@ const q5 = v => Math.round((v * 31) / 255),
   q6 = v => Math.round((v * 63) / 255);
 
 export function encodeDXT(rgba, width, height, kind) {
+  return finish(encodeSteps(rgba, width, height, kind));
+}
+function* encodeSteps(rgba, width, height, kind) {
   const bw = Math.max(1, (width + 3) >> 2),
     bh = Math.max(1, (height + 3) >> 2),
     size = kind === 1 ? 8 : 16;
@@ -77,7 +105,8 @@ export function encodeDXT(rgba, width, height, kind) {
     al = new Uint8Array(16),
     use = new Uint8Array(16);
   let p = 0;
-  for (let by = 0; by < bh; by++)
+  for (let by = 0; by < bh; by++) {
+    if (by && !(by % 4)) yield;
     for (let bx = 0; bx < bw; bx++) {
       for (let i = 0; i < 16; i++) {
         const x = Math.min(width - 1, bx * 4 + (i & 3)),
@@ -126,6 +155,7 @@ export function encodeDXT(rgba, width, height, kind) {
       colorBlock(px, use, n, holes, out, p);
       p += 8;
     }
+  }
   return out;
 }
 

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict'),
   os = require('node:os'),
   path = require('node:path');
 const { spawn } = require('node:child_process'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 const ids = ['1125571106', '1976399102'];
 (async () => {
   const port = Number(process.env.SWR_TEST_WINDOW_PORT || 9050),
@@ -43,7 +43,7 @@ const ids = ['1125571106', '1976399102'];
       });
       server.once('exit', n => no(Error('server exit ' + n)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     page = await browser.newPage({ viewport: { width: 1440, height: 900 }, hasTouch: true, reducedMotion: 'reduce' });
     // Observe real worker creation, messages and termination without providing
     // any native art, camera pose, frames, local storage, or fake staging.

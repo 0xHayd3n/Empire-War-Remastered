@@ -92,6 +92,7 @@ export function battlefieldAtlas(ui, { files, change, initialDomain = 'space', o
     const info = {
       world: f?.world,
       domain: f?.domain || initialDomain,
+      source: f?.p.id,
       file: null,
       authored: !!f?.authored,
       title: f?.listTitle,

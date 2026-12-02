@@ -1,0 +1,8 @@
+{
+  "job":"5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4","map":"_MP_LAND_DANTOOINE.TED","stamp":"8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "title":"Dantooine · ruin foundations and worn crossing",
+  "references":["0510998aaf8322a4beefd735c318de21798fb94766b8a4ced35c8cc0959742e7","dfa86beb89902124665dc2f605a68755e4d9488aa96dd39610a1fb091ca20305"],
+  "assembly":{"walls":"Keep the broken stock masonry silhouette and read faces as weathered blocks, not quarry rock.","steps":"No intact staircase demonstrated at this ruin. Do not add an implied approach.","apron":"Worn earth and gravel, not a reinstated court.","foundations":"Read wall bases against the actual ledge and soil shoulder; do not sink or move the ALO to match a still.","wear":"Allow small rubble and soil at the foot; reject a repeated uniform finish across different shapes.","identity":"Preserve the broken bridge, openings and shape. No distinct emblem or illuminated sign is evidenced here."},
+  "models":["W_RUINS00.ALO","W_RUINS01.ALO","W_RUINS02.ALO","W_RUINS03.ALO"],
+  "views":[{"id":"ruin-squad","role":"ruin","camera":[2360,2185,140,0.48,-1.5],"note":"Low oblique wall and ground contact at the existing ruin."},{"id":"ruin-face-pan","role":"pan","camera":[2368,2180,146,0.50,-1.17],"note":"Short step around the same ruin. Compare adjoining faces, not apparent scale across a different lens."},{"id":"ruin-crossing","role":"ruin","camera":[2280,2170,640,0.87,-1.45],"note":"Registered command stop: read the worn route around the ruin at tactical zoom."},{"id":"open-muster","role":"wild","camera":[1430,1260,680,0.96,-1.5],"note":"Open deployment control. Do not promote a texture stain to evidence of pavement."}]
+}

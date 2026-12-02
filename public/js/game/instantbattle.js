@@ -482,8 +482,10 @@ export class InstantBattle {
   }
 
   intro() {
-    const g = this.game,
-      mine = this.fleets.get(g.human.team);
+    const g = this.game;
+    // Playback arrives paused, so the opening flyby would cover the replay controls indefinitely.
+    if (g.setup.replay) return;
+    const mine = this.fleets.get(g.human.team);
     if (!mine || !mine.units.length) return;
     fleetIntro(g, {
       units: mine.units,

@@ -25,6 +25,13 @@ export function instantForces(catalog, current, native) {
   return {
     get,
     resolve,
+    // A local faction can have a compiled land roster but no native opening.
+    // Keep its source and revision; never pick another profile as a default.
+    localGround: faction => {
+      const nativePick = get('land', faction);
+      const scoped = factionKey(current, faction);
+      return nativePick?.home ? faction : get('land', scoped) ? scoped : null;
+    },
     load,
     options: d => [...choices[d]].map(([k, c]) => [k, c.label]),
     guest: (d, v) => !!get(d, v) && !get(d, v).home,
@@ -36,6 +43,29 @@ export function instantForces(catalog, current, native) {
       return company ? (kit.roster.some(r => r.name === company) ? [company] : []) : kit.opening;
     }
   };
+}
+
+// A localized display name isn't a unique company identity. Only expand
+// ambiguous names, using the donor's authored variant identifier.
+export function companyOptions(roster) {
+  const first = 'Default companies';
+  const normalized = label => label.trim().toLowerCase();
+  const counts = new Map([[normalized(first), 1]]);
+  for (const { label } of roster) {
+    const key = normalized(label);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const rows = [[first, '']];
+  const used = new Set([normalized(first)]);
+  for (const { label, name, sourceUnit } of roster) {
+    const id = sourceUnit || name;
+    const title = counts.get(normalized(label)) > 1 ? `${label} — ${id.replace(/_+/g, ' ')}` : label;
+    let unique = title;
+    for (let i = 2; used.has(normalized(unique)); i++) unique = `${title} (${i})`;
+    used.add(normalized(unique));
+    rows.push([unique, name]);
+  }
+  return rows;
 }
 
 // Moving a battle between local origins sends quantities rather than thousands of repeated names.

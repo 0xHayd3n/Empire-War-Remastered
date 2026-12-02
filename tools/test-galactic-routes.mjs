@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
+import * as T from '../public/vendor/three/build/three.module.js';
+import { RouteBatches } from '../public/js/game/routebatch.js';
 import { routeStyle, routeSettings, routeAxes, routeSparkFraction, ROUTE_SPARK_SEEDS } from '../public/js/game/galacticroutes.js';
 const mod = process.argv.indexOf('--mod');
 const archive = openGame(process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
@@ -74,6 +76,22 @@ assert.deepEqual(routeAxes([0, 0, 0], [0, 100, 0]), { across: [1, -0, 0], along:
 const axes = routeAxes([1, 2, 3], [11, 22, 33]);
 assert(Math.abs(axes.across.reduce((s, n, i) => s + n * axes.along[i], 0)) < 1e-8);
 assert.equal(axes.across[2], 0);
+// Route colors share a buffer even when only one lane joins the destination.
+// Verify fade in both directions with the various mod-defined blend modes.
+for (const mode of [T.NormalBlending,T.AdditiveBlending,T.MultiplyBlending,T.NoBlending]) {
+  const batch = new RouteBatches(new T.Scene(), () => null, () => mode);
+  const lanes = [0,1].map(i => ({ A:[0,i,0], B:[2,i,0], axes, look:style }));
+  batch.build(lanes);
+  const color = lane => [...lane.quad.group.color.slice(lane.quad.base*4,lane.quad.base*4+4)];
+  for (const lane of lanes) batch.setQuad(lane, 2, 1, .5, .25, .5);
+  const base = color(lanes[1]);
+  for (const fade of [.5, 0, .5, 1]) {
+    batch.setQuad(lanes[0],2,1,.5,.25,.5,fade);
+    assert.deepEqual(color(lanes[0]), mode === T.AdditiveBlending ? [fade,.5*fade,.25*fade,.5] : [1,.5,.25,mode===T.NormalBlending ? .5*fade : fade]);
+    assert.deepEqual(color(lanes[1]),base);
+  }
+  batch.clear();
+}
 console.log(
   `Galactic routes passed (${mod < 0 ? 'base' : 'mod'}): XML styles, simplified relationships, native plane and bidirectional traversal.`
 );

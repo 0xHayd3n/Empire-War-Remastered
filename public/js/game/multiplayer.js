@@ -1,6 +1,8 @@
 import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
-import { openDialog, loadDialogs } from './dialogs.js';
+import { openDialog } from './dialogs.js';
+import { campaignCaps, campaignCapOptions, capText } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
 import { playlistPool, ballotSlate } from './mappool.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
@@ -20,7 +22,9 @@ import { instantRoster } from './instantbattle.js';
 import { stagingInvite } from './staginginvite.js';
 import { playlistKey, searchRelay } from './playlistrelay.js';
 import { lobbyRecord, rankedFinish } from './matchrank.js';
-import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
+import { optionBoxes, offersRandomEvents } from './campaignsettings.js';
+import { expansion } from '../edition.js';
+import { coopArrivalMap, splitArrivalSeats } from './coop-arrival.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);
@@ -831,8 +835,8 @@ export async function openMultiplayer({
 }
 
 async function campaignOptions(st, campaign) {
-  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG',
-    dlg = await openDialog(id, { ...SCREEN, ...popCapRowsLayout((await loadDialogs())?.dialogs.get(id)) });
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { ...SCREEN, ...(await campaignCapsLayout(id)) });
   if (!dlg) return false;
   const was = { ...st },
     C = db.constants,
@@ -889,8 +893,8 @@ async function campaignOptions(st, campaign) {
         st.autoResolve = +v;
       }
     );
+    bindCampaignCaps(dlg, st);
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
-    popCapSliders(dlg, st);
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
     dlg.enable(id, custom);
@@ -1291,7 +1295,10 @@ async function openStaging(args) {
     if (!menuEntry() || st.save) return;
     for (const s of slots) if (s.kind === 'human' && lead()) s.faction = lead();
   };
+  const coopOffered = () => kind === 'lan' && !rules && !st.save && st.type === 'space' && expansion() &&
+    document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock' && st.mapFile?.toUpperCase() === coopArrivalMap;
   const publish = () => {
+    if (!coopOffered()) delete st.reserveHandoff;
     if (manyTeams() && !isDynamic(st.mapFile)) {
       st.mapFile = dynamicMaps()[1];
       fillMaps();
@@ -1510,11 +1517,11 @@ async function openStaging(args) {
         tech: o.tech ?? st.tech,
         maxTech: o.maxTech ?? st.maxTech,
         autoResolve: o.autoResolve ?? st.autoResolve,
-        // a save from before the option keeps the old prompt until the host turns it on
+        // A save from before the option keeps the old prompt until the host turns it on.
         groundAutoResolve: o.groundAutoResolve ?? false,
         randomEvents: o.randomEvents ?? true,
-        landPopCap: o.landPopCap ?? 0,
-        spacePopCap: o.spacePopCap ?? 0
+        landPopCap: snap.galaxy?.landPopCap ?? o.landPopCap ?? 0,
+        spacePopCap: snap.galaxy?.spacePopCap ?? o.spacePopCap ?? 0
       });
     } else {
       const knownMap = isDynamic(base.mapFile)
@@ -1837,8 +1844,7 @@ async function openStaging(args) {
             ],
             [T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'), st.groundAutoResolve === true ? yes : no],
             ...(offersRandomEvents() ? [[T('TEXT_ALLOW_RANDOM_EVENTS', 'Allow random events'), st.randomEvents !== false ? yes : no]] : []),
-            ['Land Pop Cap', popCapText(st.landPopCap)],
-            ['Space Pop Cap', popCapText(st.spacePopCap)]
+            ...campaignCaps.map(({ key, label }) => [label, capText(st[key])])
           ]
         : [
             [
@@ -1919,7 +1925,7 @@ async function openStaging(args) {
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (!host || rules) return;
     if (campaign()) await campaignOptions(st, campaignOf(st.mapFile)?.campaign);
-    else await advancedOptions(st);
+    else await advancedOptions(st, false, coopOffered());
     unready();
     publish();
   });
@@ -2017,8 +2023,7 @@ async function openStaging(args) {
           autoResolve: st.autoResolve,
           groundAutoResolve: st.groundAutoResolve === true,
           ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {}),
-          landPopCap: st.landPopCap || 0,
-          spacePopCap: st.spacePopCap || 0
+          ...campaignCapOptions(st)
         },
         players: players.map(s =>
           s.kind === 'human'
@@ -2063,6 +2068,14 @@ async function openStaging(args) {
       ),
       ...(watchers.length ? { spectators: watchers.map(s => s.peer), spectatorNames: watchers.map(s => s.name) } : {})
     };
+    if (st.reserveHandoff && coopOffered()) {
+      const shared = !watchers.length && splitArrivalSeats(setup.players, setup.teamFactions);
+      if (!shared) {
+        note.textContent = 'Co-op reserve handoff needs two players on the same Rebel or Empire team, and one opposing computer player.';
+        return;
+      }
+      Object.assign(setup, shared, { spaceWorker: false });
+    }
     if (rules) {
       setup.variant = rules.id;
       setup.ladder = args.ladder;

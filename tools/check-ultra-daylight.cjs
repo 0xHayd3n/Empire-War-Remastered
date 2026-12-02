@@ -1,5 +1,5 @@
 // Mounted integration check: actual deployed squads, no staged models or post-process overrides.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
@@ -15,7 +15,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   );
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1600, height: 900 } });
     p.setDefaultTimeout(95000);

@@ -1,5 +1,4 @@
 import { db } from '../gamedata.js';
-import { openDialog } from './dialogs.js';
 import { markPassengers } from './universalpassengers.js';
 import { applyTransportLosses, autoCombatant, resolveAutoBattle, unpackContrast } from './galacticautoresolve.js';
 
@@ -62,16 +61,39 @@ export function resolveTactical(rosters, campaign, { space = true, random = Math
   return { winner: result.winner, doomed };
 }
 
-export async function openRetreatDialog({ retreat, autoResolve }) {
-  const dlg = await openDialog('IDD_RETREAT_DIALOG').catch(() => null);
-  if (!dlg) return false;
-  dlg.setText('IDC_RETREAT_HEADER', db.t('TEXT_RETREAT_DIALOG'));
-  const close = then => () => {
-    dlg.close();
-    then?.();
-  };
-  dlg.on('IDC_RETREAT', close(retreat));
-  dlg.on('IDC_RETRY_CANCEL', close());
-  dlg.on('IDC_AUTORESOLVE', close(autoResolve));
-  return dlg;
+// The battle-resolution prompt has the same pause and focus ownership as the game menu.
+export async function openRetreatDialog(game, { retreat, autoResolve }) {
+  const menus = game.menus;
+  if (game.setup?.net || !menus || menus.open || menus.openingRetreat) return false;
+  menus.openingRetreat = true;
+  try {
+    const dlg = await menus.push('IDD_RETREAT_DIALOG').catch(() => null);
+    if (!dlg) return false;
+    if (game.canRetreat?.() === false) {
+      menus.pop();
+      return false;
+    }
+    menus.holdPause();
+    dlg.setText('IDC_RETREAT_HEADER', db.t('TEXT_RETREAT_DIALOG'));
+    const close = action => () => {
+      if (menus.stack.at(-1) !== dlg) return;
+      menus.pop();
+      action?.();
+    };
+    dlg.on('IDC_RETREAT', close(retreat));
+    dlg.on('IDC_RETRY_CANCEL', close());
+    dlg.on('IDC_AUTORESOLVE', close(autoResolve));
+    return dlg;
+  } finally {
+    menus.openingRetreat = false;
+  }
+}
+
+export function checkRetreat(game, coordinator, player) {
+  const code = coordinator.canRetreat(player);
+  if (!code) return true;
+  game.message(coordinator.refusalText(code), 'bad');
+  const sfx = coordinator.refusal(player, code);
+  if (sfx) game.audio?.play(sfx);
+  return false;
 }

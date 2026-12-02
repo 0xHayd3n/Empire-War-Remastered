@@ -2,7 +2,7 @@
 // Mounted Universal integration check: real Workshop LAND battle, real kill
 // callbacks, last-pose infantry ragdoll and a multi-piece vehicle wreck.
 //
-// Run: npm run test:physics-workshop-land (Chrome, playwright-core, mounted packs).
+// Run: npm run test:physics-workshop-land (Brave, playwright-core, mounted packs).
 // Report, captures and a throwaway browser profile go to a fresh temp directory.
 //
 // The battle is a real Instant Battle: Thrawn's Revenge profile 1125571106
@@ -19,7 +19,7 @@
 // Exit code is 0 only when every check passes. A red run is a real result: the
 // raw observations in report.json say which contract failed.
 
-const { chromium } = require('playwright-core');
+const { launchBravePersistentContext } = require('./brave-browser.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -571,8 +571,7 @@ async function cleanupBattle(body) {
 async function main() {
   const profileDir = path.join(OUT, '.chrome-profile');
   fs.rmSync(profileDir, { recursive: true, force: true });
-  const context = await chromium.launchPersistentContext(profileDir, {
-    channel: 'chrome',
+  const context = await launchBravePersistentContext(profileDir, {
     viewport: { width: 1280, height: 720 },
     reducedMotion: 'reduce',
     args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling']

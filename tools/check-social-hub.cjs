@@ -1,10 +1,10 @@
-// Two independent Chrome profiles in the actual Universal shell, one real workerd, no cloud service.
+// Two independent Brave profiles in the actual Universal shell, one real workerd, no cloud service.
 const assert = require('node:assert/strict'),
   os = require('node:os'),
   fs = require('node:fs'),
   path = require('node:path'),
   { spawn } = require('node:child_process');
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { worker } = require('./test-relay-fixture.cjs');
 (async () => {
   const port = 9072,
@@ -24,7 +24,7 @@ const { chromium } = require('playwright-core'),
       });
       server.once('exit', c => reject(Error('Server exit ' + c)));
     });
-    browser = await chromium.launch({ channel: 'chrome', args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
+    browser = await launchBrave({ args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
     const errors = [];
     async function client(name) {
       const ctx = await browser.newContext();

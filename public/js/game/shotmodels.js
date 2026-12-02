@@ -9,6 +9,36 @@ export class ShotModels {
     this.scene = scene;
     this.byFile = new Map();
     this.pools = [];
+    this.cinematicMaterials = new Map();
+  }
+
+  // The orbital compositor replaces the legacy bloom pass. Keep thin authored
+  // additive bolts readable through its tone map without brightening the same
+  // cached materials on ships or effects elsewhere in the scene.
+  drawCinematic(draw) {
+    const swapped = [];
+    try {
+      for (const { im, mat } of this.pools) {
+        if (!im.count || !im.visible || !mat.defines?.ADDITIVE || !mat.uniforms?.glow) continue;
+        let bright = this.cinematicMaterials.get(mat);
+        if (!bright) {
+          bright = mat.clone();
+          bright.uniforms = { ...mat.uniforms, glow: { value: 1 } };
+          this.cinematicMaterials.set(mat, bright);
+        }
+        bright.uniforms.glow.value = mat.uniforms.glow.value * 4;
+        swapped.push([im, im.material]);
+        im.material = bright;
+      }
+      return draw();
+    } finally {
+      for (const [mesh, material] of swapped) mesh.material = material;
+    }
+  }
+
+  disposeCinematic() {
+    for (const mat of this.cinematicMaterials.values()) mat.dispose();
+    this.cinematicMaterials.clear();
   }
 
   lookOf(P) {
@@ -24,6 +54,12 @@ export class ShotModels {
       this.load(f);
     }
     return this.byFile.get(f);
+  }
+
+  attachFx(shot, look, start) {
+    // lookOf returns null while the mounted model and its particles stream in.
+    // Do not latch the no-effect marker before we know what the model contains.
+    if (look?.proxies.length && shot.fxs === null) shot.fxs = start(shot, look);
   }
 
   async load(file) {

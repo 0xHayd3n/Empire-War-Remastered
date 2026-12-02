@@ -1,12 +1,12 @@
 // Compare the same frozen Endor battle, not two playthroughs. PNGs stay outside the repo.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
 const scout = !!process.env.ENDOR_SCOUT, gl = process.env.LOOK_BACKEND === 'webgl';
 const W = +(process.env.ENDOR_WIDTH || 3840), H = W * 9 / 16;
 const out = process.env.ENDOR_OUT || path.join(os.tmpdir(), 'eaw-endor-' + (gl ? 'gl' : 'gpu'));
 (async () => {
   fs.mkdirSync(out, {recursive:true});
-  const browser = await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']});
+  const browser = await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const p = await browser.newPage({ viewport:{width:1400,height:800},deviceScaleFactor:1,reducedMotion:'reduce' });
     p.setDefaultTimeout(100000);

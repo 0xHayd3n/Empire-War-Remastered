@@ -1,5 +1,5 @@
 // Use the real Universal UI with locally mounted Endor. All game pixels stay in TEMP.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os'),
@@ -10,7 +10,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   fail = !!process.env.LANDSCAPE_FAIL,
   mip = Number(process.env.LANDSCAPE_MIP || 0);
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1, reducedMotion: 'reduce' }),
       bad = [],

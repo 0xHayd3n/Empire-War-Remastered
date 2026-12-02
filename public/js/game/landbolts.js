@@ -12,6 +12,8 @@ const _a = new THREE.Vector3(),
   _c = new THREE.Vector3(),
   _p = new THREE.Vector3(),
   _q = new THREE.Vector3();
+const DEFAULT_TEXTURE = 'lightning_default.tga';
+const texKey = texture => (texture || DEFAULT_TEXTURE).toUpperCase();
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 
 function endOf(u, bone, out) {
@@ -36,19 +38,43 @@ export class Bolts {
     g.setIndex(new THREE.BufferAttribute(index, 1));
     g.setDrawRange(0, 0);
     this.mats = new Map();
-    this.mesh = new THREE.Mesh(g, this.material('lightning_default.tga'));
+    this.mesh = new THREE.Mesh(g, this.material(DEFAULT_TEXTURE));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
     scene.add(this.mesh);
+    this.scene = scene;
+    this.views = new Map([[texKey(DEFAULT_TEXTURE), { mesh: this.mesh, geo: g }]]);
+  }
+
+  // One mesh per normalized Texture_Name, each a view of the shared bolt buffers
+  // with its own drawRange. A homogeneous batch therefore stays a single draw.
+  view(key, texture) {
+    let v = this.views.get(key);
+    if (!v) {
+      const src = this.geo,
+        geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', src.attributes.position);
+      geo.setAttribute('uv', src.attributes.uv);
+      geo.setAttribute('color', src.attributes.color);
+      geo.setIndex(src.index);
+      geo.setDrawRange(0, 0);
+      const mesh = new THREE.Mesh(geo, this.material(texture));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 6;
+      this.scene.add(mesh);
+      v = { mesh, geo };
+      this.views.set(key, v);
+    }
+    return v;
   }
 
   material(texture) {
-    const key = (texture || 'lightning_default.tga').toUpperCase();
+    const key = texKey(texture);
     if (!this.mats.has(key))
       this.mats.set(
         key,
         new THREE.ShaderMaterial({
-          uniforms: { map: { value: loadTexture(texture || 'lightning_default.tga') } },
+          uniforms: { map: { value: loadTexture(texture || DEFAULT_TEXTURE) } },
           vertexShader:
             'attribute vec4 color; varying vec4 vColor; varying vec2 vUv; void main() { vColor = color; vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
           fragmentShader:
@@ -109,53 +135,65 @@ export class Bolts {
       if (e.wait <= 0) e.wait = Math.max(0.02, rand(def.every[0], def.every[1]));
       return true;
     });
-    let q = 0,
-      tex = null;
+    let q = 0;
     const pos = this.pos,
       uv = this.uv,
       col = this.col;
     camera.getWorldPosition(_c);
     this.bolts = this.bolts.filter(B => (B.age += dt) < B.life);
+    const batches = new Map();
     for (const B of this.bolts) {
-      const k = B.age / B.life,
-        d = B.def,
-        P = B.pts,
-        hw = B.width / 2;
-      const r = d.from[0] + (d.to[0] - d.from[0]) * k,
-        g = d.from[1] + (d.to[1] - d.from[1]) * k,
-        b = d.from[2] + (d.to[2] - d.from[2]) * k,
-        a = d.from[3] + (d.to[3] - d.from[3]) * k;
-      tex = tex || d.texture;
-      for (let i = 0; i < SEGS; i++) {
-        _p.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
-        _q.set(P[i * 3 + 3], P[i * 3 + 4], P[i * 3 + 5]);
-        _d.subVectors(_q, _p);
-        _s.subVectors(_c, _p).cross(_d).normalize().multiplyScalar(hw);
-        const o = q * 12;
-        pos[o] = _p.x + _s.x;
-        pos[o + 1] = _p.y + _s.y;
-        pos[o + 2] = _p.z + _s.z;
-        pos[o + 3] = _p.x - _s.x;
-        pos[o + 4] = _p.y - _s.y;
-        pos[o + 5] = _p.z - _s.z;
-        pos[o + 6] = _q.x + _s.x;
-        pos[o + 7] = _q.y + _s.y;
-        pos[o + 8] = _q.z + _s.z;
-        pos[o + 9] = _q.x - _s.x;
-        pos[o + 10] = _q.y - _s.y;
-        pos[o + 11] = _q.z - _s.z;
-        const u0 = i / SEGS,
-          u1 = (i + 1) / SEGS;
-        uv.set([u0, 0, u0, 1, u1, 0, u1, 1], q * 8);
-        for (let v = 0; v < 4; v++) col.set([r, g, b, a], q * 16 + v * 4);
-        q++;
+      const key = texKey(B.def.texture);
+      let batch = batches.get(key);
+      if (!batch) batches.set(key, (batch = { texture: B.def.texture, list: [] }));
+      batch.list.push(B);
+    }
+    for (const v of this.views.values()) {
+      v.geo.setDrawRange(0, 0);
+      v.mesh.visible = false;
+    }
+    for (const [key, batch] of batches) {
+      const first = q;
+      for (const B of batch.list) {
+        const k = B.age / B.life,
+          d = B.def,
+          P = B.pts,
+          hw = B.width / 2;
+        const r = d.from[0] + (d.to[0] - d.from[0]) * k,
+          g = d.from[1] + (d.to[1] - d.from[1]) * k,
+          b = d.from[2] + (d.to[2] - d.from[2]) * k,
+          a = d.from[3] + (d.to[3] - d.from[3]) * k;
+        for (let i = 0; i < SEGS; i++) {
+          _p.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+          _q.set(P[i * 3 + 3], P[i * 3 + 4], P[i * 3 + 5]);
+          _d.subVectors(_q, _p);
+          _s.subVectors(_c, _p).cross(_d).normalize().multiplyScalar(hw);
+          const o = q * 12;
+          pos[o] = _p.x + _s.x;
+          pos[o + 1] = _p.y + _s.y;
+          pos[o + 2] = _p.z + _s.z;
+          pos[o + 3] = _p.x - _s.x;
+          pos[o + 4] = _p.y - _s.y;
+          pos[o + 5] = _p.z - _s.z;
+          pos[o + 6] = _q.x + _s.x;
+          pos[o + 7] = _q.y + _s.y;
+          pos[o + 8] = _q.z + _s.z;
+          pos[o + 9] = _q.x - _s.x;
+          pos[o + 10] = _q.y - _s.y;
+          pos[o + 11] = _q.z - _s.z;
+          const u0 = i / SEGS,
+            u1 = (i + 1) / SEGS;
+          uv.set([u0, 0, u0, 1, u1, 0, u1, 1], q * 8);
+          for (let v = 0; v < 4; v++) col.set([r, g, b, a], q * 16 + v * 4);
+          q++;
+        }
+      }
+      if (q > first) {
+        const v = this.view(key, batch.texture);
+        v.geo.setDrawRange(first * 6, (q - first) * 6);
+        v.mesh.visible = true;
       }
     }
-    this.geo.setDrawRange(0, q * 6);
-    if (q) {
-      this.geo.attributes.position.needsUpdate = this.geo.attributes.uv.needsUpdate = this.geo.attributes.color.needsUpdate = true;
-      if (tex) this.mesh.material = this.material(tex);
-    }
-    this.mesh.visible = q > 0;
+    if (q) this.geo.attributes.position.needsUpdate = this.geo.attributes.uv.needsUpdate = this.geo.attributes.color.needsUpdate = true;
   }
 }

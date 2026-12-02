@@ -46,7 +46,8 @@ export class ChaseView {
   }
 
   enter(x, y, z, size, heading, start = 0, obj = null) {
-    const previous = this.size;
+    const switched = obj !== this.subject;
+    this.subject = obj;
     this.size = Math.max(4, size || 20);
     this.height = this.size * 0.5;
     if (obj) {
@@ -59,7 +60,6 @@ export class ChaseView {
     // Carrying the old heading and zoom onto a different hull leaves the sight
     // behind the wrong side and closer than that hull allows, so reseed both.
     // Re-entering the same subject keeps them: the camera must not snap.
-    const switched = !this.on && this.k > 0 && Math.hypot(x - this.pivot.x, y - this.pivot.y) > Math.max(previous, this.size) * 2;
     if ((!this.on && this.k <= 0) || switched) {
       this.dist = Math.min(this.max, Math.max(this.min, this.size * 4.5, start));
       this.yaw = heading || 0;

@@ -11,12 +11,15 @@ globalThis.document = {
   body: { classList: { toggle() {}, add() {}, remove() {}, contains: () => false } }
 };
 const { ChaseView } = await import('../public/js/game/chaseview.js');
+const { Group } = await import('three');
+const lightHull = new Group(),
+  heavyHull = new Group();
 
 const C = new ChaseView({});
 C.showReticle = () => {};
 
 // A light hull takes the sight.
-C.enter(700, 1500, 0, 8, 0.1, 0);
+C.enter(700, 1500, 0, 8, 0.1, 0, lightHull);
 assert.equal(C.on, true, 'the sight is active');
 assert.equal(C.size, 8);
 const small = { dist: C.dist, min: C.min, max: C.max };
@@ -26,7 +29,7 @@ assert.equal(small.dist, 36, 'a light hull starts at its default standoff');
 C.exit();
 assert.equal(C.on, false);
 C.k = 0.5;
-C.enter(720, 1660, 0, 50, 2, 0);
+C.enter(720, 1500, 0, 50, 2, 0, heavyHull);
 assert.equal(C.size, 50, 'the new subject sets the framing size');
 assert.ok(Math.abs(C.yaw - 2) < 1e-9, 'the new subject seeds its own heading');
 assert.ok(C.dist >= C.min - 1e-9, `zoom ${C.dist} must not sit inside the new hull's minimum ${C.min}`);
@@ -38,7 +41,7 @@ C.k = 0.5;
 C.dist = 120;
 C.yaw = 1.234;
 C.pitch = 0.42;
-C.enter(720, 1660, 0, 50, 2, 0);
+C.enter(720, 1660, 0, 50, 2, 0, heavyHull);
 assert.ok(Math.abs(C.yaw - 1.234) < 1e-9, 'the same subject keeps the player heading');
 assert.ok(Math.abs(C.pitch - 0.42) < 1e-9, 'the same subject keeps the player pitch');
 assert.equal(C.dist, 120, 'the same subject keeps the player zoom');

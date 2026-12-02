@@ -1583,10 +1583,6 @@ export class Renderer {
   startShotFx(p, look) {
     const scale = p.def._shotModel.scale,
       hs = [];
-    // A spawn is dropped, not queued, while its file resolves, so ask again instead
-    // of latching a no-effect marker on this shot. Every proxy is checked before
-    // anything is spawned, because a refused frame cannot release what it started.
-    for (const px of look.proxies) if (this.fxParticles.state(px.name) === 'loading') return null;
     for (const px of look.proxies) {
       const h = this.fxParticles.spawn(px.name, f => {
         const inv = 1 / (Math.hypot(p.vx, p.vy, p.vz) || 1),

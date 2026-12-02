@@ -45,7 +45,9 @@ async function measure() {
   }));
   const before = {
     time: g.world.time,
-    webgl2: !!gl,
+    webgl2: gl instanceof WebGL2RenderingContext,
+    fiber: R.isFiberRenderer === true,
+    fiberFrames: R.fiberFrames || 0,
     webglRenderer: !!R.isWebGLRenderer,
     calls: info.calls,
     triangles: info.triangles,
@@ -122,6 +124,8 @@ async function measure() {
     writeFileSync(join(out, (baseline ? 'base' : 'fixed') + '.json'), JSON.stringify({ shell, ...report, errors }, null, 2) + '\n');
     console.log('Evidence:', out, baseline ? '(pinned base)' : '(checkout)');
     assert(shell.universalHost, 'the mounted Universal window supplied its client, not a bare play.html');
+    assert.equal(report.before.fiber, true, 'the battle renders through Fiber');
+    assert.ok(report.before.fiberFrames > 0, 'Fiber advanced the battle renderer');
     assert.equal(report.before.webglRenderer, true, 'the battle renderer is the WebGL one');
     assert.equal(report.before.webgl2, true, 'the battle canvas is a WebGL2 context');
     assert(report.before.time > 0.2, `the battle ran (${report.before.time.toFixed(2)} s)`);

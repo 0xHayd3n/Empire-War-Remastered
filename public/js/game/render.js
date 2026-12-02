@@ -1897,8 +1897,21 @@ export class Renderer {
   updateClones(dt) {
     let n = 0;
     for (const c of this.clones) {
+      const was = c.age;
       c.age += dt;
-      if (c.state) c.state.step(dt);
+      // A frame can span the release point, where the authored DIE clip hides the hull.
+      // Walk the clip only to its last visible pose first so the handoff below can still
+      // capture sections, then finish the frame once the debris owns the art.
+      const split =
+        c.state &&
+        c.flight &&
+        !c.path &&
+        !c.detached &&
+        Number.isFinite(c.limit) &&
+        was < c.releaseAt &&
+        c.age >= c.releaseAt &&
+        c.releaseAt > c.state.time;
+      if (c.state) c.state.step(split ? c.releaseAt - was : dt);
       if (c.flight && !c.path && Number.isFinite(c.limit)) {
         c.holder.position.x += c.flight.x*dt; c.holder.position.y += c.flight.y*dt; c.holder.position.z += c.flight.z*dt;
       }
@@ -1907,6 +1920,11 @@ export class Renderer {
         c.wreck.x = c.holder.position.x;
         c.wreck.y = c.holder.position.y;
       }
+      if (c.flight && !c.path && !c.detached && Number.isFinite(c.limit) && c.age >= c.releaseAt) {
+        c.detached = true;
+        if (this.spaceWrecks?.spawn(c.holder, c.flight, c.radius, c.inst)) c.holder.visible = false;
+      }
+      if (split) c.state.step(c.age - c.releaseAt); // Proxies and expiry still see the end-of-frame pose.
       for (const p of c.proxies) {
         let on = true;
         for (let b = p.bone; b && b !== c.inst.root; b = b.parent)
@@ -1941,10 +1959,6 @@ export class Renderer {
           p.sys = null;
         }
         p.on = on;
-      }
-      if (c.flight && !c.path && !c.detached && Number.isFinite(c.limit) && c.age >= c.releaseAt) {
-        c.detached=true;
-        if(this.spaceWrecks?.spawn(c.holder,c.flight,c.radius,c.inst)) c.holder.visible=false;
       }
       if (!flying || c.age > c.limit) {
         const h = c.holder.position;

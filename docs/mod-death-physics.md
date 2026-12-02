@@ -54,6 +54,7 @@ npm run test:physics-rosters                 # every locally ready Universal pro
 npm run test:physics-rosters -- 1125571106   # one Workshop profile (Thrawn's Revenge)
 npm run test:physics                        # real solver, rig, capacity and mounted battle checks
 npm run test:physics-workshop               # visible deaths in stock land and a Thrawn's Revenge fleet battle
+node tools/check-clone-release-handoff.cjs    # mounted stock FoC Abregado Rae: one frame spanning the DIE hide key still hands the hull to debris
 EW_FIBER=1 npm run test:physics-movement    # mounted solo: allies yield/pass, fixed and hostile contact, space overpass
 node tools/check-fighter-formation.cjs      # mounted FoC / Abregado Rae on Fiber: 24 TIE squadrons, no patrol lockups
 npm run test:physics-crowds                 # actual group orders through open and narrow lanes

@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { reserveCards } from './reservecards.js';
 import { isUpgradeType } from './sim.js';
 import { landContactVisible } from './tactical-visibility.js';
+import { lineGlyph } from './battleline-actions.js';
 
 export const rosterSocketCount = 10;
 export const availableSockets = (occupied, room) => Math.max(0, Math.min(rosterSocketCount - occupied, Math.floor(room) || 0));
@@ -35,8 +36,10 @@ export function mountDeploymentBank(bar, host, cards) {
   const opener = el('button', 'deck-roster-build');
   opener.type = 'button';
   opener.setAttribute('aria-controls', node.id);
-  opener.append(el('span', 'deck-build-card-mark', '＋'), el('span', 'deck-deployment-name', 'Build'));
-  opener.firstChild.setAttribute('aria-hidden', 'true');
+  opener.append(lineGlyph(opener, 'deck-build-card-mark', [
+    'M3 17h18m-15 0v-5l6-4 6 4v5M9 17v-4h6v4M4 20h16',
+    'M12 2v5m-3-3h6M3 10V6h3m15 4V6h-3'
+  ]), el('span', 'deck-deployment-name', 'Build'));
   opener.onkeydown = opener.onkeyup = e => {
     if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
   };
@@ -61,9 +64,11 @@ export function mountDeploymentBank(bar, host, cards) {
   upgrades.setAttribute('aria-label', 'Upgrades');
   units.setAttribute('role', 'group');
   units.setAttribute('aria-label', 'Units');
-  columns.append(upgrades, units);
+  const upgradeBank = el('div', 'deck-build-upgrade-bank');
   const queue = el('div', 'deck-build-queue');
-  node.append(header, hint, columns, queue);
+  upgradeBank.append(upgrades, queue);
+  columns.append(upgradeBank, units);
+  node.append(header, hint, columns);
   host.append(node);
   cards.prepend(opener);
   const sockets = Array.from({ length: rosterSocketCount }, () => {

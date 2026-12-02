@@ -1409,7 +1409,7 @@ body:has(#cmdbar[data-battle-line]) .space-overview-key {
 .deck-build-hint { color: #bbd0d8; font-size: 11px; }
 .deck-build-grid, .deck-build-queue:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
 .deck-build-units { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.deck-build-queue:not([hidden]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.deck-build-queue:not([hidden]) { margin-top: 4px; }
 .deck-roster-build {
   position: relative;
   order: -1;
@@ -1426,7 +1426,7 @@ body:has(#cmdbar[data-battle-line]) .space-overview-key {
 }
 .deck-roster-build[hidden] { display: none; }
 .deck-roster-build:is(:hover, :focus-visible, [aria-expanded='true']) { outline: 1px solid #e2c68c; outline-offset: -3px; }
-.deck-build-card-mark { font: 600 clamp(18px, 4vh, 33px)/1 var(--ui-font); }
+.deck-build-card-mark { width: 58%; max-width: 42px; height: auto; stroke-width: 1.35; margin-bottom: 6px; }
 .deck-roster-build .deck-deployment-name { font-size: clamp(10px, 1.2vw, 14px); }
 #cmdbar[data-battle-line] .deck-build-queue .hqueue {
   position: relative;

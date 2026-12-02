@@ -131,6 +131,33 @@ export class Decals {
     this.uvRect.needsUpdate = this.look.needsUpdate = true;
   }
 
+  // The ground was dug out around (x, y): marks inside the bowl are blown away, marks
+  // near it settle on the new ground. Reads the seated record, not the fade record,
+  // so a mark re-seated after a moved surface keeps its own place.
+  dug(x, y, R) {
+    let moved = false,
+      faded = false;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const p = this.seated[i],
+        m = this.marks[i];
+      if (!p || !m || m.gone) continue;
+      // the blast's own scorch (stamped just now) stays
+      if (m.born !== undefined && this.world.time - m.born < 1.5) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d - Math.max(p.w, p.h) / 2 > R * 1.4) continue;
+      if (d < R * 0.85) {
+        m.gone = true;
+        this.look.setX(i, 0);
+        faded = true;
+      } else {
+        this.seat(i, p.x, p.y, p.w, p.h, p.angle);
+        moved = true;
+      }
+    }
+    if (moved) this.mesh.instanceMatrix.needsUpdate = true;
+    if (faded) this.look.needsUpdate = true;
+  }
+
   // A mark is laid on the ground, not welded to the height it sampled. A crater that
   // opens under it (or a rim that rises through it) has to re-seat it, exactly like the
   // soot and crater fields already do, or the tracks hang over the new bowl for the rest

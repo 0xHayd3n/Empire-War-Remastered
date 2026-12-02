@@ -3,18 +3,20 @@ import test from 'node:test';
 import { SpaceRecorder } from '../public/js/game/spacerecord.js';
 import { SpaceMirror } from '../public/js/game/spacemirror.js';
 
-const hull = id => {
-  const unit = { id, player: { id: 1 }, hardpoints: [] };
+const hull = (id, player) => {
+  const unit = { id, player, hardpoints: [] };
   unit.hardpoints = Array.from({ length: 2 }, () => ({ unit, alive: true }));
   return unit;
 };
 
 test('a squadron hardpoint order survives the worker mirror, including retargeting on the same hull', () => {
-  const target = hull(6), shown = hull(16), side = { id: 0 };
-  const squad = { id: 1, isSquad: true, player: side, fighters: [], dogKey: -1 };
+  const teams = [{ id: 0, factionName: 'Empire' }, { id: 1, factionName: 'Rebel' }];
+  const players = teams.map(team => ({ id: team.id, team, factionName: team.factionName }));
+  const target = hull(6, players[1]), shown = hull(16, players[1]);
+  const squad = { id: 1, isSquad: true, player: players[0], fighters: [], dogKey: -1 };
   const copy = { ...squad };
-  const rec = new SpaceRecorder({ units: [target], squads: [squad], teams: [], players: [side, target.player] });
-  const mirror = SpaceMirror.headless({ world: { players: [side, shown.player] } });
+  const rec = new SpaceRecorder({ units: [target], squads: [squad], teams, players });
+  const mirror = SpaceMirror.headless({ world: { teams, players } });
   mirror.match(1, copy);
   mirror.match(6, shown);
   const step = () => {

@@ -57,6 +57,7 @@ import { SPACE_ORDER_EDGE, leadPoint, fieldPassed, mergeWings, recheckForces, wi
 import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
+import { powerOn } from './battlepowers.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -163,6 +164,16 @@ const WEAPON_HARDPOINTS = new Set([
 ]);
 
 const SIZE_CLASSES = ['FIGHTER', 'BOMBER', 'TRANSPORT', 'CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER', 'STRUCTURE'];
+
+// Space Battlefront mode's Fighter size setting: fighters and bombers draw, hit and collide this many times their
+// data size (world.craftScale). Mods that build fighters to true scale beside their capital ships (the Remake's
+// TIE is about 1/144 of a Star Destroyer, the base game's about 1/42) are hard to follow from a chase camera.
+export function craftScaleFor(world, type) {
+  const k = world && world.craftScale;
+  if (!(k > 0) || k === 1 || !type.behaviors().has('FIGHTER_LOCOMOTOR')) return 1;
+  const c = sizeClass(type);
+  return c === 'FIGHTER' || c === 'BOMBER' ? k : 1;
+}
 
 export function sizeClass(type) {
   const cats = type.categories();
@@ -474,6 +485,25 @@ export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading
   return out;
 }
 
+const unitDirection = (x, y, z) => {
+  const length = Math.hypot(x, y, z) || 1;
+  return { x: x / length, y: y / length, z: z / length };
+};
+
+// Turns a point about an axis (a unit vector) through a pivot by an angle, in place.
+function rotateAbout(point, pivotX, pivotY, pivotZ, axisX, axisY, axisZ, angle) {
+  const cos = Math.cos(angle),
+    sin = Math.sin(angle);
+  const x = point.x - pivotX,
+    y = point.y - pivotY,
+    z = point.z - pivotZ;
+  const along = (axisX * x + axisY * y + axisZ * z) * (1 - cos);
+  point.x = pivotX + x * cos + (axisY * z - axisZ * y) * sin + axisX * along;
+  point.y = pivotY + y * cos + (axisZ * x - axisX * z) * sin + axisY * along;
+  point.z = pivotZ + z * cos + (axisX * y - axisY * x) * sin + axisZ * along;
+  return point;
+}
+
 export function bankIntoTurn(unit, turn, turnRate, dt) {
   const bank = unit.bankAngle;
   if (!(dt > 0)) return;
@@ -673,6 +703,8 @@ class Hardpoint {
     this.manualBy = null;
     this.local = { x: 0, y: 0, z: 0 };
     this.fireLocal = [];
+    this.turretPivot = null;
+    this.randomBetweenBones = def.bool('Randomize_Between_Fire_Bones', true);
     this.facing = 0;
     this.model = null;
     this.decal = null;
@@ -688,6 +720,62 @@ class Hardpoint {
     return placeOnUnit(this.unit, local.x, local.y, local.z, out);
   }
 }
+
+export const unitOut = (u, lx, ly, lz, out, spin = 0) => {
+  const r = u.roll || 0,
+    p = u.pitch || 0;
+  if (r) {
+    const cr = Math.cos(r),
+      sr = Math.sin(r),
+      y = ly * cr + lz * sr;
+    lz = lz * cr - ly * sr;
+    ly = y;
+  }
+  if (p) {
+    const cp = Math.cos(p),
+      sp = Math.sin(p),
+      x = lx * cp - lz * sp;
+    lz = lx * sp + lz * cp;
+    lx = x;
+  }
+  const c = Math.cos(u.heading + spin),
+    s = Math.sin(u.heading + spin);
+  out.x = c * lx - s * ly;
+  out.y = s * lx + c * ly;
+  out.z = lz;
+  return out;
+};
+
+export const unitIn = (u, dx, dy, dz, out, spin = 0) => {
+  const c = Math.cos(u.heading + spin),
+    s = Math.sin(u.heading + spin),
+    p = u.pitch || 0,
+    r = u.roll || 0;
+  let ax = c * dx + s * dy,
+    ay = c * dy - s * dx,
+    az = dz;
+  if (p) {
+    const cp = Math.cos(p),
+      sp = Math.sin(p),
+      f = ax * cp + az * sp;
+    az = az * cp - ax * sp;
+    ax = f;
+  }
+  if (r) {
+    const cr = Math.cos(r),
+      sr = Math.sin(r),
+      y = ay * cr - az * sr;
+    az = ay * sr + az * cr;
+    ay = y;
+  }
+  out.x = ax;
+  out.y = ay;
+  out.z = az;
+  return out;
+};
+
+const _uo = { x: 0, y: 0, z: 0 },
+  _ui = { x: 0, y: 0, z: 0 };
 
 let nextId = 1;
 let shotIds = 0;
@@ -729,7 +817,7 @@ export class Unit {
     this.selectable = beh.has('SELECTABLE') || this.isPad || type.has('Tactical_Buildable_Objects_Multiplayer');
     this.targetableUnit = !this.isPad && type.bool('Collidable_By_Projectile_Living', !this.isPad) && type.bool('Is_Valid_Target', true);
     this.sizeClass = sizeClass(type);
-    this.scale = type.num('Scale_Factor', 1);
+    this.scale = type.num('Scale_Factor', 1) * craftScaleFor(world, type);
     this.armor = type.str('Armor_Type', 'Armor_Default');
     this.shieldArmor = type.str('Shield_Armor_Type', 'Shield_Default');
     const M = spaceSpeedFactor();
@@ -842,6 +930,13 @@ export class Unit {
     this.mapIndex = undefined;
     this.gridAt = undefined;
     this.direct = undefined;
+    this.pilot = undefined;
+    this.view = undefined;
+    this.turnVel = undefined;
+    this.orderAt = undefined;
+    this.held = undefined;
+    this.aiWas = undefined;
+    this.tfHeld = undefined;
     this.hitA = undefined;
     this.hitB = undefined;
     this.hitC = undefined;
@@ -1346,7 +1441,7 @@ export class Unit {
         tiltRest: tilt.quaternion.clone(),
         axis,
         pitch: 0,
-        yawLimit: half(def.num('Turret_Rotate_Extent_Degrees', 360)),
+        yawLimit: (Math.min(360, def.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
         pitchLimit: half(def.num('Turret_Elevate_Extent_Degrees', 60))
       });
     };
@@ -1465,6 +1560,116 @@ export class Unit {
     return proxy.points;
   }
 
+  // A hardpoint whose attached model turns on its Turret_Bone_Name (and lifts its Barrel_Bone_Name): where the turret
+  // turns and the barrels lift, in the unit's own frame, so its shots leave the barrels where the turret holds them.
+  // Only fire bones that ride the turret bone turn with it, and only those riding the barrel bone lift.
+  findTurretPivot(hp, attachBone, fireBones) {
+    hp.turretPivot = null;
+    const def = hp.def,
+      turretBone = hp.model.bone(def.str('Turret_Bone_Name'));
+    if (!turretBone || !fireBones.length) return;
+    const ride = bone => fireBones.every(fireBone => {
+      for (let node = fireBone; node; node = node.parent) if (node === bone) return true;
+      return false;
+    });
+    if (!ride(turretBone)) return;
+    const barrelBone = hp.model.bone(def.str('Barrel_Bone_Name')),
+      liftBone = barrelBone && barrelBone !== turretBone ? barrelBone : turretBone;
+    const root = hp.model.root;
+    root.updateMatrixWorld(true);
+    const attachMatrix = this.modelMatrix(attachBone, new THREE.Matrix4()),
+      toModel = attachMatrix.clone().multiply(_m3.copy(root.matrixWorld).invert());
+    const turret = _m1.copy(toModel).multiply(turretBone.matrixWorld).elements,
+      lift = _m2.copy(toModel).multiply(liftBone.matrixWorld).elements,
+      attach = attachMatrix.elements;
+    // (the turret turns on its own up axis; the barrels lift on the attached model's sideways axis, as drawn)
+    const turnAxis = unitDirection(-turret[9], turret[8], turret[10]),
+      liftAxis = unitDirection(attach[1], -attach[0], -attach[2]);
+    hp.turretPivot = {
+      x: -turret[13] * this.scale,
+      y: turret[12] * this.scale,
+      z: turret[14] * this.scale,
+      axisX: turnAxis.x,
+      axisY: turnAxis.y,
+      axisZ: turnAxis.z,
+      lifts: ride(liftBone),
+      liftX: -lift[13] * this.scale,
+      liftY: lift[12] * this.scale,
+      liftZ: lift[14] * this.scale,
+      liftAxisX: liftAxis.x,
+      liftAxisY: liftAxis.y,
+      liftAxisZ: liftAxis.z,
+      yawLimit: (Math.min(360, def.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
+      pitchLimit: (Math.min(180, def.num('Turret_Elevate_Extent_Degrees', 60)) * DEG) / 2,
+      speed: (def.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
+      yaw: 0,
+      pitch: 0,
+      stepped: false
+    };
+    this.hasTurretHardpoints = true;
+  }
+
+  // Turret hardpoints turn toward their target, and their barrels lift to it, at Turret_Rotate_Speed and within their
+  // rotate and elevate extents; with no target they turn back to rest. The drawn turrets follow this.
+  turnTurretHardpoints(dt) {
+    for (const hp of this.hardpoints) {
+      const pivot = hp.turretPivot;
+      if (!pivot) continue;
+      const target = hp.alive && hp.target && !hp.target.dead ? hp.target : null;
+      let wantYaw = 0,
+        wantPitch = 0;
+      if (target) {
+        const c = Math.cos(this.heading),
+          s = Math.sin(this.heading),
+          dx = target.x - this.x,
+          dy = target.y - this.y;
+        let ax = c * dx + s * dy,
+          ay = c * dy - s * dx,
+          dz = target.z - this.z;
+        // A pitched or banked hull (a captained ship in Battlefront mode) turns its turrets in its own frame: undo the
+        // pitch, then the bank, as placeOnUnit applies them the other way round.
+        if (this.pitch) {
+          const cp = Math.cos(this.pitch),
+            sp = Math.sin(this.pitch),
+            f = ax * cp + dz * sp;
+          dz = dz * cp - ax * sp;
+          ax = f;
+        }
+        if (this.roll) {
+          const cr = Math.cos(this.roll),
+            sr = Math.sin(this.roll),
+            l = ay * cr - dz * sr;
+          dz = ay * sr + dz * cr;
+          ay = l;
+        }
+        wantYaw = wrapAngle(Math.atan2(ay, ax) - hp.facing);
+        wantPitch = Math.atan2(dz - hp.local.z, Math.max(1, Math.hypot(ax, ay)));
+      }
+      if (pivot.yawLimit < Math.PI) wantYaw = Math.max(-pivot.yawLimit, Math.min(pivot.yawLimit, wantYaw));
+      wantPitch = Math.max(-pivot.pitchLimit, Math.min(pivot.pitchLimit, wantPitch));
+      let turn = wantYaw - pivot.yaw;
+      if (pivot.yawLimit >= Math.PI) turn = wrapAngle(turn);
+      const most = pivot.speed * dt;
+      pivot.yaw += Math.max(-most, Math.min(most, turn));
+      pivot.pitch += Math.max(-most, Math.min(most, wantPitch - pivot.pitch));
+      pivot.stepped = true;
+    }
+  }
+
+  // A fire point of a turret hardpoint where the turret holds it now: lifted with the barrels, then turned with the
+  // turret.
+  turnedOnTurret(hp, local, out) {
+    const pivot = hp.turretPivot;
+    if (!pivot || (!pivot.yaw && !pivot.pitch)) return local;
+    out.x = local.x;
+    out.y = local.y;
+    out.z = local.z;
+    if (pivot.lifts && pivot.pitch)
+      rotateAbout(out, pivot.liftX, pivot.liftY, pivot.liftZ, pivot.liftAxisX, pivot.liftAxisY, pivot.liftAxisZ, pivot.pitch);
+    if (pivot.yaw) rotateAbout(out, pivot.x, pivot.y, pivot.z, pivot.axisX, pivot.axisY, pivot.axisZ, pivot.yaw);
+    return out;
+  }
+
   attachHardpoint(hp) {
     const def = hp.def,
       model = this.model;
@@ -1534,6 +1739,7 @@ export class Unit {
         hp.frame = frameOf(els[0], this.scale, els[1] || null);
         hp.fireYaw = Math.atan2(hp.frame.xy, hp.frame.xx);
       }
+      this.findTurretPivot(hp, bone, own);
       let part = flattenModel(hp.model);
       if (!part) {
         part = new PartGroup();
@@ -1711,6 +1917,8 @@ export class Unit {
   }
 
   setOrder(order, keepQueue = false) {
+    if (this.pilot || (this.held && !order.held)) return;
+    if (this.world.orderGate && !this.world.orderGate(this, order)) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;
@@ -1740,8 +1948,12 @@ const _m1 = new THREE.Matrix4(),
   _m2 = new THREE.Matrix4(),
   _m3 = new THREE.Matrix4();
 const _fl = { x: 0, y: 0, z: 0 },
-  _firePoint = { x: 0, y: 0, z: 0 };
-const _arc = { cos: 1, sin: 0, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
+  _firePoint = { x: 0, y: 0, z: 0 },
+  _turnedA = { x: 0, y: 0, z: 0 },
+  _turnedB = { x: 0, y: 0, z: 0 },
+  _origin = { x: 0, y: 0, z: 0 };
+const DECK_FIRE_SIN2 = Math.sin((25 * Math.PI) / 180) ** 2;
+const _arc = { cos: 1, sin: 0, pitch: 0, roll: 0, deck: false, x: 0, y: 0, z: 0, frame: null, cosFacing: 1, sinFacing: 0, turret: false, turretLimit: 0, coneHalf: 0, coneUp: 0 };
 const _p = { x: 0, y: 0, z: 0 },
   _p2 = { x: 0, y: 0, z: 0 },
   _p3 = { x: 0, y: 0, z: 0 },
@@ -1908,13 +2120,22 @@ function createdTeam(type) {
   return team && isSquadronType(team) && teamLeaderType(team) === type ? team : null;
 }
 
+// The team a squadron flies as when its Create_Team_Type is a container rather than a squadron (AotR's
+// Rogue_Squadron_Space_story makes Rogue_Squadron_Space_Story_Container): scripts and story events name that team.
+function squadronTeam(type) {
+  const name = type.str('Create_Team_Type').trim(),
+    team = name && db.type(name);
+  return team && team !== type && !isSquadronType(team) ? team : null;
+}
+
 export class Squad {
-  constructor(world, type, player, x, y, heading) {
+  constructor(world, type, player, x, y, heading, empty = false) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
     this.unitName = unitNameFor(type);
     this.teamOf = teamLeaderType(type);
+    this.teamType = squadronTeam(type);
     this.player = player;
     this.x = x;
     this.y = y;
@@ -1974,6 +2195,12 @@ export class Squad {
     this._iconFrame = undefined;
     this.scripted = undefined;
     this.noAI = undefined;
+    this.pilot = undefined;
+    this.held = undefined;
+    this.aiWas = undefined;
+    this.split = undefined;
+    this.wingLead = undefined;
+    this.flight = undefined;
     this.scriptNoAI = undefined;
     this.scriptSelectable = undefined;
     this.spotted = undefined;
@@ -1986,7 +2213,7 @@ export class Squad {
     this.isTypes = undefined;
     this._lists = undefined;
     this.idleFrom = undefined;
-    const members = type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
+    const members = empty ? [] : type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
     const offsets = type.tuples('Squadron_Offsets').map(t => t.map(parseFloat));
     this.stacked = offsets.some(o => o[2]);
     this.launch = (name, i, px, py, h) => {
@@ -2012,7 +2239,11 @@ export class Squad {
         lock: undefined,
         dog: undefined,
         move: undefined,
-        fireAt: null
+        fireAt: null,
+        yawRate: 0,
+        spin: 0,
+        skill: 0,
+        tg: undefined
       };
       this.fighters.push(u);
       world.units.push(u);
@@ -2078,6 +2309,8 @@ export class Squad {
     return 70;
   }
   setOrder(order, keepQueue = false) {
+    if (this.pilot || (this.held && !order.held)) return;
+    if (this.world.orderGate && !this.world.orderGate(this, order)) return;
     order = onMap(this.world, order);
     this.order = order;
     if (!keepQueue) this.queue = null;
@@ -2159,6 +2392,42 @@ export class World {
   addPlayer(p) {
     this.players.push(p);
     return p;
+  }
+
+  splitSquad(s) {
+    const out = [];
+    if (s.dead || s.fighters.length < 2) return out;
+    const pop = s.pop / s.fighters.length;
+    while (s.fighters.length > 1) {
+      const f = s.fighters.pop(),
+        q = new Squad(this, s.type, s.player, f.x, f.y, f.heading, true);
+      q.fighters.push(f);
+      f.squad = q;
+      f.member = 0;
+      f.slot = { x: 0, y: 0, z: f.slot ? f.slot.z : 0 };
+      q.stacked = s.stacked;
+      q.size = 1;
+      q.pop = pop;
+      q.speed = f.maxSpeed;
+      q.sizeClass = f.sizeClass;
+      q.carrier = s.carrier;
+      q.noAI = s.noAI;
+      this.squads.push(q);
+      out.push(q);
+    }
+    const f0 = s.fighters[0];
+    if (f0) {
+      f0.member = 0;
+      f0.slot = { x: 0, y: 0, z: f0.slot ? f0.slot.z : 0 };
+      s.speed = f0.maxSpeed;
+    }
+    s.size = 1;
+    s.pop = pop;
+    s.replenish = undefined;
+    s.split = out;
+    for (const q of out) if (s.order && s.order.kind !== 'idle') q.setOrder({ ...s.order });
+    this.recountPop();
+    return out;
   }
 
   spawn(type, player, x, y, heading = 0, opts = {}) {
@@ -2281,6 +2550,7 @@ export class World {
       const d = h.defs[i];
       if (u === h.host && !d.self && !h.carried) continue;
       if (h.hosts && !d.self && h.hosts.has(u) && h.hosts.size < 2) continue;
+      if ((d.initially === false || this.powerOverrides) && !powerOn(this, h.owner.factionName, h.type.name, d.name, d.initially !== false)) continue;
       if (!bonusTypeFits(d, u.type, h.alias && u.type.parent ? u.type.parent.name.toUpperCase() : '')) continue;
       if (!bonusOwnerFits(d, u.player.factionName, h.owner.team === u.player.team)) continue;
       const m = (u.cmods ||= new CombatMods());
@@ -2295,6 +2565,24 @@ export class World {
       h.hit.push(u);
     }
     u.applyBonuses();
+  }
+
+  // A story power switched a bonus of this type on or off: every holder of it takes its bonuses back and gives
+  // them again under the new switch.
+  refreshBonuses(type) {
+    for (const h of this.bonusHolders) {
+      if (h.type !== type) continue;
+      const hit = h.hosts ? [...h.hit] : h.hit || [];
+      for (const u of hit) {
+        if (u.dead || !u.cmods) continue;
+        let gone = false;
+        for (const k of h.keys) if (u.cmods.drop(k)) gone = true;
+        if (gone) u.applyBonuses();
+      }
+      if (h.hosts) h.hit.clear();
+      else if (h.hit) h.hit = [];
+      if (h.hosts ? h.hosts.size > 0 : !h.host || !h.host.dead) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
+    }
   }
 
   tickBonuses() {
@@ -2627,6 +2915,9 @@ export class World {
       if (pop > 0 && p.pop + pop + this.queuedPop(p) > p.popCap) return 'Population cap reached';
     }
     if (p.lockedTech && p.lockedTech.has(type)) return 'Not available';
+    // A game mode may hold some types back (Battlefront mode keeps fighter numbers at its quota).
+    const held = this.buildGate ? this.buildGate(p, type) : null;
+    if (held) return held;
     if (p.human && !builder.isPad && builder.buildQueues) {
       const q = builder.buildQueues.get(p.id + ':' + type.str('Tactical_Production_Queue', 'Tactical_Units'));
       if (q && q.length >= db.constants.num('Max_Build_Queue', 5)) return 'Build queue full';
@@ -2758,6 +3049,7 @@ export class World {
       return null;
     }
     if (this.popRoom(p) < reinforcePop(type)) return null;
+    if (this.buildGate && this.buildGate(p, type)) return null;
     const th = this.startFacing(p);
     for (let i = 0; i < 10; i++) {
       const a = th + i * 0.6283185;
@@ -2850,11 +3142,13 @@ export class World {
     return segSeg2(L.ax, L.ay, L.bx, L.by, u.x, u.y, ex, ey) < r * r;
   }
 
+  // The engine's call-in test: not fogged, outside every enemy Reinforcement_Prevention_Radius, inside the map box,
+  // and an arrival lane (the type's hard extents) clear of its own layer and the static layer. Asteroid fields,
+  // nebulae and ion storms are static-layer obstacles, so they refuse a drop only when they reach that lane; the
+  // ship's whole model footprint is not tested against them. Testing it refused nearly every spot for large ships
+  // on maps full of fields. `size` is kept for callers and no longer used.
   cantReinforce(player, x, y, size = 0, type = null, heading = undefined) {
     if (x < this.min.x || x > this.max.x || y < this.min.y || y > this.max.y) return 'Outside the battle area';
-    for (const f of this.fields)
-      if ((f.x - x) ** 2 + (f.y - y) ** 2 < (f.r + size) ** 2)
-        return f.ion ? 'Inside an ion storm' : f.nebula ? 'Inside a nebula' : 'Inside an asteroid field';
     let seen = !this.fog;
     const lane = type ? this.laneFor(type, x, y, heading ?? this.startFacing(player)) : null;
     for (const u of this.units) {
@@ -2863,7 +3157,13 @@ export class World {
         if (!seen && u.player.team === player.team && (u.x - x) ** 2 + (u.y - y) ** 2 <= u.revealRange * u.revealRange) seen = true;
         continue;
       }
-      if (lane && this.laneHits(lane, u)) return 'Something is in the way of the arrival';
+      if (lane && this.laneHits(lane, u)) {
+        const t = u.type;
+        if (t.bool('Is_Ion_Storm')) return 'Inside an ion storm';
+        if (t.bool('Is_Nebula')) return 'Inside a nebula';
+        if (t.bool('Is_Asteroid_Field')) return 'Inside an asteroid field';
+        return 'Something is in the way of the arrival';
+      }
       const d2 = (u.x - x) ** 2 + (u.y - y) ** 2;
       if (u.player.team === player.team) {
         if (!seen && d2 <= u.revealRange * u.revealRange) seen = true;
@@ -3047,8 +3347,6 @@ export class World {
     } = {}
   ) {
     if (target.dead || inJump(target) || target.invulnerable || target.limbo) return;
-    if (target.noOpportunity) target.noOpportunity = false;
-    if (attacker?.noOpportunity) attacker.noOpportunity = false;
     const retreating = this.retreatState?.list.has(target);
     if (retreating) {
       if (this.retreatState.phase === 'flight') return;
@@ -3915,6 +4213,7 @@ export class World {
       this.updateWeapons(u, dt);
       if (u.weapon) this.updateTurret(u, dt);
     }
+    if (this.keepOut && !u.isFighter && u.isMobile && !u.suspended && !u.dead) this.keepOut(u, dt);
   }
 
   finishConstruction(u) {
@@ -4055,7 +4354,7 @@ export class World {
         n = live.length,
         was = n >= g.want;
       let k = 0;
-      for (let j = 0; j < n; j++) if (!live[j].dead) live[k++] = live[j];
+      for (let j = 0; j < n; j++) if (!live[j].dead || (live[j].split && live[j].split.some(q => !q.dead))) live[k++] = live[j];
       if (k < n) {
         live.length = k;
         if (full && was) u.spawnTimer = u.spawnDelay;
@@ -4069,6 +4368,11 @@ export class World {
     u.spawnTimer -= dt;
     if (u.spawnTimer > 0) return;
     if (!byHand && this.launches >= LAUNCHES_PER_STEP) return;
+    // Battlefront mode keeps fighter numbers even: a carrier waits while its side is at the fighter quota.
+    if (!byHand && this.carrierGate && !this.carrierGate(u)) {
+      u.spawnTimer = u.spawnDelay;
+      return;
+    }
     const first = Math.min(gs.length - 1, Math.floor(rand(0, gs.length)));
     for (let i = 0; i < gs.length; i++) {
       const g = gs[(first + i) % gs.length];
@@ -4624,10 +4928,10 @@ export class World {
       return out;
     }
     const pad = range + UNIT_PAD,
-      x0 = Math.floor((at.x - pad) / UNIT_CELL),
-      x1 = Math.floor((at.x + pad) / UNIT_CELL),
-      y0 = Math.floor((at.y - pad) / UNIT_CELL),
-      y1 = Math.floor((at.y + pad) / UNIT_CELL);
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4704,10 +5008,10 @@ export class World {
     // Every unit sits in exactly one cell, so visiting each cell once visits each unit once.
     const gather = (at, range) => {
       const pad = range + reach,
-        x0 = Math.floor((at.x - pad) / UNIT_CELL),
-        x1 = Math.floor((at.x + pad) / UNIT_CELL),
-        y0 = Math.floor((at.y - pad) / UNIT_CELL),
-        y1 = Math.floor((at.y + pad) / UNIT_CELL);
+        x0 = Math.max(this.unitGridCells.minX, Math.floor((at.x - pad) / UNIT_CELL)),
+        x1 = Math.min(this.unitGridCells.maxX, Math.floor((at.x + pad) / UNIT_CELL)),
+        y0 = Math.max(this.unitGridCells.minY, Math.floor((at.y - pad) / UNIT_CELL)),
+        y1 = Math.min(this.unitGridCells.maxY, Math.floor((at.y + pad) / UNIT_CELL));
       for (let cellX = x0; cellX <= x1; cellX++)
         for (let cellY = y0; cellY <= y1; cellY++) {
           const key = cellX * 65536 + cellY;
@@ -4738,10 +5042,10 @@ export class World {
       return sk.best;
     }
     const pad = p.scan + UNIT_PAD,
-      x0 = Math.floor((p.x - pad) / UNIT_CELL),
-      x1 = Math.floor((p.x + pad) / UNIT_CELL),
-      y0 = Math.floor((p.y - pad) / UNIT_CELL),
-      y1 = Math.floor((p.y + pad) / UNIT_CELL);
+      x0 = Math.max(this.unitGridCells.minX, Math.floor((p.x - pad) / UNIT_CELL)),
+      x1 = Math.min(this.unitGridCells.maxX, Math.floor((p.x + pad) / UNIT_CELL)),
+      y0 = Math.max(this.unitGridCells.minY, Math.floor((p.y - pad) / UNIT_CELL)),
+      y1 = Math.min(this.unitGridCells.maxY, Math.floor((p.y + pad) / UNIT_CELL));
     for (let ix = x0; ix <= x1; ix++)
       for (let iy = y0; iy <= y1; iy++) {
         const l = ug.get(ix * 65536 + iy);
@@ -4763,7 +5067,17 @@ export class World {
     }
   }
 
+  // A sandbox team told not to engage on its own lists no enemies and fires only at what it was ordered to attack.
+  holdScan(u) {
+    u.enemies.length = 0;
+    if (u.squad) return;
+    const ord = u.order,
+      ordered = ord.kind === 'attack' && ord.target ? this.resolveTarget(ord.target) : null;
+    u.target = ordered && !this.befriended(u, ord.target) ? ordered : null;
+  }
+
   scan(u) {
+    if (this.calmTeams?.has(u.player.team)) return this.holdScan(u);
     const range = u.maxRange + 250;
     const r2 = range * range;
     const list = u.enemies;
@@ -4784,10 +5098,10 @@ export class World {
       for (let i = this.unitGridN; i < this.units.length; i++) take(this.units[i]);
     } else if (ug && this.unitGridN <= this.units.length) {
       const pad = range + UNIT_PAD,
-        x0 = Math.floor((u.x - pad) / UNIT_CELL),
-        x1 = Math.floor((u.x + pad) / UNIT_CELL),
-        y0 = Math.floor((u.y - pad) / UNIT_CELL),
-        y1 = Math.floor((u.y + pad) / UNIT_CELL);
+        x0 = Math.max(this.unitGridCells.minX, Math.floor((u.x - pad) / UNIT_CELL)),
+        x1 = Math.min(this.unitGridCells.maxX, Math.floor((u.x + pad) / UNIT_CELL)),
+        y0 = Math.max(this.unitGridCells.minY, Math.floor((u.y - pad) / UNIT_CELL)),
+        y1 = Math.min(this.unitGridCells.maxY, Math.floor((u.y + pad) / UNIT_CELL));
       for (let ix = x0; ix <= x1; ix++)
         for (let iy = y0; iy <= y1; iy++) {
           const l = ug.get(ix * 65536 + iy);
@@ -4800,6 +5114,12 @@ export class World {
     const ord = u.order;
     if (ord.kind === 'attack' && ord.target && this.resolveTarget(ord.target) && !this.befriended(u, ord.target)) {
       u.target = this.resolveTarget(ord.target);
+      return;
+    }
+    // Prevent_Opportunity_Fire: as in the original game the flag also stops the unit picking targets itself, not
+    // only others picking it (AotR's Zhar: Sabra must not open fire on the convoy she hides in)
+    if (u.noOpportunity) {
+      u.target = null;
       return;
     }
     const reach = u.type.num('Targeting_Max_Attack_Distance', 0) || u.maxRange,
@@ -4884,6 +5204,8 @@ export class World {
   }
 
   updateShip(u, dt) {
+    if (u.pilot) return u.pilot.shipStep(u, dt);
+    if (this.altitude) this.altitude(u, dt);
     if (u.direct) return this.steerShip(u, dt);
     const towing = u.emergencyTow ? towPace(u) : 0;
     if (!towing) this.updateHunt(u, dt);
@@ -4985,6 +5307,7 @@ export class World {
     u.cruise = maxSpeed;
     let wantSpeed = 0,
       turn = 0,
+      left = 0,
       done = false;
     let via = false,
       legSpeed = Infinity;
@@ -5025,6 +5348,7 @@ export class World {
       } else {
         const diff = wrapAngle(Math.atan2(dy, dx) - u.heading);
         turn = clamp(diff, -turnRate * dt, turnRate * dt);
+        left = diff;
         const align = Math.max(0, Math.cos(diff));
         wantSpeed = Math.min(legSpeed, maxSpeed * (Math.abs(diff) > 1.0 ? 0.3 : align));
         if (!via && Math.abs(diff) > 0.6 && d < (2.5 * Math.max(u.speed, maxSpeed * 0.3)) / turnRate) wantSpeed = 0;
@@ -5043,10 +5367,15 @@ export class World {
       const r = (turnRate / this.turnSlowdown(u)) * dt,
         d = wrapAngle(u.tip - u.heading);
       turn = clamp(d, -r, r);
-      if (Math.abs(d) <= r) u.tip = undefined;
+      left = d;
+      if (Math.abs(d) <= r && !this.turnWeight) u.tip = undefined;
     }
     if (hold) wantSpeed = Math.min(u.speed, maxSpeed);
     u.going = (!!goal && !done) || (hold && u.speed > 1);
+    if (this.turnWeight) {
+      turn = this.turnWeight(u, turn, left, turnRate, dt);
+      if (u.tip !== undefined && Math.abs(wrapAngle(u.tip - u.heading - turn)) < 1e-3 && Math.abs(u.turnVel) * dt < 1e-3) u.tip = undefined;
+    }
     u.heading = wrapAngle(u.heading + turn);
     const a = u.accel * dt;
     u.speed += clamp(wantSpeed - u.speed, -a * 1.5, a);
@@ -5350,6 +5679,7 @@ export class World {
 
   updateWeapons(u, dt) {
     if (u.turretAim) this.turnTurret(u, dt);
+    if (u.hasTurretHardpoints) u.turnTurretHardpoints(dt);
     if (u.cloaked || u.holdFire || u.playerHoldFire) return;
     for (const hp of u.hardpoints) {
       if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
@@ -5367,7 +5697,8 @@ export class World {
         hp.pulsesLeft = hp.pulses;
         hp.pulseTimer = 0;
       }
-      let fired = !!hp.target && !hp.target.dead && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
+      let fired =
+        !!hp.target && !hp.target.dead && (!hp.target.free || !!u.direct) && this.canBear(u, hp, hp.target) && this.fireHardpoint(u, hp, true);
       if (!fired) {
         const o = this.hardpointTarget(u, hp);
         if (o && o !== hp.target) {
@@ -5421,7 +5752,7 @@ export class World {
     let t = u.target && !u.target.dead ? u.target : null;
     const reach = tt => (w.range + tt.hitRadius) ** 2;
     if (t && dist2(u, t) > reach(t)) t = null;
-    if (!t) {
+    if (!t && !u.noOpportunity) {
       let bd = Infinity;
       for (const o of u.enemies) {
         if (o.dead) continue;
@@ -5552,6 +5883,9 @@ export class World {
       oz = F ? F.oz : o.z || 0;
     arc.cos = c;
     arc.sin = s;
+    arc.pitch = u.pitch || 0;
+    arc.roll = u.roll || 0;
+    arc.deck = !!(this.overDeck && this.overDeck(u));
     placeOnUnit(u, ox, oy, oz, arc, h);
     arc.frame = F;
     arc.cosFacing = F ? 1 : Math.cos(hp.facing);
@@ -5568,10 +5902,29 @@ export class World {
       s = arc.sin,
       F = arc.frame;
     const dx = x - arc.x,
-      dy = y - arc.y,
+      dy = y - arc.y;
+    let ax = c * dx + s * dy,
+      ay = c * dy - s * dx,
       dz = z - arc.z;
-    const ax = c * dx + s * dy,
-      ay = c * dy - s * dx;
+    // Into the unit's own frame when it is pitched or banked (a captained ship can pitch its nose in Battlefront
+    // mode): undo the pitch, then the bank, as placeOnUnit applies them the other way round.
+    if (arc.pitch) {
+      const cp = Math.cos(arc.pitch),
+        sp = Math.sin(arc.pitch),
+        f = ax * cp + dz * sp;
+      dz = dz * cp - ax * sp;
+      ax = f;
+    }
+    if (arc.roll) {
+      const cr = Math.cos(arc.roll),
+        sr = Math.sin(arc.roll),
+        l = ay * cr - dz * sr;
+      dz = ay * sr + dz * cr;
+      ay = l;
+    }
+    // Battlefront mode: a captained ship that turns its deck toward a target fires every battery over the top of
+    // the hull at it, once the target sits at least DECK_FIRE above the deck.
+    if (arc.deck && dz > 0 && dz * dz >= DECK_FIRE_SIN2 * (ax * ax + ay * ay + dz * dz)) return true;
     let lx, ly, lz;
     if (F) {
       lx = ax * F.xx + ay * F.xy + dz * F.xz;
@@ -5617,13 +5970,21 @@ export class World {
       if (m && m.dead) hp.manual = hp.manualBy = null;
       return m && !m.dead && this.canBear(u, hp, m) ? m : null;
     }
+    if (u.pilot) {
+      const t = u.pilot.hpTarget(u, hp);
+      if (t !== undefined) return t;
+    }
     if (u.direct) {
       const a = u.direct.firing && u.direct.target;
       return a && !a.dead && this.canBear(u, hp, a) ? a : null;
     }
+    // A free-aim point from direct control is no enemy: once control ends the hardpoint lets go of it.
+    if (hp.target && hp.target.free) hp.target = hp.targetHp = null;
     const D = hp.def,
       ord = u.order.kind === 'attack' && u.target && !u.target.dead && this.resolveTarget(u.order.target) === u.target ? u.target : null;
     if (ord && this.canBear(u, hp, ord)) return ord;
+    // Prevent_Opportunity_Fire: the unit picks no target of opportunity of its own, its hardpoints included
+    if (u.noOpportunity) return null;
     hp.rules ??= {
       manual: D.bool('Requires_Manual_Target_Assignment'),
       idle: D.bool('Allow_Opportunity_Fire_When_Idle', true),
@@ -5668,20 +6029,27 @@ export class World {
     return best;
   }
 
+  // Where a hardpoint's shot starts: its fire bones where the drawn model holds them (turret turned, hull banked).
+  // With Randomize_Between_Fire_Bones (the default) anywhere in the box the two bones span, otherwise from one bone
+  // or the other, as in the original game.
+  firePoint(u, hp, out) {
+    const bones = hp.fireLocal,
+      boneA = bones[0] || hp.local || _origin,
+      boneB = bones[1];
+    const turnedA = u.turnedOnTurret(hp, boneA, _turnedA);
+    const pointA = placeOnUnit(u, turnedA.x, turnedA.y, turnedA.z, out);
+    if (!boneB || boneB === boneA) return pointA;
+    const turnedB = u.turnedOnTurret(hp, boneB, _turnedB);
+    const pointB = placeOnUnit(u, turnedB.x, turnedB.y, turnedB.z, _fl);
+    if (!hp.randomBetweenBones) return simRandom() < 0.5 ? pointA : Object.assign(out, pointB);
+    out.x = pointA.x + (pointB.x - pointA.x) * simRandom();
+    out.y = pointA.y + (pointB.y - pointA.y) * simRandom();
+    out.z = pointA.z + (pointB.z - pointA.z) * simRandom();
+    return out;
+  }
+
   fireHardpoint(u, hp, cone = false) {
-    const L = hp.fireLocal,
-      a0 = L[0] || hp.local || { x: 0, y: 0, z: 0 },
-      b0 = L[1];
-    let fl = a0;
-    if (b0 && b0 !== a0) {
-      const r = simRandom,
-        f = _fl;
-      f.x = a0.x + (b0.x - a0.x) * r();
-      f.y = a0.y + (b0.y - a0.y) * r();
-      f.z = a0.z + (b0.z - a0.z) * r();
-      fl = f;
-    }
-    const { x, y, z } = placeOnUnit(u, fl.x, fl.y, fl.z, _firePoint);
+    const { x, y, z } = this.firePoint(u, hp, _firePoint);
     const T = hp.target,
       th = hp.targetHp || (cone && T.hpDriven ? this.nearestHp(T, u) : null);
     const ok = this.launch(
@@ -7068,13 +7436,17 @@ export class World {
   }
 
   dogEnemy(s) {
+    // Prevent_Opportunity_Fire holds in a dogfight too: such a squadron neither picks nor is picked
+    if (s.noOpportunity || s.fighters[0]?.noOpportunity) return null;
     const l = this.dogGrid().cells.get(s.dogKey);
-    if (l) for (const e of l) if (!e.dead && e.fighters.length && e.player.team !== s.player.team) return e;
+    if (l)
+      for (const e of l)
+        if (!e.dead && e.fighters.length && e.player.team !== s.player.team && !e.noOpportunity && !e.fighters[0]?.noOpportunity) return e;
     return null;
   }
 
   dogAnswer(t, by) {
-    if (!t.fighters[0] || t.order.kind === 'move' || t.direct || t.isActive('ION_CANNON_SHOT') || t.isActive('LUCKY_SHOT')) return;
+    if (!t.fighters[0] || t.noOpportunity || t.fighters[0].noOpportunity || t.order.kind === 'move' || t.direct || t.isActive('ION_CANNON_SHOT') || t.isActive('LUCKY_SHOT')) return;
     const tt = t.target || t.fireTarget;
     if (tt && !tt.dead && tt.isSquad) return;
     this.autoAttack(t, by);
@@ -7153,6 +7525,10 @@ export class World {
         this.recountPop();
       }
     } else if (rp) rp.timer = rp.every;
+    if (s.pilot) {
+      s.pilot.squadStep(s);
+      return;
+    }
     if (s.direct) {
       s.mode = 'idle';
       s.target = null;
@@ -7172,6 +7548,10 @@ export class World {
     if (s.target && !tgt) {
       s.scanTimer = 0;
       s.homeOf = null;
+    }
+    // A sandbox team held from engaging on its own keeps only a target it was ordered to attack.
+    if (ord.kind !== 'attack' && this.calmTeams?.has(s.player.team)) {
+      tgt = s.target = s.fireTarget = null;
     }
     s.cruise = undefined;
     const wing = ord.wing && (ord.kind === 'move' || ord.kind === 'attackmove' || ord.kind === 'attack') ? ord.wing : null,
@@ -7202,13 +7582,13 @@ export class World {
         tgt = this.squadPick(s, lead, tgt, wing.escort);
       }
       if (!tgt && (!s.fireTarget || s.fireTarget.dead)) s.fireTarget = atkTarget;
-    } else if (!recoveringNow && s.scanTimer <= 0 && lead) {
+    } else if (!recoveringNow && s.scanTimer <= 0 && lead && !this.calmTeams?.has(s.player.team)) {
       s.scanTimer = 1 + simRandom() * 0.5;
       if (ord.kind === 'idle' && s.homeOf !== ord) {
         s.homeOf = ord;
         s.home = { x: lead.x, y: lead.y };
       }
-      tgt = this.squadPick(s, lead, tgt);
+      tgt = s.noOpportunity || lead.noOpportunity ? null : this.squadPick(s, lead, tgt);
     }
     if (s.fireTarget && (s.fireTarget.dead || (s.fireTarget.isSquad && !s.fireTarget.fighters.length))) s.fireTarget = null;
     s.target = tgt;
@@ -7628,11 +8008,40 @@ export class World {
     out.x = o.x;
     out.y = o.y;
     out.z = o.z;
+    if (this.smoothTail) {
+      // Battlefront mode: chase where the partner will be, and let the chase point drift rather than jump, so a
+      // weaving target does not set the whole furball twitching.
+      const d = Math.hypot(o.x - u.x, o.y - u.y, o.z - u.z),
+        t = Math.min(1.2, d / Math.max(60, u.speed || 60)),
+        c = Math.cos(o.heading || 0),
+        s = Math.sin(o.heading || 0),
+        p = Math.cos(o.pitch || 0),
+        sp = o.speed || 0;
+      out.x += c * p * sp * t;
+      out.y += s * p * sp * t;
+      out.z += Math.sin(o.pitch || 0) * sp * t;
+      const st = u.fstate,
+        g = st.tg || (st.tg = { x: out.x, y: out.y, z: out.z, o });
+      if (g.o !== o) {
+        g.o = o;
+        g.x = out.x;
+        g.y = out.y;
+        g.z = out.z;
+      }
+      const k = Math.min(1, (3 / LOGIC_FPS) * this.smoothTail);
+      g.x += (out.x - g.x) * k;
+      g.y += (out.y - g.y) * k;
+      g.z += (out.z - g.z) * k;
+      out.x = g.x;
+      out.y = g.y;
+      out.z = g.z;
+    }
     out.v = (o.x - u.x) ** 2 + (o.y - u.y) ** 2 + (o.z - u.z) ** 2 < mf * mf ? low : o.speed;
     return out;
   }
 
   updateFighter(u, dt) {
+    if (u.pilot) return u.pilot.fighterStep(u, dt);
     const s = u.squad,
       st = u.fstate,
       F = this.flight(u);
@@ -7780,6 +8189,25 @@ export class World {
     } else if (!fireAt && s && s.fireTarget && !s.fireTarget.dead) {
       if (s.mode !== 'idle' || s.order.kind !== 'idle' || (u.fireIdle ??= u.type.bool('Can_Fighter_Fire_When_Idle'))) fireAt = s.fireTarget;
     }
+    if (s && s.pilot && lead !== u) {
+      const P = s.pilot.wing(u, lead, top, low);
+      gx = P.x;
+      gy = P.y;
+      gz = P.z;
+      want = P.v;
+      k = P.k;
+      fireAt = P.fire;
+    } else if (s && s.wingLead && this.flightWing && !tgt) {
+      const P = this.flightWing(u, s, top, low);
+      if (P) {
+        gx = P.x;
+        gy = P.y;
+        gz = P.z;
+        want = P.v;
+        k = P.k;
+        if (P.fire) fireAt = P.fire;
+      }
+    }
     // Fighters never fly slower than their minimum speed (ours): escorting a slow ship or closing on a target they
     // weave and make passes instead of hanging still.
     if (low > 0 && want < low) want = low;
@@ -7789,6 +8217,22 @@ export class World {
     if (low > 0) {
       const o = s && s.order;
       wantIfHit = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
+    }
+    // Battlefront mode hooks: a detour around a hangar wins over the evade jink; the obstacle probe in the move
+    // step still overrides both.
+    const around = this.detour ? this.detour(u, gx, gy, gz !== gz ? gzDefault : gz) : null;
+    if (around) {
+      gx = around.x;
+      gy = around.y;
+      gz = around.z;
+    } else if (this.evade) {
+      const E = this.evade(u, top);
+      if (E) {
+        gx = E.x;
+        gy = E.y;
+        gz = E.z;
+        want = E.v;
+      }
     }
     st.fireAt = fireAt;
     this.fighterMoves.request(u, gx, gy, gz, gzDefault, want, wantIfHit, k, !(mode === 'idle' && !tgt), lead === u);
@@ -7804,6 +8248,7 @@ export class World {
     for (const u of this.units) if (u.isFighter && !u.dead && !u.hyper && u.l1x !== undefined) shiftHistory(u);
     const moved = this.fighterMoves.run(dt);
     const fireFrom = performance.now();
+    if (this.keepOut) for (const u of moved) if (!u.dead && !u.suspended) this.keepOut(u, dt);
     for (const u of moved) if (!u.dead && !u.suspended) this.fireFighterWeapons(u, dt);
     this.stepTimes.move += fireFrom - moveFrom;
     this.stepTimes.fire += performance.now() - fireFrom;

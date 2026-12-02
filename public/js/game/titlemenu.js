@@ -21,6 +21,7 @@ const solo = [
   ['IDC_NEW_CAMPAIGN_BUTTON', 'Campaign', 'story', 'chronicle', 'Play a story campaign.', 'story'],
   ['IDC_SKIRMISH_GAMES_BUTTON', 'Skirmish', 'skirmish', 'surface', 'Set up a land or space battle.', 'skirmish'],
   ['IDC_INSTANT_BATTLE_BUTTON', 'Instant Battle', 'instant', 'fleet', 'Build two fleets and go straight to combat.', 'instant'],
+  ['IDC_SANDBOX_BUTTON', 'Sandbox', 'fleet-command', 'grid', 'Fill a space or land map with any ships, stations and props, then take over a side in the battle.'],
   ['IDC_MAIN_MENU_TUTORIAL', 'Tutorial', 'tutorial', 'surface', 'Learn the controls in training missions.', 'tutorial'],
   ['IDC_LOAD_GAME_MAIN', 'Load Game', 'archive', 'relay', 'Browse all single-player saves.']
 ];
@@ -50,7 +51,7 @@ function glyph(key) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${icon[key]}</svg>`;
 }
 
-export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, findMatch, mapRotation, profile } = {}) {
+export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, latest, findMatch, mapRotation, profile } = {}) {
   const known = new Set([
     ...chrome,
     single,
@@ -69,7 +70,8 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, latest, fi
   const allowed = id =>
     controls.has(id) ||
     (id === 'CONTINUE' && controls.has('IDC_CUSTOM_CAMPAIGN_BUTTON')) ||
-    (id === 'IDC_INSTANT_BATTLE_BUTTON' && instant);
+    (id === 'IDC_INSTANT_BATTLE_BUTTON' && instant) ||
+    (id === 'IDC_SANDBOX_BUTTON' && sandbox);
   const canMatch = !!findMatch && allowed('IDC_MULTIPLAYER_INTERNET_BUTTON');
   const veil = document.createElement('section');
   veil.className = 'dlg-veil title-menu';

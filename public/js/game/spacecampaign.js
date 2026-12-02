@@ -8,6 +8,7 @@ import { RetreatCoordinator, hasRetreatPrevention } from './retreat.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { sideBeaten, battleResult } from './campaignbattle.js';
 import { loseReserve } from './campaignreserve.js';
+import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
 
 export function spaceRetreat(game, cb) {
@@ -36,7 +37,7 @@ export function spaceRetreat(game, cb) {
   w.defenderTeam = cb.defender.team;
   return (w.retreat = new RetreatCoordinator({
     prefix: 'Space',
-    campaign: !!cb && !game.setup.linkedTactical,
+    campaign: !!cb,
     skirmishRules: () => !!cb?.skirmishRules || !!game.skirmishRules,
     principals: cb?.sides || null,
     time: () => w.time,
@@ -126,7 +127,13 @@ export function spaceRetreat(game, cb) {
       if (!lost) e.retreated = true;
       w.removeUnit(e);
     },
-    end: enemy => game.tacticalVictory.request(enemy.team, 12, 210),
+    // A finished retreat clears a story's hold on victory (ENABLE_VICTORY 0) before the other side wins, as the original
+    // does: AotR's Endor (Empire) holds victory all battle and ends with the Empire retreating.
+    end: enemy => {
+      const holder = game.world.tacticalSuperweapons || game.tacticalStory;
+      if (holder) holder.disableDepth = 0;
+      game.tacticalVictory.request(enemy.team, 12, 210);
+    },
     play: (sfx, p) => {
       if (p === game.human && sfx) game.audio.play(sfx);
     },
@@ -220,9 +227,16 @@ export function campaignCheck(game) {
     game.tacticalVictory.request(w.teams[cb.attacker.team], 15, 210);
     return;
   }
+  // A story battle's script brings sides in itself (Thrawn's Revenge's Katana Fleet spawns the whole enemy fleet as the
+  // battle opens), so there a side is only beaten once it has had a ship on the field.
+  const fielded = cb.linked ? (game.campaignBook.fielded ||= new Set()) : null;
   for (const s of [cb.attacker, cb.defender]) {
     const team = w.teams[s.team];
-    if (!sideBeaten(w, team)) continue;
+    if (!sideBeaten(w, team)) {
+      fielded?.add(s.team);
+      continue;
+    }
+    if (fielded && !fielded.has(s.team)) continue;
     const other = w.teams[s === cb.attacker ? cb.defender.team : cb.attacker.team];
     game.tacticalVictory.request(other, 11, 210);
     return;
@@ -239,7 +253,10 @@ export function campaignVictoryStep(game) {
     ...battleResult(game.world, game.campaignBook, game.setup.campaign, result.team.id),
     ...game.tacticalCampaign?.result(game.campaignBook),
     sides: game.setup.teamFactions.slice(),
-    victoryType: result.type
+    victoryType: result.type,
+    globalValues: plainGlobalValues(game.scripts?.values),
+    ...(game.world.powerOverrides ? { powers: game.world.powerOverrides } : {}),
+    ...(game.tacticalStory?.galaxyRewards?.length ? { galaxyRewards: game.tacticalStory.galaxyRewards.slice() } : {})
   };
 }
 
@@ -269,6 +286,7 @@ export function campaignWorldState(game) {
     retreatMarker: w.retreatMarker || null,
     overrunSides: (w.overrunSides || []).map(t => w.teams.indexOf(t)),
     market: w.market || null,
+    powers: w.powerOverrides || null,
     tacticalSessions: w.tacticalSessions || null,
     reinforcementsOff: w.reinforcementsOff ? [...w.reinforcementsOff] : null
   };

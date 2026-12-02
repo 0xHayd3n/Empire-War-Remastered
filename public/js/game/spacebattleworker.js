@@ -11,6 +11,7 @@ import { TacticalMarker } from './tacticalobjects.js';
 import { restore, snapshot } from './savegame.js';
 import { restoreBattleScripts } from './tacticalsave.js';
 import { preloadModels, getModelData } from '../model.js';
+import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
@@ -31,6 +32,8 @@ import { loadSpaceBrain } from './spacebrain.js';
 import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
+
+keepPositionsOnly();
 
 const TICK = 1 / 30;
 const AI_STEP_MS = 4,
@@ -372,6 +375,15 @@ async function minds(w, m, map, events, thing, refs, scriptInputs) {
       scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
   };
   for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName).catch(() => null));
+  // a faction a story script brings into the battle under a computer player type (ScriptHost.inBattle)
+  game.addComputerPlayer = player => {
+    const ai = new SkirmishAI(w, player, player.difficulty || 'medium');
+    ais.push(ai);
+    aiFreeStore(player.factionName, player.aiPlayerType)
+      .then(fs => freeStore(ai, fs))
+      .catch(() => {});
+    return ai;
+  };
   const takeovers = new Map();
   if (m.net)
     for (const p of w.players.filter(p => p.human))

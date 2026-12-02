@@ -102,6 +102,7 @@
     "assemblyscript": "0.28.20",
     "fengari-web": "^0.1.4",
     "playwright-core": "1.56.1",
+    "pngjs": "7.0.0",
     "prettier": "3.3.3",
     "three": "^0.169.0"
   },

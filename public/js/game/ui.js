@@ -12,7 +12,7 @@ import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
 import { ids } from './commands.js';
 import { CommandBar, battlePortraitUrl } from './hud.js';
-import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale } from './keybinds.js';
+import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, mouseBind, scrollScale } from './keybinds.js';
 import { viewOptions as prefs, tacticalWheel, showUnitVitals } from './viewpreferences.js';
 import { edgeCursor, panAxis } from './edge-scroll.js';
 
@@ -1212,7 +1212,25 @@ export class UI {
     }
   }
 
+  // A placement for another tool (the sandbox): the same ghosts, formation, wheel turning and drag line as calling in
+  // reinforcements, without the reinforcement pool, unit cap or reinforcement zones. onPlace gets the spots and facing
+  // of a click and returns whether to stay on for another.
+  startCustomPlacing(types, onPlace) {
+    this.cancelPlacing();
+    const pl = (this.placing = { list: [], ghosts: [], slots: [], dragging: false, ok: false, x: 0, y: 0, heading: 0, turned: false, why: '', onPlace });
+    for (const type of types) {
+      pl.list.push(type);
+      pl.ghosts.push(this.r.makeGhost(ghostModels(type)));
+    }
+    pl.slots = formation(
+      pl.ghosts.map(g => Math.max(40, g.radius || 0)),
+      30
+    );
+    this.hudTimer = 0;
+  }
+
   addPlacing(type, vesselId = null) {
+    if (this.placing?.onPlace) this.cancelPlacing();
     const pl = this.placing;
     if (pl?.receipt) return;
     if (!pl || pl.dragging) {
@@ -1293,7 +1311,7 @@ export class UI {
     pl.ok = true;
     pl.ghosts.forEach((gh, i) => {
       const p = at[i],
-        why = this.world.cantReinforce(this.player, p.x, p.y, gh.radius || 0, pl.list[i], heading) || '';
+        why = pl.onPlace ? '' : this.world.cantReinforce(this.player, p.x, p.y, gh.radius || 0, pl.list[i], heading) || '';
       if (why && !pl.why) pl.why = why;
       gh.set(p.x, p.y, heading, !why);
     });
@@ -1318,6 +1336,15 @@ export class UI {
       if (this.commandFeedback) this.commandFeedback.reject('drop', reason);
       else this.game.message(reason, 'bad');
       this.game.audio.play('GUI_Bad_Sound');
+      return;
+    }
+    if (pl.onPlace) {
+      const keep = pl.onPlace(
+        pl.list.map((type, i) => ({ type, x: pl.at[i].x, y: pl.at[i].y })),
+        pl.face
+      );
+      pl.press = null;
+      if (!keep) this.cancelPlacing();
       return;
     }
     // For a single drop, keep the reserve hand until the authoritative worker
@@ -1978,6 +2005,8 @@ export class UI {
       !g.controlsLocked && !g.cine?.on && !g.tacticalCinematics?.on && !g.tacticalMovies?.active && !g.setup.attract && !g.over && this.edgeCursor();
     let px = panAxis(k, 'SCROLL_RIGHT', 'SCROLL_LEFT', edge?.right),
         py = panAxis(k, 'SCROLL_UP', 'SCROLL_DOWN', edge?.forward);
+    // A story's SCROLL_LOCK holds the camera still.
+    if (g.scrollLocked) px = py = 0;
     if (this.direct) {
       px = py = 0;
       this.driveDirect();
@@ -2062,7 +2091,7 @@ export class UI {
       if (button.textContent !== label) button.textContent = label;
     }
     this.r.updateSelection(this.game.endScreen || this.track?.on ? [] : this.selection, this.player);
-    this.r.fogPlacing = !!this.placing;
+    this.r.fogPlacing = !!this.placing && !this.placing.onPlace;
     this.hudTimer -= dt;
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.15;

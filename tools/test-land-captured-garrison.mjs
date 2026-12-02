@@ -20,10 +20,10 @@ test('a factory captured by a new side can actually unload its authored garrison
   const u = { type: facility, side: 0, x: 0, y: 0, heading: 0, radius: 25, squad: { side: 0 }, capturable: { side: 0 } };
   const released = [];
   const world = { units: [u], factions: ['Empire', 'Rebel'], time: 0, garrisons: new Map(), garrisonBusy: 0,
-    owned: [new Set(), new Set()], nearestOpen: (x,y) => ({x,y}),
+    owned: [new Set(), new Set()], uncountedCompanies: new Set(), nearestOpen: (x,y) => ({x,y}),
     spawn: async (name, x, y, h, side) => {
       if (side === 1) released.push(name);
-      return { members: [{}] };
+      return { company: {}, members: [{}] };
     }, hurt: u => { u.dead = true; } };
   adoptGarrisons(world);
   await tickGarrisons(world, true);
@@ -36,6 +36,7 @@ test('a factory captured by a new side can actually unload its authored garrison
   await tickGarrisons(world, true);
   await tickGarrisons(world, true);
   assert.deepEqual(released, [crew.name, crew.name]);
+  assert.equal(world.uncountedCompanies.size, 4, 'both sides’ authored companies are excluded from population');
   assert.equal(u.doomAt, 46, 'keep authored factory lifespan');
   world.time = 46;
   tickCapturables(world);

@@ -20,6 +20,7 @@ import { BattleSmokeVolume } from './battle-smoke-volume.js';
 import { SpaceBackdrop } from './spacebackdrop.js';
 import * as THREE from 'three';
 import { setPlanetEnvironment, setBattleSurface, tacticalPlanetColumn, depthMaterial, lighting, blastLights, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { openFiberOrbit, openFiberRenderer } from '../gpu/renderer-stack.js';
 import { incidentTargetsGL } from './incidentgl.js';
@@ -42,6 +43,7 @@ import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
+import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
@@ -333,16 +335,47 @@ export class CameraRig {
 const RING_GRID = 8,
   RING_GRID_BIG = 32,
   RING_BIG = 80;
+const ADDITIVE_MODES = new Set(['ADDITIVE', 'DEPTHSPRITE_ADDITIVE']),
+  MODULATE_MODES = new Set(['MODULATE', 'DEPTHSPRITE_MODULATE']);
+// How a blob material reaches the screen, as the original game's shaders draw each Render_Mode: ALPHA blends the
+// texture times the color over the ground; ADDITIVE adds it; MODULATE multiplies the ground by the texture plus the
+// color (white parts leave the ground as it is, dark parts take the color); OPAQUE covers it. A stencil-masked
+// material (a selection ring) shows its ring texture in its own colors, outside its mask.
+function blobMaterial(texture, color, mode, masked) {
+  const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  if (masked) {
+    mat.color.set(0xffffff);
+    return mat;
+  }
+  if (ADDITIVE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.OneFactor;
+    mat.blendDst = THREE.OneFactor;
+  } else if (MODULATE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.ZeroFactor;
+    mat.blendDst = THREE.SrcColorFactor;
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\n\tgl_FragColor = vec4( min( vec3( 1.0 ), sampledDiffuseColor.rgb + diffuse ), 1.0 );'
+      );
+    };
+    mat.customProgramCacheKey = () => 'blob-modulate';
+  } else if (mode === 'OPAQUE') mat.transparent = false;
+  return mat;
+}
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID) {
+  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = GROUND_MARK_LIFT) {
     this.max = max;
+    this.lift = lift;
     this.ground = ground;
     this.G = grid;
     this.textures = [texture, mask].filter(Boolean);
     this.points = (grid + 1) * (grid + 1);
     this.tris = grid * grid * 2;
     const geo = ground ? this.drapedGeometry(max) : new THREE.PlaneGeometry(1, 1);
-    const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = blobMaterial(texture, color, mode, !!mask);
     if (ground) {
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
@@ -364,7 +397,7 @@ class RingBatch {
         vertexShader:
           'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
         fragmentShader:
-          'uniform sampler2D map; varying vec2 vUv; void main() { vec4 t = texture2D(map, vUv); if (max(t.r, max(t.g, t.b)) * t.a < 0.5) discard; gl_FragColor = vec4(0.0); }',
+          'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a <= 0.5) discard; gl_FragColor = vec4(0.0); }',
         transparent: true,
         colorWrite: false,
         depthWrite: false,
@@ -438,7 +471,7 @@ class RingBatch {
         G = this.G,
         c = Math.cos(heading) * size,
         s = Math.sin(heading) * size;
-      const lift = Math.max(0.6, z - this.ground(x, y));
+      const lift = Math.max(this.lift, z - this.ground(x, y));
       let k = this.n++ * this.points * 3;
       for (let j = 0; j <= G; j++)
         for (let i = 0; i <= G; i++) {
@@ -551,6 +584,31 @@ const _ringM = new THREE.Matrix4(),
   _ringS = new THREE.Vector3(),
   _ringZ = new THREE.Vector3(0, 0, 1);
 
+// A ring texture with its colour taken out (brightness and alpha kept), so a team colour can be laid over it: the
+// faction rings are painted in their own colour.
+const neutralRings = new Map();
+function neutralRing(name) {
+  const key = String(name).toUpperCase();
+  let texture = neutralRings.get(key);
+  if (texture) return texture;
+  texture = new THREE.CanvasTexture(document.createElement('canvas'));
+  texture.colorSpace = THREE.NoColorSpace;
+  neutralRings.set(key, texture);
+  loadTextureCanvas(name)
+    .then(canvas => {
+      if (!canvas) return;
+      const context = canvas.getContext('2d'),
+        picture = context.getImageData(0, 0, canvas.width, canvas.height),
+        px = picture.data;
+      for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = Math.max(px[i], px[i + 1], px[i + 2]);
+      context.putImageData(picture, 0, 0);
+      texture.image = canvas;
+      texture.needsUpdate = true;
+    })
+    .catch(() => {});
+  return texture;
+}
+
 export class SelectionRings {
   constructor(scene, faction, land, ground = null) {
     this.scene = scene;
@@ -564,31 +622,31 @@ export class SelectionRings {
       .str('Selection_Blob_RGBA')
       .split(',')
       .map(v => parseFloat(v) / 255);
-    const factionColor =
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2], THREE.SRGBColorSpace) : null;
-    this.color = (
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
-    ).lerp(new THREE.Color(1, 1, 1), 0.5);
-    // highlight marks take the faction's selection color as it is
-    this.highlightColor = factionColor || new THREE.Color(1, 1, 1);
+    // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
+    this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
+    // Set by the sandbox, where teams are not tied to factions: every ring is drawn in its owner's team colour.
+    this.tintFor = null;
   }
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false, tint = null) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
+  // tint colours the picture as it is; team (with a tint) draws a grey copy of the ring in that team's colour
+  batch(name, own, big = false, tint = null, team = false) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '') + (team ? '|team' : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
     if (!m) return null;
     const tex = n => loadTexture(n, { repeat: false });
     b = new RingBatch(
-      big ? 64 : own ? 1024 : 256,
-      tex(m.ring),
-      tint || (own ? this.color : new THREE.Color(1, 1, 1)),
+      big ? 64 : own || team ? 1024 : 256,
+      team ? neutralRing(m.ring) : tex(m.ring),
+      team ? tint.clone().lerp(new THREE.Color(1, 1, 1), 0.2) : tint || (own ? this.color : new THREE.Color(1, 1, 1)),
       m.mask ? tex(m.mask) : null,
       this.ground,
-      big ? RING_GRID_BIG : RING_GRID
+      big ? RING_GRID_BIG : RING_GRID,
+      m.mode,
+      GROUND_MARK_LIFT
     );
     this.scene.add(b.mesh);
     if (b.mask) this.scene.add(b.mask);
@@ -598,7 +656,14 @@ export class SelectionRings {
   begin() {
     for (const b of this.batches.values()) b.begin();
   }
-  add(x, y, z, size, heading, own, type) {
+  add(x, y, z, size, heading, own, type, owner = null) {
+    const tint = this.tintFor ? this.tintFor(owner) : null;
+    if (tint) {
+      const name = (type && type.has('Selection_Blob_Material_Name') ? type.str('Selection_Blob_Material_Name').trim().toUpperCase() : '') || this.base;
+      const b = this.batch(name, true, !!this.ground && size > RING_BIG, tint, true);
+      if (b) b.add(x, y, z, size, heading);
+      return;
+    }
     const name = own
       ? (type && type.has('Selection_Blob_Material_Name') ? type.str('Selection_Blob_Material_Name').trim().toUpperCase() : '') || this.base
       : blobMaterials && blobMaterials.has('INVALID_MOVE_LAND')
@@ -613,19 +678,20 @@ export class SelectionRings {
     const b = this.batch(name, false, !!this.ground && size > RING_BIG);
     if (b) b.add(x, y, z, size, 0);
   }
-  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn under
-  // it at all times: in the faction's Selection_Blob_RGBA for the player's side and pure red for enemies, as seen in
-  // the original game.
-  addHighlight(name, x, y, z, size, heading, own) {
+  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn
+  // under it at all times in the faction's Selection_Blob_RGBA, flat on the ground like a shadow blob.
+  addHighlight(name, x, y, z, size, heading) {
     if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
-    const b = this.batch(name, own, false, own ? this.highlightColor : ENEMY_HIGHLIGHT);
+    const b = this.batch(name, true, false, this.color);
     if (b) b.add(x, y, z, size, heading);
   }
   end() {
     for (const b of this.batches.values()) b.end();
   }
 }
-const ENEMY_HIGHLIGHT = new THREE.Color(1, 0, 0);
+// how far a mark draped on the ground (a land selection ring, highlight mark or radius overlay) sits over the terrain;
+// the depth offset keeps it in front of the ground
+const GROUND_MARK_LIFT = 0.05;
 
 let blobMaterials = null;
 export async function loadBlobMaterials() {
@@ -638,7 +704,11 @@ export async function loadBlobMaterials() {
         const name = m.attrs.name || m.attrs.Name;
         const masked = /stencilmasked/i.test(m.val('Shader_Name')) && m.val('Texture_Name_2');
         if (name)
-          blobMaterials.set(name.toUpperCase(), { ring: masked || m.val('Texture_Name'), mask: masked ? m.val('Texture_Name') : '' });
+          blobMaterials.set(name.toUpperCase(), {
+            ring: masked || m.val('Texture_Name'),
+            mask: masked ? m.val('Texture_Name') : '',
+            mode: m.val('Render_Mode').trim().toUpperCase() || 'MODULATE'
+          });
       }
   return blobMaterials;
 }
@@ -1116,9 +1186,9 @@ export class Renderer {
       const own = s.player === me;
       if (s.isSquad)
         for (const f of s.fighters) {
-          if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type);
+          if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type, f.player);
         }
-      else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type);
+      else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type, s.player);
       // A selected healer shows its Heal_Range_Blob_Material over the area it mends.
       const h = !s.isSquad && own ? s.heal : null;
       if (h && h.blob && h.range > 0) r.addBlob(h.blob, s.x, s.y, s.z + (s.ringZ || 0), h.range * 2);
@@ -1427,7 +1497,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type.num('Scale_Factor', u.scale));
+    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);
@@ -1661,14 +1731,16 @@ export class Renderer {
           sys.release();
           return true;
         }
-        const c = Math.cos(u.heading),
-          s = Math.sin(u.heading);
-        const ro = u.roll || 0,
+        // A piloted craft can be drawn with a blended or banked orientation (u.view); its effects follow the drawing.
+        const V = u.view || u,
+          c = Math.cos(V.heading),
+          s = Math.sin(V.heading);
+        const ro = V.roll || 0,
           cr = Math.cos(ro),
           sr = Math.sin(ro),
           ly = l.y * cr + l.z * sr,
           rz = l.z * cr - l.y * sr;
-        const pi = u.pitch || 0,
+        const pi = V.pitch || 0,
           cp = Math.cos(pi),
           sp = Math.sin(pi),
           lx = l.x * cp - rz * sp,
@@ -1676,8 +1748,9 @@ export class Renderer {
         f.x = u.x + c * lx - s * ly;
         f.y = u.y + s * lx + c * ly;
         f.z = u.z + lz;
-        f.rot = u.heading + Math.PI / 2;
+        f.rot = V.heading + Math.PI / 2;
         f.roll = ro;
+        f.pitch = pi;
         // An effect on the model's bones is as large as the model (Scale_Factor).
         f.scale = u.scale || 1;
         f.vx = c * u.speed * cp;
@@ -1867,10 +1940,31 @@ export class Renderer {
     this.spawnParticle(x, y, z, 0, 0, 0, size * 0.3, size * 2, 0.8, c.r, c.g, c.b, 1.2);
   }
 
+  poseTurret(t) {
+    _tq.setFromAxisAngle(_up, t.yaw);
+    t.bone.quaternion.copy(t.rest).multiply(_tq);
+    if (t.tilt) {
+      _tq.setFromAxisAngle(t.axis, t.pitch);
+      if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
+      else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
+    }
+  }
+
   aimTurrets(u, dt) {
     let moved = null,
       one = null;
     for (const t of u.turrets) {
+      // A turret hardpoint the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
+      const held = t.hp && t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null;
+      if (held) {
+        if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
+        t.yaw = held.yaw;
+        t.pitch = held.pitch;
+        this.poseTurret(t);
+        if (!one) one = t.inst;
+        else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
+        continue;
+      }
       let want = 0,
         lift = 0;
       const tg = t.hp
@@ -1881,9 +1975,17 @@ export class Renderer {
           ? u.target
           : null;
       if (tg) {
-        want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
-        const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
-        lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        if (t.hp && (u.pitch || Math.abs(u.roll || 0) > 0.05)) {
+          const l = t.hp.local;
+          unitOut(u, l.x, l.y, l.z || 0, _tl);
+          unitIn(u, tg.x - (u.x + _tl.x), tg.y - (u.y + _tl.y), (tg.z || 0) - (u.z + _tl.z), _tl);
+          want = Math.atan2(_tl.y, _tl.x) - t.hp.facing;
+          lift = Math.atan2(_tl.z, Math.max(1, Math.hypot(_tl.x, _tl.y)));
+        } else {
+          want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
+          const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
+          lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        }
       }
       want = ((((want + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
       if (t.yawLimit < Math.PI) want = Math.max(-t.yawLimit, Math.min(t.yawLimit, want));
@@ -1899,13 +2001,7 @@ export class Renderer {
       const step = t.speed * dt;
       t.yaw += Math.max(-step, Math.min(step, d));
       t.pitch += Math.max(-step, Math.min(step, dp));
-      _tq.setFromAxisAngle(_up, t.yaw);
-      t.bone.quaternion.copy(t.rest).multiply(_tq);
-      if (t.tilt) {
-        _tq.setFromAxisAngle(t.axis, t.pitch);
-        if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
-        else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
-      }
+      this.poseTurret(t);
       if (!one) one = t.inst;
       else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
     }
@@ -2256,19 +2352,25 @@ export class Renderer {
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
         if (u.isMobile && !u.hyper && u.engineGlows.length) {
-          const c = Math.cos(u.heading),
-            s = Math.sin(u.heading);
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
-          const ro = u.roll || 0,
+          const V = u.view || u,
+            c = Math.cos(V.heading),
+            s = Math.sin(V.heading),
+            ro = V.roll || 0,
             cro = Math.cos(ro),
-            sro = Math.sin(ro);
+            sro = Math.sin(ro),
+            pit = V.pitch || 0,
+            cpi = Math.cos(pit),
+            spi = Math.sin(pit);
           for (const g of u.engineGlows) {
             if (g.hp && !g.hp.alive) continue;
             const l = g.local,
               size = Math.max(6, u.visualRadius * 0.16) * g.size * thrust;
             const ly = l.y * cro + l.z * sro,
-              lz = l.z * cro - l.y * sro;
-            sp.add(u.x + c * l.x - s * ly, u.y + s * l.x + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
+              rz = l.z * cro - l.y * sro,
+              lx = pit ? l.x * cpi - rz * spi : l.x,
+              lz = pit ? l.x * spi + rz * cpi : rz;
+            sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
         if (!u.smokingPoints) continue;
@@ -2454,6 +2556,7 @@ export class Renderer {
       (this.closeShadow ||= new HullShadow()).draw(r,lead,this.destroyerLook?.slots.get(lead),lighting,depthMaterial);
     if (!close && this.closeShadow?.focus) this.closeShadow.park();
     diag.lap('shadows');
+    refreshModEffects();
     const post = this.post;
     post.r = r;
     post.battleImage = !!world;
@@ -2663,7 +2766,8 @@ const _frustum = new THREE.Frustum(),
   _shadowCentre = new THREE.Vector3(),
   _shadowPoint = new THREE.Vector3();
 const _tq = new THREE.Quaternion(),
-  _up = new THREE.Vector3(0, 0, 1);
+  _up = new THREE.Vector3(0, 0, 1),
+  _tl = { x: 0, y: 0, z: 0 };
 const _sq = new THREE.Quaternion(),
   _sr = new THREE.Quaternion(),
   _sX = new THREE.Vector3(1, 0, 0),

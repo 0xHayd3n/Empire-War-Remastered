@@ -505,6 +505,7 @@ export class Shooter {
     this.aimOf = new Map();
     this.vstate = new Map();
     this.armorKill = new Map();
+    this.carriers = new Map();
     this.ledger = new Map();
     this.names = new Map();
     this.nameCount = [];
@@ -1815,6 +1816,26 @@ export class Shooter {
     const a = Math.random() * Math.PI * 2,
       r = Math.random() * (best.radius || 100) * 0.4;
     return this.world.nearestOpen(best.x + Math.cos(a) * r, best.y + Math.sin(a) * r, (u.need & ~3) | 1) || best;
+  }
+
+  // Battlefront: a vehicle that carries troops inside (a garrison transport: GARRISON_VEHICLE or GARRISON_HOVER;
+  // GARRISON_UNIT only means a unit can board one) does not fire on soldiers.
+  // A bot rifleman does not stop to shoot a structure that cannot hurt anyone (a hut, a barracks, a factory):
+  // only rocket troopers take those on.
+  holdsFire(u, t) {
+    if (!u || !t) return false;
+    if (u.foot && t.structure) return this.bots.has(u) && this.harmless(t) && !this.antiArmor(u);
+    if (u.foot || u.structure || !t.foot || t.structure) return false;
+    let v = this.carriers.get(u.type);
+    if (v === undefined) this.carriers.set(u.type, (v = /\bGARRISON_(VEHICLE|HOVER)\b/i.test(u.type.str('LandBehavior') + ' ' + u.type.str('Behavior'))));
+    return v;
+  }
+
+  // A structure with no gun of its own, nobody firing from inside and no post under it (one built on a post
+  // keeps that post until it falls, so it is still worth shooting).
+  harmless(e) {
+    if (!e.structure || e.weapon || (e.weapons && e.weapons.length) || (e.guns && e.guns.length) || (e.holds && e.holds.length)) return false;
+    return !this.world.sites.some(s => s.point && s.structure === e);
   }
 
   antiArmor(u) {

@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { hardpointModes } from './firemodes.js';
 import { simRandom } from './simrandom.js';
 import { abilityLocked } from './blackmarket.js';
+import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { MOD } from './combatmods.js';
 import { abilityText } from './abilitytext.js';
@@ -304,6 +305,7 @@ export function blast(world, P, x, y, side, on = null) {
   const dmg = P.num('Projectile_Blast_Area_Damage', 0),
     r = P.num('Projectile_Blast_Area_Range', 0);
   if (dmg > 0 && r > 0) {
+    if (world.onBlast) world.onBlast(x, y, at.z, r, P, null, null);
     const tiers = P.bool('Projectile_Blast_Area_Dropoff') ? Math.max(1, P.num('Projectile_Blast_Area_Dropoff_Tiers', 3)) : 0;
     const inner = P.str('Internal_Damage_Type').trim();
     for (const u of near(world, x, y, r, u => world.blastReaches(u, side, P))) {
@@ -428,6 +430,9 @@ export function useAbility(world, q, kind, tgt = null) {
     c = casterOf(q, kind);
   if (!c) return 'Not available';
   if (abilityLocked(world.campaign, def, world.marketOf(q))) return 'Must be bought on the Black Market';
+  // Battlefront has no Take Cover: soldiers' damage is the same for everyone.
+  if (world.shooter && kind === 'SPREAD_OUT' && !st.active) return 'Not available';
+  if (world.powerOverrides && [q.type, c.type].some(t => powerSwitchedOff(world, world.factions?.[q.side], t, def))) return 'Not available';
   if (FORCE.has(kind) && c.noForce > world.time) return 'The Force cannot be used here';
   if (def.toggle && kind === 'DEPLOY' && st.active && q.members.some(u => u.padSite && (u.padSite.structure || u.padSite.building)))
     return 'Something stands on it';
@@ -1078,6 +1083,8 @@ function start(world, q, st, c, tgt) {
       blast(world, def.blast, c.x, c.y, side);
       break;
     case 'MAXIMUM_FIREPOWER': {
+      // the one thing besides a script that lifts Prevent_Opportunity_Fire in the original game
+      c.noOpportunity = false;
       const P = db.type(ab.val('Projectile_Types_Override'));
       fx(world, sv('Owner_Particle_Effect'), c, c.aimZ);
       if (P && c.weapon && !c.fullPower) {

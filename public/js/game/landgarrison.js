@@ -71,7 +71,7 @@ async function letOut(w, u, entry, spot = exitPoint(w, u)) {
   if (entry.remaining > 0) entry.remaining--;
   const group = q.mates || [q];
   entry.out.push(group);
-  if (w.campaign) for (const s of group) w.campaignGarrison.add(s.company);
+  for (const squad of group) w.uncountedCompanies.add(squad.company);
   return group;
 }
 

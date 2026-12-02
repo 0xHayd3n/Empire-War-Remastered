@@ -17,6 +17,7 @@ import { buildCost, isUpgradeType, companySpaceUnits, spacePop, reinforcePop } f
 import { parseAbilities } from './abilities.js';
 import { layoutSelectionPanels, layoutSpaceStackCards, slotClickSelection } from './commandbargroups.js';
 import { abilityLocked } from './blackmarket.js';
+import { powerSwitchedOff } from './battlepowers.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
@@ -183,12 +184,17 @@ export function uiMeshes(model) {
           x: bx + matrix[0] * x + matrix[1] * y + matrix[2] * z,
           y: by + matrix[4] * x + matrix[5] * y + matrix[6] * z,
           z: matrix[11] + matrix[8] * x + matrix[9] * y + matrix[10] * z,
-          u: uv[i * 2],
-          v: uv[i * 2 + 1]
+          u: uv ? uv[i * 2] : 0,
+          v: uv ? uv[i * 2 + 1] : 0
         });
       }
       const xs = verts.map(p => p.x),
-        ys = verts.map(p => p.y);
+        ys = verts.map(p => p.y),
+        rect = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+      // Some mod menus hang every button (a hidden mesh) on the model's root bone and model it where it sits, so the
+      // root's origin says nothing about where that button is: anchor its text and art on the button itself.
+      const buttonOnRoot = mesh.hidden && !(model.bones[mesh.bone]?.parent >= 0),
+        origin = buttonOnRoot ? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, z: matrix[11] } : { x: bx, y: by, z: matrix[11] };
       out.set(mesh.name.toUpperCase(), {
         verts,
         indices: g.indices,
@@ -200,8 +206,8 @@ export function uiMeshes(model) {
         order,
         bone: mesh.bone,
         depth: Math.max(...verts.map(v => v.z)),
-        origin: { x: bx, y: by, z: matrix[11] },
-        rect: { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }
+        origin,
+        rect
       });
     }
   }
@@ -746,12 +752,26 @@ export class CommandBar {
     b.onmouseenter = () => {
       if (!b.classList.contains('dis')) this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
     };
-    b.onclick = () => {
-      if (b.classList.contains('dis')) return;
-      this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
+    b._press = () => {
+      if (!this.game.scriptClickSilent) this.game.audio.play((c && c.val('Click_SFX')) || 'GUI_Button_Press_2_SFX');
+      // story plots can wait on a command bar button (STORY_CLICK_GUI), as Thrawn's Revenge's Instant Action does
+      this.game.tacticalStory?.clickGUI?.(name);
       if (onClick) onClick();
     };
+    b.onclick = () => {
+      if (b.classList.contains('dis') || this.game.storyButtonsOff?.has(name.toUpperCase())) return;
+      b._press();
+    };
+    (this.named ||= new Map()).set(name.toUpperCase(), b);
     return b;
+  }
+
+  // FORCE_CLICK_GUI: a story presses a command bar button by its component name, whatever state it is in.
+  forceClick(name) {
+    const b = this.named?.get(String(name || '').trim().toUpperCase());
+    if (!b?.isConnected) return false;
+    b._press();
+    return true;
   }
 
   abilityAt(n) {
@@ -2045,6 +2065,7 @@ export class CommandBar {
       b.classList.toggle(
         'off',
         (!!def.mustBuy && abilityLocked(this.world.campaign, def, this.world.marketOf(units[0]))) ||
+          (!!this.world.powerOverrides && units.every(u => powerSwitchedOff(this.world, u.player?.factionName ?? this.world.factions?.[u.side], u.type, def))) ||
           (!!this.world.abilityBlocked && units.every(u => u.dead || this.world.abilityBlocked(u, def.kind)))
       );
       const readyInk = battleLine && ready && !active && !b.classList.contains('off');

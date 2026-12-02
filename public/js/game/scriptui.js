@@ -76,6 +76,7 @@ export class ScriptUI {
       );
       el.addEventListener('click', () => {
         if (!this.forcedNativeDepth && !el.disabled && !el.classList.contains('dis')) {
+          if (game.paused && String(name).toUpperCase() !== 'B_PLAY_PAUSE') game.scriptClickAt = performance.now();
           if (game.net) game.order({ c: 'ui', name, native: true });
           else game.story?.clickGUI(name);
         }
@@ -323,6 +324,7 @@ export class ScriptUI {
     // shown or hidden is each player's own view; whether the button works (enabled) is shared, so a click arriving from
     // another player is checked against that alone and runs the same everywhere
     if (!c || (!forced && ((!net && !s.visible) || !s.enabled))) return false;
+    if (!forced && !net && this.game.paused && key !== 'B_PLAY_PAUSE') this.game.scriptClickAt = performance.now();
     const own = !forced && !net && this.handlers?.get(key);
     if (own) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
@@ -352,11 +354,13 @@ export class ScriptUI {
       }
       return true;
     }
-    // A player on another side clicked (or a script pressed a button for them): the story hears it on every machine,
+    // A player on another side clicked (or a script pressed a button for them): the story hears a click on every machine,
     // but this screen's buttons stay as its own player left them.
-    // (A forced press of one of the screen's own buttons never reaches the story, here or anywhere.)
+    // A forced press (FORCE_CLICK_GUI) never reaches the story's STORY_CLICK_GUI events, here or anywhere: menu scripts
+    // press their own reset buttons from inside the click handlers those events run (Thrawn's Revenge Reset_Era), and
+    // hearing the press would run the handler a second time and undo what it had just set.
     if ((net || forced) && this.game.uiPid !== undefined && this.game.sameSide?.(this.game.uiPid) === false) {
-      if (!(forced && this.nativeControls.get(key))) this.game.story?.clickGUI(key);
+      if (!forced) this.game.story?.clickGUI(key);
       return true;
     }
     const group = c.val('Group'),
@@ -387,13 +391,23 @@ export class ScriptUI {
     // player's screen only; the other players keep their own filters.
     const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
-    if (native) {
+    const pressNative = () => {
       this.forcedNativeDepth++;
+      const silent = this.game.scriptClickSilent;
+      if (this.game.paused) this.game.scriptClickSilent = true;
       try {
         native.click();
       } finally {
         this.forcedNativeDepth--;
+        this.game.scriptClickSilent = silent;
       }
+    };
+    // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: the galaxy stays
+    // paused while the script gets a short trial, and the press is carried out for real if the script does not take it
+    // back (GalacticGame.scriptPauseToggle).
+    if (native && forced && key === 'B_PLAY_PAUSE' && this.game.scriptPauseToggle?.(pressNative)) return true;
+    if (native) {
+      pressNative();
       return true;
     }
     if (!forced && !net) this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
@@ -409,7 +423,7 @@ export class ScriptUI {
       if (this.game.storyDialog?.opened) this.game.storyDialog.close();
       else this.game.storyDialog?.showSummary();
     }
-    this.game.story?.clickGUI(key);
+    if (!forced) this.game.story?.clickGUI(key);
     return true;
   }
 

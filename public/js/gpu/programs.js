@@ -6,6 +6,7 @@ import { hullFinish } from '../hullfinish.js';
 import { BLAST_SLOTS, blastShader } from '../blastlight.js';
 import { backdropExposure } from '../game/spacebackdrop.js';
 import { LIVERY_BINDING, LIVERY_BYTES, LIVERY_WGSL, packLivery } from './livery.js';
+import { MAX_TEXTURES, MAX_REGISTERS } from '../d3d9/limits.js';
 
 import { materialEnvironmentShader, receiverShader,puffShader,waterShader } from '../fieldreceivers.js';
 import { airShader, footprintShader, bendShader } from '../battlefield.js';
@@ -134,12 +135,7 @@ const LIGHTING_KEYS = [
   'fowSide'
 ];
 
-function modelCode(D, instanced, depth, turned = false, incident = false) {
-  const L = [];
-  const on = k => !!D[k];
-  L.push(
-    PASS_WGSL,
-    `
+export const MODEL_DRAW_WGSL = `
 struct Draw {
   model: mat4x4f, modelView: mat4x4f,
   colorization: vec4f, tint: vec4f,
@@ -150,13 +146,22 @@ struct Draw {
   ghost: f32, dissolve: f32, time: f32, detailScale: f32,
   instBase: u32, tintBase: u32, boneBase: u32, alphaRef: f32,
 }
+@group(2) @binding(0) var<uniform> D: Draw;
+`;
+
+function modelCode(D, instanced, depth, turned = false, incident = false) {
+  const L = [];
+  const on = k => !!D[k];
+  L.push(
+    PASS_WGSL,
+    MODEL_DRAW_WGSL,
+    `
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var normalT: texture_2d<f32>;
 @group(1) @binding(3) var normalS: sampler;
 @group(1) @binding(4) var glossT: texture_2d<f32>;
 @group(1) @binding(5) var glossS: sampler;
-@group(2) @binding(0) var<uniform> D: Draw;
 ${on('LIVERY') ? LIVERY_WGSL : ''}
 `
   );
@@ -624,6 +629,45 @@ const model = {
 };
 
 import { compositionShader } from '../game/ground-composition.js';
+
+// A mod's own compiled effect, translated (d3d9/material.js). The material carries all of it (its WGSL, constant
+// registers and textures as uniforms), so a renderer in a worker draws it as well: the model's draw block and
+// instances, the registers in a block of their own.
+const d3d9Effect = {
+  name: 'd3d9Effect',
+  match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
+  light: model.light,
+  key: (m, instanced) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : ''),
+  code: (m, instanced) => (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
+  attributes(m) {
+    const vertex = [
+      ['position', 3, 0],
+      ['normal', 3, 1],
+      ['uv', 2, 2],
+      ['tangent', 3, 3],
+      ['binormal', 3, 4]
+    ];
+    if (m.defines.USE_VCOLOR) vertex.push(['color', 4, 5]);
+    return { vertex, instance: [] };
+  },
+  storage: true,
+  modelView: false,
+  bones: () => false,
+  layout: [
+    ...Array.from({ length: MAX_TEXTURES }, (_, slot) => texBinding(slot * 2)).flat(),
+    { binding: MAX_TEXTURES * 2, visibility: 3, buffer: { type: 'uniform' } }
+  ],
+  textures: m => Array.from({ length: MAX_TEXTURES }, (_, slot) => m.uniforms['sw_tex' + slot]?.value || null),
+  block: {
+    size: 2 * MAX_REGISTERS * 16,
+    fill(m, f32) {
+      f32.set(m.uniforms.sw_vc.value, 0);
+      f32.set(m.uniforms.sw_pc.value, MAX_REGISTERS * 4);
+    }
+  },
+  params: model.params
+};
+
 const TERRAIN_SLOTS = 64;
 const terrainCode = (mixed=false) =>
   PASS_WGSL +
@@ -873,9 +917,10 @@ ${SOFT_WGSL}
   if (i.slot >= 0.0) {
     let row = clamp(i32(i.slot + 0.5), 0, i32(textureDimensions(framesT).y) - 1);
     let fa = textureLoad(framesT, vec2i(0, row), 0); let fb = textureLoad(framesT, vec2i(1, row), 0);
-    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x);
-    let lx = at.x * co + at.z * so; let lz = at.z * co - at.x * so;
-    at = vec3f(fa.x + cr * lx - sr * at.y, fa.y + sr * lx + cr * at.y, fa.z + lz);
+    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x); let cq = cos(fb.y); let sq = sin(fb.y);
+    let lx = at.x * co + at.z * so; let rz = at.z * co - at.x * so;
+    let ly = at.y * cq + rz * sq; let lz = rz * cq - at.y * sq;
+    at = vec3f(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
   }
   var mv = P.view * vec4f(at, 1.0);
   ${direction ? `if (i.dir.w > 0.0) {
@@ -1185,13 +1230,16 @@ const skydome = simple({
   ],
   code: () => `
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
-@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vDir: vec3f }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vDir = (D.model * vec4f(i.position, 1.0)).xyz - P.cameraPosition; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let base = textureSample(mapT, mapS, v.vUv).rgb;
   let c = textureSample(cloudsT, cloudsS, v.vUv * D.cloudScale + vec2f(D.time * D.cloudRate, 0.0));
-  let sky=base+c.rgb*c.a*0.35;
-  return vec4f(${showerSky(true)},1.0);
+  let sky = base + c.rgb * c.a * 0.35;
+  var col = ${showerSky(true)};
+  // The map's fog toward the horizon (see SKY_HAZE in terrain.js).
+  if (P.fogRange.y > 0.0) { col = mix(col, P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
+  return vec4f(col, 1.0);
 }`
 });
 
@@ -1434,6 +1482,13 @@ const laserOut = `
   let t = textureSample(mapT, mapS, v.vUv);
   return vec4f(t.rgb * v.vTint * t.a, 1.0);
 }`;
+const laserOverOut = `
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let t = textureSample(mapT, mapS, v.vUv);
+  let c = t.rgb * v.vTint * t.a; let m = max(c.r, max(c.g, c.b));
+  let a = clamp(m * 1.6, 0.0, 1.0);
+  return vec4f(c / max(m, 1e-3) * a, a);
+}`;
 const laserBatch = {
   textures: ['map'],
   params: [
@@ -1482,7 +1537,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) eye: vec3f, @location(
   return vec4f(t.rgb * v.tint * t.a * (1.0 - smoothstep(0.82, 1.0, radius)), 1.0);
 }`
 });
-const laserBeam = simple({
+const beamSpec = {
   ...laserBatch,
   name: 'laserBeam',
   match: laserMatch('laserBeam'),
@@ -1505,8 +1560,16 @@ const laserBeam = simple({
   return o;
 }` +
     laserOut
+};
+const laserBeam = simple(beamSpec);
+// the same bolts painted over the scene (LaserBatch over): for a daytime sky
+const laserBeamOver = simple({
+  ...beamSpec,
+  name: 'laserBeamOver',
+  match: m => m.isShaderMaterial && onlyLaser(m) && m.name === 'laserBeamOver' && m.vertexShader.startsWith(LASER_HEAD),
+  code: () => beamSpec.code().replace(laserOut, laserOverOut)
 });
-const laserKite = simple({
+const kiteSpec = {
   ...laserBatch,
   name: 'laserKite',
   match: laserMatch('laserKite'),
@@ -1528,6 +1591,14 @@ const laserKite = simple({
   return o;
 }` +
     laserOut
+};
+const laserKite = simple(kiteSpec);
+// the same bolts painted over the scene (LaserBatch over): for a daytime sky
+const laserKiteOver = simple({
+  ...kiteSpec,
+  name: 'laserKiteOver',
+  match: m => m.isShaderMaterial && onlyLaser(m) && m.name === 'laserKiteOver' && m.vertexShader.startsWith(LASER_HEAD),
+  code: () => kiteSpec.code().replace(laserOut, laserOverOut)
 });
 
 const modelReflect = {
@@ -1608,6 +1679,7 @@ fn bayLit(wp: vec3f, n: vec3f) -> f32 {
 });
 
 export const families = [
+  d3d9Effect,
   model,
   modelLivery,
   modelReflect,
@@ -1630,5 +1702,7 @@ export const families = [
   ice,
   blasterCapsule,
   laserBeam,
-  laserKite
+  laserBeamOver,
+  laserKite,
+  laserKiteOver
 ];

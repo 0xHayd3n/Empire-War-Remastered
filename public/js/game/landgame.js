@@ -28,6 +28,7 @@ import { prepareDetachments } from './skirmishdetachments.js';
 import { prepareBattlePortraits } from './tactical-portrait.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
+import { Sandbox, landSandboxWorld } from './sandbox.js';
 import { mapSourceDigest, loadMap, startEnvironment } from '../ted.js';
 import { battlePrefs, hasBattleAtmosphere } from '../battlerealism.js';
 import { CloseSubject } from './close-subject.js';
@@ -43,6 +44,7 @@ import { openFiberRenderer } from '../gpu/renderer-stack.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, visibleIconRect } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { VehicleWrecks } from './vehicle-wrecks.js';
 import { CrushedRemains } from './crushed-remains.js';
@@ -125,6 +127,7 @@ import { categoryOf, CAT, projectileImpactCue } from './projflight.js';
 import { placeLandInvasion, invasionWinner, landInvasionResult, invasionStructureDeath, restoreSheltered } from './campaignland.js';
 import { campaignSetup } from './savegame.js';
 import { trySaveBattleScripts, restoreBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
+import { plainGlobalValues } from './globalvalues.js';
 
 async function landCamera() {
   const own = {
@@ -208,6 +211,7 @@ import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { applySetupLiveries, liveriesForSides } from './liverytransport.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { TacticalMovies } from './tacticalmovies.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -500,13 +504,23 @@ export class LandGame {
     const list = m[mode] && m[mode].length ? m[mode] : m.battle.length ? m.battle : m.ambient;
     if (m.mode === mode || !list.length) return;
     m.mode = mode;
-    this.audio.setPlaylist(list, fade);
+    // Battlefront crossfades between the calm and battle music.
+    this.audio.setPlaylist(list, fade, false, fade && this.shooter ? 2.5 : 0);
   }
 
   updateMusic() {
     const m = this.music,
       w = this.world;
     if (!m || this.over || !w) return;
+    const sh = this.shooter;
+    if (sh) {
+      // Battlefront: the battle music comes in with the fight around the player and swells with it
+      const H = sh.heat ?? sh.gun?.heat ?? 0;
+      if (m.mode !== 'battle' && (H > 0.18 || w.time - m.fought < 1)) this.setMusic('battle', true);
+      else if (m.mode === 'battle' && H < 0.06 && w.time - m.fought >= m.peace) this.setMusic('ambient', true);
+      this.audio.setMusicSwell?.(m.mode === 'battle' ? 0.62 + 0.38 * H : 0.9);
+      return;
+    }
     if (m.mode !== 'battle' && w.time - m.fought < 1) this.setMusic('battle', true);
     else if (m.mode === 'battle' && w.time - m.fought >= m.peace * prefs.peaceDelay) this.setMusic('ambient', true);
   }
@@ -983,6 +997,26 @@ export class LandGame {
     world.liveries = liveriesForSides(this.players);
     world.tables = tables;
     this.brains = brains;
+    // START_MOVIE from a battle story; `done` lets STORY_MOVIE_DONE fire
+    this.playStoryMovie = (name, done) => {
+      const movies = (this.tacticalMovies ||= new TacticalMovies(this, { missing: new Map() }));
+      // a full-screen movie over the command bar; the battle waits for it, as the original's movie mode does
+      movies.canvas.style.zIndex = '70';
+      movies.play(name, { skippable: true, pause: !this.setup?.net });
+      movies.onFinish = typeof done === 'function' ? done : null;
+      return true;
+    };
+    // a story script hands a computer-run side to another AI player type (SWITCH_CONTROL)
+    this.switchLandControl = (side, playerTypeName) => {
+      if (!this.ai?.[side] || this.players[side]?.human) return false;
+      this.ai[side].playerType = playerTypeName;
+      loadBrain(this.factions[side], playerTypeName)
+        .then(brain => {
+          if (brain) this.brains[side] = brain;
+        })
+        .catch(() => {});
+      return true;
+    };
     this.goals = new URLSearchParams(location.search).has('oldai') ? null : new LandGoals(this);
     world.setWeather(env && env.weather);
     this.players.forEach((p, i) => {
@@ -1030,6 +1064,8 @@ export class LandGame {
             const { pt } = await world.addCapturePoint(o);
             pt.hostile = hostileOwner(o.type, o);
             world.mapObjects.set(mapIndex, [{ point: pt }]);
+          } else if (setup.sandbox && team) {
+            // a sandbox starts with no bases or team points: the player places what the battle needs
           } else if (team && /^REINFORCEMENT_POINT/i.test(team[2]) && db.type(team[2])) {
             if (side >= 0) await world.addPoint(o, side, db.type(team[2]));
           } else if (team && o.type.has('Marker_For_Specific_Object_Type')) {
@@ -1098,50 +1134,7 @@ export class LandGame {
             }
           } else if (beh(o.type).has('WALL') && (await addWall(world, o))) {
           } else if (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o))) {
-          } else {
-            const file = o.type.str('Land_Model_Name');
-            if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
-              const inst = await loadModel(file).catch(() => null);
-              if (inst) {
-                const grp = new THREE.Group();
-                grp.add(inst.root);
-                grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
-                placeRotation(grp, o.rot);
-                grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
-                scene.add(grp);
-                grp.userData.casts = true;
-                {
-                  const ghost = inst.meshByName.get('STEALTH');
-                  if (ghost) ghost.visible = false;
-                }
-                const idle = beh(o.type).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
-                if (idle) (this.propAnims ||= []).push(this.propEntry(grp, inst, new AnimState(inst, idle, { loop: true, speed: o.type.num('Idle_Anim_00_Rate_Mod', 1) })));
-                grp.updateMatrixWorld(true);
-                if (!idle) {
-                  grp.traverse(x => {
-                    x.matrixAutoUpdate = false;
-                  });
-                  grp.matrixWorldAutoUpdate = false;
-                }
-                const entry = { grp, holder: grp, inst, modelFile: file, mapType: o.type.name, surfaceHint:o.type.str('Scenery_Surface'), x: o.pos[0], y: o.pos[1], scriptHidden: false };
-                this.props.push(entry);
-                world.bonusSource(o.type, side);
-                if (o.hint) {
-                  const prop = new TacticalMarker(o, () => world.sidePlayers[world.wild]);
-                  prop.members = [entry];
-                  prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
-                  world.mapObjects.set(mapIndex, [prop]);
-                }
-                if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
-                  const cells = [],
-                    c = world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
-                  const prop = world.mapObjects.get(mapIndex)?.[0]?.prop;
-                  if (prop) prop.cells = cells;
-                  if (c) (this.propBlocks ||= new Map()).set(o.type.name, (this.propBlocks.get(o.type.name) || 0) + c);
-                }
-              }
-            }
-          }
+          } else await this.addProp(o, side, mapIndex);
         } catch (e) {
           console.warn('map object', name, e);
         }
@@ -1201,6 +1194,8 @@ export class LandGame {
       );
     if (setup.campaign) await loadBlackMarket();
     if (setup.campaign) world.market = this.factions.map(f => setup.campaign.blackMarket?.[f] || []);
+    if (setup.campaign?.abilityOverrides && Object.keys(setup.campaign.abilityOverrides).length)
+      world.powerOverrides = JSON.parse(JSON.stringify(setup.campaign.abilityOverrides));
     if (setup.campaign) world.defenderSide = setup.campaign.defender.side;
     setupBombard(world, setup.campaign || null);
     if (setup.campaign) {
@@ -1227,7 +1222,7 @@ export class LandGame {
           return this.loadedLand.squads[q]?.members[m] || null;
         });
     } else if (save) this.loadedLand = await this.landRestore(save);
-    else if (this.netRole !== 'client')
+    else if (this.netRole !== 'client' && !setup.sandbox)
       await Promise.all(
         sides.flatMap(side => {
           const enemy = sides.find(o => !world.ally(o, side)) ?? side,
@@ -1725,9 +1720,94 @@ export class LandGame {
     this.frame(this.last);
     if (this.renderer.isMirror) await this.renderer.idle();
     await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
-    if (setup.instant) this.say('Instant Battle — eliminate the opposing ground force.');
+    if (setup.sandbox) {
+      this.say('Sandbox');
+      this.sandbox = new Sandbox(this, landSandboxWorld(this));
+    } else if (setup.instant) this.say('Instant Battle — eliminate the opposing ground force.');
     else if (!setup.campaign)
       this.say('Take reinforcement points with infantry, build your own command center, destroy the enemy command center.');
+  }
+
+  // A map prop: its model placed as the map has it, an idle animation when it has one, and the ground it blocks.
+  // Map objects and props the sandbox places both come here; mapIndex is -1 for a sandbox prop. Returns the entry.
+  async addProp(o, side = -1, mapIndex = -1) {
+    let entry = null;
+    const file = o.type.str('Land_Model_Name');
+    if (file && !beh(o.type).has('MARKER') && !o.type.bool('Is_Marker')) {
+      const inst = await loadModel(file).catch(() => null);
+      if (inst) {
+        const grp = new THREE.Group();
+        grp.add(inst.root);
+        grp.position.set(o.pos[0], o.pos[1], o.pos[2]);
+        placeRotation(grp, o.rot);
+        grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
+        this.scene.add(grp);
+        grp.userData.casts = true;
+        {
+          const ghost = inst.meshByName.get('STEALTH');
+          if (ghost) ghost.visible = false;
+        }
+        const idle = beh(o.type).has('IDLE') ? await Promise.resolve(loadALA(animName(file, 'IDLE'))).catch(() => null) : null;
+        if (idle) (this.propAnims ||= []).push(this.propEntry(grp, inst, new AnimState(inst, idle, { loop: true, speed: o.type.num('Idle_Anim_00_Rate_Mod', 1) })));
+        grp.updateMatrixWorld(true);
+        if (!idle) {
+          grp.traverse(x => {
+            x.matrixAutoUpdate = false;
+          });
+          grp.matrixWorldAutoUpdate = false;
+        }
+        entry = { grp, holder: grp, inst, modelFile: file, mapType: o.type.name, surfaceHint: o.type.str('Scenery_Surface'), x: o.pos[0], y: o.pos[1], scriptHidden: false, cells: null, removed: false, type: o.type, rot: [...(o.rot || [0, 0, 0])], scale: o.scale || 1 };
+        (this.props ||= []).push(entry);
+        this.world.bonusSource(o.type, side);
+        if (o.hint) {
+          const prop = new TacticalMarker(o, () => this.world.sidePlayers[this.world.wild]);
+          prop.members = [entry];
+          prop.prop = { grp, inst, file, entry: (this.propAnims || []).find(p => p.grp === grp) || null };
+          this.world.mapObjects.set(mapIndex, [prop]);
+        }
+        if (beh(o.type).has('LAND_OBSTACLE') || beh(o.type).has('WALL')) {
+          const cells = [],
+            c = this.world.blockObstacle(o, await loadALO(file).catch(() => null), cells);
+          entry.cells = cells;
+          const prop = this.world.mapObjects.get(mapIndex)?.[0]?.prop;
+          if (prop) prop.cells = cells;
+          if (c) (this.propBlocks ||= new Map()).set(o.type.name, (this.propBlocks.get(o.type.name) || 0) + c);
+        }
+      }
+    }
+    return entry;
+  }
+
+  // Moves a prop (sandbox editing): its model to the spot and turn given, and, when block is set, the ground it holds
+  // with it. A drag moves only the model and blocks once when it is let go.
+  async moveProp(entry, x, y, turn = entry.rot?.[2] ?? 0, block = true) {
+    const z = heightAt(this.terrain, x, y);
+    entry.x = x;
+    entry.y = y;
+    entry.rot = [entry.rot?.[0] ?? 0, entry.rot?.[1] ?? 0, turn];
+    entry.grp.position.set(x, y, z);
+    placeRotation(entry.grp, entry.rot);
+    // a still prop keeps its world matrix fixed for drawing; it is worked out again once for the new place
+    const fixed = entry.grp.matrixWorldAutoUpdate;
+    entry.grp.matrixWorldAutoUpdate = true;
+    entry.grp.updateMatrix();
+    entry.grp.updateMatrixWorld(true);
+    entry.grp.matrixWorldAutoUpdate = fixed;
+    if (!block) return;
+    if (entry.cells?.length) this.world.vacate(entry.cells);
+    entry.cells = [];
+    const type = entry.type;
+    if (type && (beh(type).has('LAND_OBSTACLE') || beh(type).has('WALL')))
+      this.world.blockObstacle({ type, pos: [x, y, z], rot: entry.rot, scale: entry.scale || 1 }, await loadALO(type.str('Land_Model_Name')).catch(() => null), entry.cells);
+  }
+
+  removeProp(entry) {
+    this.scene.remove(entry.grp);
+    if (entry.cells?.length) this.world.vacate(entry.cells);
+    entry.cells = [];
+    entry.removed = true;
+    this.props = (this.props || []).filter(prop => prop !== entry);
+    this.propAnims = (this.propAnims || []).filter(anim => anim.grp !== entry.grp);
   }
 
   landSnapshot(name, { version, build }) {
@@ -2804,7 +2884,13 @@ export class LandGame {
     return g;
   }
 
-  landGhost(type, scene) {
+  // A unit's own model, for a ghost where it does not come down in a landing craft (sandbox placement).
+  ownLook(type) {
+    const body = type.has('Land_Model_Name') ? type : db.type(type.list('Company_Units').find(name => db.type(name)?.has('Land_Model_Name')) || '');
+    return body ? { file: body.str('Land_Model_Name'), scale: body.num('Scale_Factor', 1) } : null;
+  }
+
+  landGhost(type, scene, own = false) {
     this.ghostMat ||= new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -2815,7 +2901,7 @@ export class LandGame {
         'uniform vec3 tint; varying vec3 vN, vP; void main() { float f = abs(dot(normalize(vN), normalize(cameraPosition - vP))); gl_FragColor = vec4(tint * (0.55 + 0.75 * (1.0 - f)), 0.3 + 0.4 * (1.0 - f)); }'
     });
     const mat = this.ghostMat.clone(),
-      c = this.world.craftOf(type.name),
+      c = own ? this.ownLook(type) : this.world.craftOf(type.name),
       holder = new THREE.Group();
     const gh = { type, holder, mat, r: 0 };
     holder.visible = false;
@@ -2872,7 +2958,7 @@ export class LandGame {
     let extra = 0;
     return list.map((t, i) => {
       const p = pts[i];
-      p.why = w.cantReinforce(this.me, t.name, p.x, p.y, extra);
+      p.why = this.ui.placeCustom ? '' : w.cantReinforce(this.me, t.name, p.x, p.y, extra);
       extra += w.popOf(t);
       return p;
     });
@@ -3157,7 +3243,7 @@ export class LandGame {
       return true;
     };
     const issue = (foe, g, mode = '', twice = false) => {
-      const attack = foe && !w.ally(foe.side, me) && !foe.dead;
+      const attack = foe && !w.ally(foe.side, this.me) && !foe.dead;
       // A double right-click on the ground sends every squad at its own top speed, not the group's shared pace.
       twice = twice && !attack && !mode && !!g;
       let spoke = false;
@@ -3201,6 +3287,15 @@ export class LandGame {
         this.say(why, 'bad');
         this.audio.play('GUI_Bad_Sound');
         ui.cancelPlacing();
+        return;
+      }
+      // A sandbox placement hands the spots over, and stays on for another click when it says so.
+      if (ui.placeCustom) {
+        const keep = ui.placeCustom.onPlace(
+          list.map((type, i) => ({ type, x: at[i].x, y: at[i].y })),
+          this.placeFace || 0
+        );
+        if (!keep) ui.placing = ui.placeList = ui.placeCustom = null;
         return;
       }
       list.forEach((t, i) => this.command({ c: 'reinforce', type: t.name, x: at[i].x, y: at[i].y, h: this.placeFace || 0 }));
@@ -3296,7 +3391,7 @@ export class LandGame {
         const p = this.proj || (this.proj = new THREE.Vector3()),
           hit = new Set();
         for (const u of w.units) {
-          if (u.dead || u.side !== me || u.structure || u.inside || u.squad.native || u.squad.selectable === false) continue;
+          if (u.dead || u.side !== this.me || u.structure || u.inside || u.squad.native || u.squad.selectable === false) continue;
           p.set(u.x, u.y, u.z + 4).project(this.camera);
           const sx = ((p.x + 1) / 2) * innerWidth,
             sy = ((1 - p.y) / 2) * innerHeight;
@@ -3345,6 +3440,7 @@ export class LandGame {
             );
           } else if (u.side === me || (u.structure && w.ally(u.side, me))) {
             ui.select([u.squad], e.shiftKey && ui.mine().length === ui.selection.length);
+            this.audio.playVoice(u, u.type.str('SFXEvent_Select'));
           } else if (u.side < 0 || w.ally(u.side, me)) ui.select([u.squad]);
         } else if (pad) ui.select([pad]);
         else if (!e.shiftKey) ui.select([]);
@@ -3373,7 +3469,7 @@ export class LandGame {
           if (on && ui.canLeave(on)) {
             if (w.canExit(on)) ui.leave(on);
             else this.audio.play('GUI_Bad_Sound');
-          } else if (on && w.ally(on.side, me) && on.slots && ui.movers().length) ui.enter(on);
+          } else if (on && w.ally(on.side, this.me) && on.slots && ui.movers().length) ui.enter(on);
           else send(cx, cy, '', rightTwice.hit(e.clientX, e.clientY));
         }
       }
@@ -3569,11 +3665,13 @@ export class LandGame {
     const going = w.sites.some(s => s.building && s.building.side === side);
     const brain = this.brains[side] || null;
     const mind = brain ? new Mind(brain, w, side, { difficulty: this.players[side].difficulty || 'Normal' }) : null;
+    // A detachment faction with no brain still needs a first site when nothing can produce companies.
     if(!going && !mind && db.faction(this.factions[side])?.detachment && !mine.some(u=>w.productionFor(u,side).some(t=>t.has('Company_Units')))) {
       const site=w.sites.find(s=>s.base && w.ally(s.side,side) && w.siteOptions(s,side).length);
       if(site)w.startSite(site,w.siteOptions(site,side)[0],side);
     }
-    if (!going && mind && !ai.led) {
+    // In the shooter soldiers take the posts: the side's AI does not build on them.
+    if (!going && mind && !ai.led && !this.shooter) {
       let best = null;
       for (const s of w.sites)
         for (const uc of w.siteOptions(s, side)) {
@@ -3684,6 +3782,7 @@ export class LandGame {
     this.shooter?.tick(dt);
     this.players.forEach((p, i) => {
       if ((p.human && !(this.shooter && i === this.me)) || w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
+      if (this.sandbox?.commanderIdle(i)) return;
       const ai = this.ai[i];
       const led = this.goals && !db.faction(this.factions[i])?.detachment ? this.goals.tick(i, dt) : false;
       ai.led = led;
@@ -3774,7 +3873,7 @@ export class LandGame {
         this.spectatorView?.finished(w.winner);
         this.end(true);
       }
-    } else if (!this.over && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
+    } else if (!this.over && !this.sandbox && (w.beaten.has(this.myTeam) || w.winner !== undefined)) {
       if (this.lock && w.winner === undefined) this.knockedOut();
       else this.end(w.winner === this.myTeam);
     }
@@ -3803,13 +3902,15 @@ export class LandGame {
         yaw = this.viewYaw(),
         fx = -Math.cos(yaw),
         fy = -Math.sin(yaw);
-      const steer = !!this.direct && this.steerDirect();
-      const free = !steer && (!this.shooter || this.shooter.state === 'command') && !this.setup.attract && !this.warming && !this.over &&
+      const steer = !!this.direct && this.steerDirect(),
+        // a story's SCROLL_LOCK holds the camera still
+        lock = !!this.scrollLocked;
+      const free = !lock && !steer && (!this.shooter || this.shooter.state === 'command') && !this.setup.attract && !this.warming && !this.over &&
         !this.down && !this.turnDrag && !this.moveDragOn && !this.chase?.on && !this.track?.on && !this.cine?.on &&
         !this.tacticalCinematics?.on && !this.tacticalMovies?.active && !this.chatDlg;
       const edge = free && this.edgeCursor?.();
-      const f = steer ? 0 : panAxis(k, 'SCROLL_UP', 'SCROLL_DOWN', edge?.forward);
-      const r = steer ? 0 : panAxis(k, 'SCROLL_RIGHT', 'SCROLL_LEFT', edge?.right);
+      const f = free ? panAxis(k, 'SCROLL_UP', 'SCROLL_DOWN', edge?.forward) : 0;
+      const r = free ? panAxis(k, 'SCROLL_RIGHT', 'SCROLL_LEFT', edge?.right) : 0;
       v.x += (fx * f + fy * r) * sp;
       v.y += (fy * f - fx * r) * sp;
       if (held(k, 'ROTATE_LEFT')) v.yaw -= real * 1.2 * prefs.turn;
@@ -4083,11 +4184,12 @@ export class LandGame {
     this.impactFx?.hide(); // Keep the rings out of the water mirror and sun maps.
     if (this.blastSmoke && gfx.battleSmokeDepth !== true) { this.blastSmoke.dispose(); this.blastSmoke = null; }
     this.blastSmoke?.hide();
-    if (!skip) this.refreshSkyAtlas(R);
     if (this.blastField) {
       this.blastField.advance(dt);
       if ((!universal && !look.litPuffs && !impacts) || !this.blastField.events.length) this.blastField = null;
     }
+    if (!skip) this.refreshSkyAtlas(R);
+    refreshModEffects();
     R.autoClear = false;
     let nearShadow;
     const draw = (eye, main = false) => {
@@ -4867,7 +4969,7 @@ export class LandGame {
         cx = box ? box.x : v.x,
         cy = box ? box.y : v.y,
         half = box ? box.half : Math.max(350, v.dist * 1.25) * shadowReach(),
-        far = half * 3,
+        far = box?.far || half * 3,
         dir = box?.dir || lighting.sunDir.value,
         z0 = box && box.z !== undefined ? box.z : heightAt(this.terrain, cx, cy);
       const dz = remaster ? dir.z : Math.max(fine ? .025 : .3, dir.z);
@@ -4991,7 +5093,7 @@ export class LandGame {
   }
 
   canRetreat() {
-    return !!this.invasionBook && !this.setup.linkedTactical && !this.spectator && !this.over && this.tacticalWinner === undefined;
+    return !!this.invasionBook && !this.spectator && !this.over && this.tacticalWinner === undefined;
   }
   retreatWarning() {
     if (!this.canRetreat() || this.landRetreat?.active?.player === this.me) return '';
@@ -5026,7 +5128,7 @@ export class LandGame {
     const mine = side => w.units.filter(u => !u.dead && u.side === side);
     return new RetreatCoordinator({
       prefix: 'Land',
-      campaign: !!this.invasionBook && !this.setup.linkedTactical,
+      campaign: !!this.invasionBook,
       skirmishRules: () => !!cb?.skirmishRules || !!this.skirmishRules,
       principals: cb?.sides || null,
       time: () => w.time,
@@ -5291,6 +5393,9 @@ export class LandGame {
           won ? this.me : this.players.findIndex(p => p.team !== this.myTeam)
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
+      if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
+      if (this.campaignOutcome && this.world.powerOverrides) this.campaignOutcome.powers = this.world.powerOverrides;
+      if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
       if (this.campaignOutcome && this.shooter) this.shooter.conquestOutcome(this.campaignOutcome);
       if (ownEnd) {
@@ -5321,7 +5426,13 @@ export class LandGame {
         return;
       }
       this.returned = true;
-      mpBattleParent().mpBattles.returned(this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [] });
+      mpBattleParent().mpBattles.returned(
+        this.campaignOutcome && {
+          ...this.campaignOutcome,
+          storyDelayed: this.storyDelayed || [],
+          ...(this.setup.linkedTactical ? { storyFlags: this.tacticalStory?.flags?.snapshot?.() || [] } : {})
+        }
+      );
       return;
     }
     if (this.tacticalStory) cb.galaxy.storyFlags = this.tacticalStory.flags.snapshot();
@@ -5384,17 +5495,38 @@ export class LandGame {
     return { x: x / n, y: y / n, z: z / n, top, size: T.num('Select_Box_Scale', 50) || 50, type: T };
   }
 
-  // Every unit of a type with a Highlight_Blob_Material_Name carries that mark on the ground under it, selected or
-  // not, turned with the unit; it is as large as the unit's shadow blob.
+  // Every unit of the player's side of a type with a Highlight_Blob_Material_Name carries that mark on the ground under
+  // it, selected or not, turned with the unit, as large as its shadow blob and as flat on the ground; enemies show none,
+  // as in the original game.
   drawHighlights(rings) {
     const w = this.world,
       me = this.me;
     for (const u of w.units) {
-      if (u.dead || u.inside || u.seen === false || u.side < 0 || (u.holder && !u.holder.visible)) continue;
+      if (u.dead || u.inside || u.seen === false || u.side < 0 || !w.ally(u.side, me) || (u.holder && !u.holder.visible)) continue;
       const name = (u.type._highlight ??= u.type.str('Highlight_Blob_Material_Name').trim().toUpperCase());
       if (!name || !u.shadow) continue;
-      const own = w.ally(u.side, me);
-      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, Math.max(u.shadow[0], u.shadow[1]), u.heading || 0, own);
+      rings.addHighlight(name, u.x, u.y, heightAt(this.terrain, u.x, u.y), Math.max(u.shadow[0], u.shadow[1]), u.heading || 0);
+    }
+  }
+
+  // A team draws one ring about its members when the team itself has a Select_Box_Scale (Thrawn's Revenge's and the
+  // base game's infantry squads); a team without one shows each member's own ring (Awakening of the Rebellion's), as
+  // seen in the original game.
+  teamRing(q) {
+    const tm = this.teamMark(q);
+    return tm && tm.type.num('Select_Box_Scale', 0) > 0 ? tm : null;
+  }
+
+  // A selected unit of the player's side that heals others shows each Force_Healing_Ability's
+  // Heal_Range_Blob_Material over the area it mends, as wide as twice its Heal_Range.
+  drawHealRanges(rings) {
+    const me = this.me;
+    for (const u of this.world.units) {
+      if (!u.squad.selected || u.dead || u.inside || u.side !== me) continue;
+      const ranges = (u.type._healRanges ??= (u.type.sub ? u.type.sub('Abilities').flatMap(a => a.all('Force_Healing_Ability')) : [])
+        .map(a => ({ blob: a.val('Heal_Range_Blob_Material').trim().toUpperCase(), range: a.num('Heal_Range', 0) }))
+        .filter(h => h.blob && h.range > 0));
+      for (const h of ranges) rings.addBlob(h.blob, u.x, u.y, heightAt(this.terrain, u.x, u.y) + 0.6, h.range * 2);
     }
   }
 
@@ -5412,11 +5544,11 @@ export class LandGame {
       for (const u of this.endScreen || this.track?.on ? [] : w.units) {
         if (!u.squad.selected || !markOnField(u, w, me)) continue;
         const own = u.side === me;
-        const tm = this.teamMark(u.squad);
+        const tm = this.teamRing(u.squad);
         if (tm) {
           if (!teams.has(u.squad)) {
             teams.add(u.squad);
-            R.add(tm.x, tm.y, tm.z + 0.6 + (tm.type.num('Select_Box_Z_Adjust', 0) || 0), tm.size, 0, own, tm.type);
+            R.add(tm.x, tm.y, heightAt(this.terrain, tm.x, tm.y), tm.size, 0, own, tm.type, u.side);
           }
           continue;
         }
@@ -5424,9 +5556,13 @@ export class LandGame {
           size =
             t.num('Select_Box_Scale', 0) ||
             (u.inst && u.inst.radius ? u.inst.radius * (u.holder ? u.holder.scale.x : 1) * 2.2 : u.foot ? 12 : 44);
-        R.add(u.x, u.y, u.z + 0.6 + (t.num('Select_Box_Z_Adjust', 0) || 0), size, u.heading || 0, own, t);
+        // on land a selection ring is a mark on the ground under the unit, like its highlight mark
+        R.add(u.x, u.y, heightAt(this.terrain, u.x, u.y), size, u.heading || 0, own, t, u.side);
       }
-      if (!this.endScreen && !this.track?.on) this.drawHighlights(R);
+      if (!this.endScreen && !this.track?.on) {
+        this.drawHighlights(R);
+        this.drawHealRanges(R);
+      }
       R.end();
     }
     this.boltGeo ||= new THREE.BoxGeometry(1, 1, 1);
@@ -5587,7 +5723,7 @@ export class LandGame {
       for (let i = 0; i < list.length; i++)
         if (!G[i] || G[i].type !== list[i]) {
           if (G[i]) scene.remove(G[i].holder);
-          G[i] = this.landGhost(list[i], scene);
+          G[i] = this.landGhost(list[i], scene, !!ui.placeCustom);
         }
       const m = ui.mouse,
         g2 = list.length && (m.inside || ui.dragPlace) ? this.groundAt(m.x, m.y) : null;
@@ -5676,7 +5812,7 @@ export class LandGame {
     this.zoneGeo ||= new THREE.RingGeometry(0.985, 1, 64);
     this.zoneMat ||= new THREE.MeshBasicMaterial({ color: 0xffd421, transparent: true, opacity: 0.8, depthTest: false });
     k = 0;
-    if (this.ui.placing)
+    if (this.ui.placing && !this.ui.placeCustom)
       for (const p of w.points) {
         if (!(p.side >= 0 && w.ally(p.side, me)) || !p.reinforce) continue;
         const z = this.zones[k] || (this.zones[k] = new THREE.Mesh(this.zoneGeo, this.zoneMat));

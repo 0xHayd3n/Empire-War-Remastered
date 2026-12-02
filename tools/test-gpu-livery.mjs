@@ -124,7 +124,8 @@ const pick = m => {
 };
 
 const stock = mat => pick(material(mat));
-assert.equal(families[0].name, 'model', 'the stock family is still found first');
+assert.equal(families.find(f => f.match(material({})))?.name, 'model', 'the first matching family for stock material is unchanged');
+assert.equal(pick({ ...material({ D3D9_EFFECT: 1 }), uniforms: { sw_wgsl: { value: 'translated effect' } } }).name, 'd3d9Effect');
 assert.equal(stock({}).name, 'model', 'no paint, the stock family');
 assert.equal(stock({ COLORIZE: 1, ALPHA: 1 }).name, 'model', 'stock defines stay on the stock family');
 assert.equal(stock({ LIVERY: 1 }).name, 'modelLivery', 'paint gets its own family');
@@ -198,7 +199,7 @@ assert.equal(reflectPainted.layout.filter(e => e.buffer).length, 1, 'and gains t
   assert(depthCode.includes('@location(9) vLiveryPos: vec3f'), 'the shadow twin keeps the same vertex outputs');
   assert(depthCode.includes('fn fs(v: VOut)'), 'and the depth fragment still exists');
 
-  const plain = families[0].code(material({}), false);
+  const plain = pick(material({})).code(material({}), false);
   assert(!/Livery|liveryPaint|vLiveryPos|liverySoft/.test(plain), 'the stock shader mentions no paint');
   assert.equal((plain.match(/struct Draw/g) || []).length, 1, 'and keeps one Draw block');
 }

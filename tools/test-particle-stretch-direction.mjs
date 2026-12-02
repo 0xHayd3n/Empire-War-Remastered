@@ -8,7 +8,7 @@
 //
 // This test compiles the production vertex shader (only `#version`/precision/
 // Three uniforms/transform-feedback plumbing are prepended, plus one `proof`
-// output equal to gl_Position) in Chrome's real WebGL2, draws one instance of a
+// output equal to gl_Position) in Brave's real WebGL2, draws one instance of a
 // directional Batch through transform feedback and reads the tail vertex back.
 // The sprite is a real Batch from public/js/particles.js; nothing is recoded.
 //
@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrave } from './brave-browser.cjs';
 
 const ROOT = join(import.meta.dirname, '..');
 const SPRITE_SIZE = 3; // center.w of the staged instance
@@ -232,7 +232,12 @@ const run = ({ source, cases, spriteSize, tailVertex }) => {
   return results;
 };
 
-const browser = await chromium.launch({ channel: 'chrome' });
+if (process.argv.includes('--source-only')) {
+  sourceChecks();
+  console.log('PASS particle derivative source assertions (no browser draw)');
+  process.exit(0);
+}
+const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
 const evidence = mkdtempSync(join(tmpdir(), 'swr-particle-stretch-'));
 console.log('Evidence:', evidence);
 const page = await browser.newPage();
@@ -256,7 +261,7 @@ try {
   );
   writeFileSync(
     join(evidence, 'report.json'),
-    JSON.stringify({ chrome: browser.version(), webgl2: true, pin, measured, cases: CASES, errors }, null, 2) + '\n'
+    JSON.stringify({ browser: browser.version(), webgl2: true, pin, measured, cases: CASES, errors }, null, 2) + '\n'
   );
   assert.deepEqual(errors, [], 'the staged draw raises no page error');
   assert.equal(measured.length, CASES.length, 'every case ran');

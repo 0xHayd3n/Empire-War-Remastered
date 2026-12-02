@@ -1256,6 +1256,7 @@ export function canGarrison(world, squad, host) {
 
 export function garrison(world, squad, host) {
   if (!host || host.dead || !host.slots) return 'Nothing to go into';
+  if (world.noGarrison?.(squad)) return 'Busy';
   if (!world.ally(host.side, squad.side)) return 'Not yours';
   const fit = squad.members.filter(u => suits(host, u));
   if (!fit.length) return 'They do not fit inside';
@@ -1418,7 +1419,7 @@ function tickGarrisons(world) {
   for (const q of world.squads) {
     const host = q.entering;
     if (!host) continue;
-    if (host.dead || !q.members.length || !world.ally(host.side, q.side)) {
+    if (host.dead || !q.members.length || !world.ally(host.side, q.side) || world.noGarrison?.(q)) {
       q.entering = null;
       continue;
     }

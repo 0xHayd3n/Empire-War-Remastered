@@ -6,6 +6,16 @@ import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
 import { playlistPool, ballotSlate } from './mappool.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
+
+// The host's space Battlefront Fighter size (Options, Tweaks), sent with the setup so every player's craft are the
+// size the host deals hits at.
+const hostCraftScale = () => {
+  try {
+    return Math.max(1, Math.min(4, +JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size || 1));
+  } catch {
+    return 1;
+  }
+};
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { openInstantBattle } from './instantmenu.js';
@@ -679,12 +689,18 @@ export async function openMultiplayer({
     if (failed) say('The game list could not be reached: ' + failed.message);
     else if (!games.length) say(T('TEXT_LAN_NO_GAMES', 'No games are open. Host one, or wait for one to appear.'));
   };
+  // each list fetch is a paid lobby-service request: skip it while the page is hidden and catch up when it's shown
+  const onShown = () => !document.hidden && refresh();
   const stop = () => {
     clearInterval(timer);
+    document.removeEventListener('visibilitychange', onShown);
     hall.close();
     dlg.close();
   };
-  if (!priv) timer = setInterval(refresh, 5000);
+  if (!priv) {
+    timer = setInterval(() => !document.hidden && refresh(), 10000);
+    document.addEventListener('visibilitychange', onShown);
+  }
   refresh();
 
   const enter = async (gameId, host, options = null, password = '') => {
@@ -1856,7 +1872,7 @@ async function openStaging(args) {
             ['Fog of War', st.fog ? yes : no]
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      if (isLand(st.mapFile)) rows.push(['Shooter mode', st.shooter ? yes : no]);
+      rows.push(['Battlefront mode', st.shooter ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -2015,6 +2031,7 @@ async function openStaging(args) {
         singlePlayerCampaign: !!entry.variants,
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
+        ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
         options: {
           credits: st.credits,
@@ -2060,7 +2077,8 @@ async function openStaging(args) {
       teamFactions: used.map(t => st.teamFactions[t]),
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
-      ...(isLand(st.mapFile) && st.shooter ? { shooter: true } : {}),
+      // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
+      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
       players: fighters.map(s =>
         s.kind === 'human'
           ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false, livery: paintFor(s) }
@@ -2111,7 +2129,7 @@ async function openStaging(args) {
     dlg.close();
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
-    if (setup.shooter && setup.mode === 'land') {
+    if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
       launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name } });
       return;
     }

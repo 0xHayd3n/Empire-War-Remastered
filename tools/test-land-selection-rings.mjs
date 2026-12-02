@@ -15,7 +15,7 @@ const unit = (x, flags = {}) => ({
   z: 0,
   side: 0,
   aimZ: 2,
-  type: { num: (n, f) => f },
+  type: { num: (n, f) => f, str: () => '' },
   ...flags
 });
 
@@ -24,9 +24,13 @@ const unit = (x, flags = {}) => ({
 function ringsFor(world, me = 0) {
   const xs = [];
   const state = {
-    world,
+    world: { ally: (side, me) => side === me, ...world },
     me,
+    terrain: { size: 2, heights: [0, 0, 0, 0] },
     teamMark: LandGame.prototype.teamMark,
+    teamRing: LandGame.prototype.teamRing,
+    drawHighlights: LandGame.prototype.drawHighlights,
+    drawHealRanges: LandGame.prototype.drawHealRanges,
     selRings: {
       begin() {},
       add(x) {
@@ -45,7 +49,7 @@ function ringsFor(world, me = 0) {
   return xs;
 }
 
-const squad = (members, selected = true) => ({ selected, _teamType: { num: (n, f) => f }, members });
+const squad = (members, selected = true) => ({ selected, _teamType: { num: (name, fallback) => name === 'Select_Box_Scale' ? 50 : fallback }, members });
 
 // The reported case: a standalone, script-hidden unit that is still selected, beside a selected squad that hides
 // one of its two members. The hidden standalone unit must not draw, and the squad anchor must sit on its visible

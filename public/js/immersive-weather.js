@@ -1,5 +1,5 @@
 // Land presentation only. The forecast (including its ease-out clock) belongs to LandWorld.
-import { Vector4 } from 'three';
+import { Vector4 } from '../vendor/three/build/three.module.js';
 import { sampleFormations } from './sky-formations.js';
 
 // Zenith RGB + fog tint weight; horizon RGB + cloud cover; key-light RGB gains +

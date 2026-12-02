@@ -227,6 +227,8 @@ export class LandUI {
         return m && m.icon ? m : null;
       },
       tacticalPop: t => (t.has('Land_Override_Population_Value') ? t.num('Land_Override_Population_Value', 0) : undefined),
+      // the reinforcement window greys a slot by the same population rule the deploy check uses
+      popOf: type => (w.shooter?.passesFieldCap(type) ? 0 : w.popOf(type)),
       abilityBlocked: (q, kind) => (q.abilityState ? w.abilityBlocked(q, kind) : null),
       buildOptions: b => {
         const own = this.siteOf(b);
@@ -281,6 +283,13 @@ export class LandUI {
       },
       get paused() {
         return game.paused;
+      },
+      // the story hears button clicks (STORY_CLICK_GUI) and can block them (DISABLE_EVENT TUTORIAL_CLICK_GUI)
+      get tacticalStory() {
+        return game.tacticalStory;
+      },
+      get storyButtonsOff() {
+        return game.storyButtonsOff;
       },
       togglePause: () => game.togglePause(),
       toggleMenu: () => game.toggleMenu(),

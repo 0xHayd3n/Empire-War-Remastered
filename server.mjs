@@ -104,7 +104,7 @@ export async function startGame(GAME, MODS, session = {}) {
   else console.log('No game install mounted: serving static files only');
   const photos = game && workshopMode && artRoot() && fs.existsSync(artRoot()) ? photoStore(artRoot(), stackKey(game, MODS), game) : null;
   let archivedPlanets; // Lazily read the current Universal profile's optional collector catalog.
-  const games = { foc: game && { game, fonts: new NativeFonts(game) }, eaw: null };
+  const games = { foc: game && { game, fonts: new NativeFonts(game) }, eaw: null, baseFoc: null, baseEaw: null };
   // Pre-captured roster stills: read-only, private to this machine, and scoped to
   // this mount's own profile and revision so a switched or rebuilt profile can
   // never paint a tile with another profile's art.
@@ -119,7 +119,19 @@ export async function startGame(GAME, MODS, session = {}) {
     }
     return addon;
   }
+
+// ?base: the install's own file, without the mounted mods (to tell a mod's changed file from a copy of the original)
+function baseGameFor(url) {
+  const eaw = url.searchParams.get('game') === 'eaw',
+    slot = eaw ? 'baseEaw' : 'baseFoc';
+  if (!games[slot]) {
+    const g = openGame(GAME, [], eaw ? { expansion: false } : undefined);
+    games[slot] = { game: g, fonts: null };
+  }
+  return games[slot];
+}
 function gameFor(url) {
+  if (game && (MODS.length || session.pack) && url.searchParams.has('base')) return baseGameFor(url);
   if (!game || url.searchParams.get('game') !== 'eaw') return games.foc;
   if (!games.eaw) {
     const g = openGame(GAME, MODS, { expansion: false, packedLayer: session.pack?.entries });
@@ -417,7 +429,7 @@ const handle = async (req, res) => {
   );
   function release() {
     for (const layer of Object.values(games)) {
-      layer?.fonts.close();
+      layer?.fonts?.close();
       layer?.game.close();
     }
   }

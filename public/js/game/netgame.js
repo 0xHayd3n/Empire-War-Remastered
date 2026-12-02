@@ -4,7 +4,7 @@ import { arrivalSeat } from './coop-arrival.js';
 import { assignable, roleOrder } from './coop-units.js';
 import { validatePlan } from './coop-battle-plan.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
-import { unitHash, unitDetail, compareReports } from './desyncreport.js';
+import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
 
 export const TURN = 3;
 export const CHAT_MAX = 160;
@@ -458,6 +458,7 @@ export class Lockstep {
 
   desync(n) {
     this.desynced = true;
+    this.desyncAt ??= n;
     console.warn('[lockstep] desync at turn', n);
     const report = this.canReport();
     if (report) import('./savegame.js').then(m => (this.saveMod = m));
@@ -466,17 +467,18 @@ export class Lockstep {
       this.collected.push([this.hostPlayer, { c: 'desyncdump', n }]);
       this.reportTimer = setTimeout(() => this.finishReport(), REPORT_WAIT);
     }
+    const what = this.game.galactic ? 'galaxy' : 'battle';
     if (this.canResync()) {
-      this.game.message(`The battle has drifted apart between the players (turn ${n}). Everyone is put back on the host's battle…`, 'bad');
+      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone is put back on the host's battle…`, 'bad');
       if (this.host && !report) this.wantResync = true;
       return;
     }
-    this.game.message(`The battle has drifted apart between the players (turn ${n}). It goes on, but no longer in agreement.`, 'bad');
+    this.game.message(`The ${what} has drifted apart between the players (turn ${n}). It goes on, but no longer in agreement.`, 'bad');
   }
 
   canReport() {
     const g = this.game;
-    return !!(g.world && !g.galactic && !g.over);
+    return !!((g.world || g.galactic) && !g.over);
   }
 
   dump(bad, at) {
@@ -487,7 +489,12 @@ export class Lockstep {
       saveP = null;
     try {
       saveP = M ? M.snapshotNow(g).catch(e => ({ failed: String(e.message || e) })) : null;
-      if (g.mirror?.worker) diagP = g.mirror.diag(bad * TURN);
+      if (g.galactic) {
+        rec.galaxy = galaxyDetail(g);
+        rec.rng = { draws: simRandomDraws(), state: simRandomState() };
+        const k = this.unitLog.find(k => k.n === bad);
+        rec.record = k ? { ids: k.ids, hs: k.hs } : null;
+      } else if (g.mirror?.worker) diagP = g.mirror.diag(bad * TURN);
       else {
         rec.units = unitDetail(g.world);
         rec.rng = { draws: simRandomDraws(), state: simRandomState() };
@@ -537,7 +544,7 @@ export class Lockstep {
         continue;
       }
       try {
-        parts.push(compareReports(R.mine, theirs, name));
+        parts.push((R.mine.galaxy ? compareGalaxyReports : compareReports)(R.mine, theirs, name));
       } catch (e) {
         parts.push(`[desync report] turn ${R.n}: the reports could not be compared (${e.message || e})`);
       }

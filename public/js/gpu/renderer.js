@@ -141,6 +141,25 @@ const attrId = a => {
   return id;
 };
 
+// The vertex rows [lo, hi) a geometry changed since its buffer was last built, read from the update ranges of the
+// attributes whose version moved; null when that can't be told (an attribute swapped, or changed without ranges)
+// and the whole buffer must be rebuilt.
+function changedRows(names, attrs, g, count) {
+  let lo = count,
+    hi = 0;
+  for (let i = 0; i < names.length; i++) {
+    const a = attrs[names[i][0]];
+    if (a !== g.attrs[i]) return null;
+    if (!a || a.version === g.versions[i]) continue;
+    if (a.isInterleavedBufferAttribute || !a.updateRanges || !a.updateRanges.length) return null;
+    for (const r of a.updateRanges) {
+      lo = Math.min(lo, Math.floor(r.start / a.itemSize));
+      hi = Math.max(hi, Math.min(count, Math.ceil((r.start + r.count) / a.itemSize)));
+    }
+  }
+  return hi > lo ? [lo, hi] : [0, 0];
+}
+
 const NOOP_OBJECT = THREE.Object3D.prototype.onBeforeRender,
   NOOP_OBJECT_AFTER = THREE.Object3D.prototype.onAfterRender,
   NOOP_MATERIAL = THREE.Material.prototype.onBeforeRender;
@@ -268,6 +287,14 @@ export class GPURenderer {
     this.passAt = 0;
     this.lighting = env.lighting;
     this.setup();
+    // An uncaught validation error drops whole frames: log each kind once.
+    const seen = new Set();
+    device.addEventListener('uncapturederror', e => {
+      const text = String(e.error?.message || e.error);
+      if (seen.size >= 16 || seen.has(text)) return;
+      seen.add(text);
+      console.warn('webgpu error:', text);
+    });
     device.lost.then(info => {
       if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
@@ -1762,22 +1789,30 @@ export class GPURenderer {
     if (!g || g.sig !== sig) {
       const count = attrs.position ? attrs.position.count : 0,
         stride = pipe.stride / 4,
-        data = new Float32Array(Math.max(1, count) * stride);
+        rows = Math.max(1, count);
+      // A geometry rewritten every frame (the draped selection rings and highlight marks) marks the vertices it
+      // changed with update ranges: only those rows are interleaved and sent again, not the whole buffer.
+      const span = g && g.data && g.data.length === rows * stride ? changedRows(names, attrs, g, count) : null,
+        lo = span ? span[0] : 0,
+        hi = span ? span[1] : count,
+        data = span ? g.data : new Float32Array(rows * stride);
       let at = 0;
       for (const [n, k] of names) {
         const a = attrs[n];
         if (a && !a.isInterleavedBufferAttribute && !a.normalized && a.itemSize === k) {
           const src = a.array;
-          for (let i = 0, o = at, q = 0; i < count; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
+          for (let i = lo, o = lo * stride + at, q = lo * k; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
         } else if (a)
-          for (let i = 0; i < count; i++)
+          for (let i = lo; i < hi; i++)
             for (let j = 0; j < k; j++)
               data[i * stride + at + j] =
                 j < a.itemSize ? (j === 0 ? a.getX(i) : j === 1 ? a.getY(i) : j === 2 ? a.getZ(i) : a.getW(i)) : j === 3 ? 1 : 0;
-        else if (k === 4) for (let i = 0; i < count; i++) data[i * stride + at + 3] = 1;
+        else if (k === 4) for (let i = lo; i < hi; i++) data[i * stride + at + 3] = 1;
         at += k;
       }
-      if (g && g.buffer.size >= data.byteLength) this.device.queue.writeBuffer(g.buffer, 0, data);
+      if (span) {
+        if (hi > lo) this.device.queue.writeBuffer(g.buffer, lo * stride * 4, data, lo * stride, (hi - lo) * stride);
+      } else if (g && g.buffer.size >= data.byteLength) this.device.queue.writeBuffer(g.buffer, 0, data);
       else {
         if (g) this.later(g.buffer);
         g = { buffer: this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
@@ -1785,6 +1820,10 @@ export class GPURenderer {
         byKey.set(lay, g);
       }
       g.sig = sig;
+      // the interleaved copy is kept only for geometry that is rewritten, so static models hold no second copy
+      g.data = names.some(([n]) => attrs[n] && attrs[n].usage === THREE.DynamicDrawUsage) ? data : null;
+      g.attrs = names.map(([n]) => attrs[n]);
+      g.versions = names.map(([n]) => attrs[n] && attrs[n].version);
     }
     byGeo.set(names, {
       attrs: names.map(n => attrs[n[0]]),
@@ -2023,6 +2062,8 @@ export class GPURenderer {
       while (skip < t.mipmaps.length - 1 && Math.max(w >> skip, h >> skip) > cap) skip++;
       w = Math.max(1, w >> skip);
       h = Math.max(1, h >> skip);
+      // A partial-block texture would invalidate every frame that draws it: skip it instead.
+      if (w % 4 || h % 4) throw new Error(`${w}x${h} is not whole 4x4 blocks`);
       const mips = t.mipmaps.slice(skip);
       levels = mips.length;
       mips.forEach((m, k) => {
@@ -2084,6 +2125,7 @@ export class GPURenderer {
     if (!e.tex || e.w !== w || e.h !== h || e.fmt !== fmt || e.levels !== levels || e.layers !== layers) {
       if (e.tex) this.later(e.tex);
       e.tex = d.createTexture({
+        label: t.name,
         size: [w, h, layers],
         format: fmt,
         mipLevelCount: levels,

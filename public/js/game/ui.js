@@ -1543,9 +1543,13 @@ export class UI {
 
   screenRadius(s, sp) {
     const a = this.iconAt(s),
-      c = this.r.camera.position;
-    const d = Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z);
-    const k = this.r.height / (2 * Math.tan((this.r.camera.fov * Math.PI) / 360) * d);
+      cam = this.r.camera;
+    // Perspective size follows the view depth, not the straight-line distance: a ship near the
+    // edge of the screen is drawn larger than its distance alone suggests, and its pick circle
+    // and corner marks must cover the pixels it actually occupies.
+    const e = cam.matrixWorldInverse.elements,
+      d = Math.max(1, -(e[2] * a.x + e[6] * a.y + e[10] * a.z + e[14]));
+    const k = this.r.height / (2 * Math.tan((cam.fov * Math.PI) / 360) * d);
     return Math.max(12, (s.isSquad ? 80 : s.visualRadius) * k);
   }
 

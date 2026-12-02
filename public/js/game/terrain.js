@@ -416,9 +416,13 @@ export function paintFog(t, eyes, remember = true, dt = 0, regrow = 6) {
     cell = CELL * 2;
   const light = (t.fogLight ||= new Float32Array(d.length));
   if (!eyes) {
+    // A temporary reveal only changes what the fog texture shows. Remembered
+    // exploration stays untouched so the next normal tick restores it.
     d.fill(255);
-    light.fill(1);
-    if (remember) seen.fill(1);
+    if (remember) {
+      light.fill(1);
+      seen.fill(1);
+    }
     tex.needsUpdate = true;
     return;
   }

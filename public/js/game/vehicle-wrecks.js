@@ -399,9 +399,27 @@ export class VehicleWrecks {
     return true;
   }
 
+  // The shared ejecta mesh is one rotated, non-uniformly scaled tetrahedron, so
+  // a fixed fraction of its scale buried whichever vertex the solved pose tilted
+  // lowest. Lift the whole fragment until every posed vertex clears the terrain
+  // directly under it, while the solved Rapier XY and tilt stay untouched.
+  // Planar ground then lands exactly; on curved ground this samples the posed
+  // vertices only, so a face spanning a rise is not an exact contact claim.
+  scrapCentreZ(root, x, y) {
+    const pos = root.geometry?.attributes?.position;
+    if (!pos) return this.height(x, y) + root.scale.z * 0.65;
+    const v = new THREE.Vector3();
+    let z = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).multiply(root.scale).applyQuaternion(root.quaternion);
+      z = Math.max(z, this.height(x + v.x, y + v.y) - v.z);
+    }
+    return Number.isFinite(z) ? z : this.height(x, y) + root.scale.z * 0.65;
+  }
+
   parkScrap(root,pos) {
     const x=pos.x,y=pos.y,half=root.scale.clone();
-    root.position.set(x,y,this.height(x,y)+half.z*.65);root.visible=!this.fogged(x,y);root.updateMatrixWorld(true);
+    root.position.set(x,y,this.scrapCentreZ(root,x,y));root.visible=!this.fogged(x,y);root.updateMatrixWorld(true);
     this.parked.push({pieces:[{root,half,x,y,body:null}],owned:[],skinViews:[],ground:null,awake:0,age:0,x,y,unit:null});
     this.parkedParts++;this.trimParked();
   }

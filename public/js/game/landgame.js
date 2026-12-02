@@ -1393,6 +1393,10 @@ export class LandGame {
     world.onFx = (name, x, y, z, emitParticles = true, soilMarked = false) => {
       if (!soilMarked) scorch(decals, name, x, y);
       if (!emitParticles) return;
+      // Damage smoke, crash explosions and corpse end effects use this dispatch.
+      // A shroud-covered point must not advertise the event; its terrain scorch
+      // above stays recorded for when the cell is revealed.
+      if (world.viewFogged(x, y)) return;
       const t = db.type(name);
       burst(t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name, x, y, z);
     };

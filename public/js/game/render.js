@@ -1583,6 +1583,10 @@ export class Renderer {
   startShotFx(p, look) {
     const scale = p.def._shotModel.scale,
       hs = [];
+    // A spawn is dropped, not queued, while its file resolves, so ask again instead
+    // of latching a no-effect marker on this shot. Every proxy is checked before
+    // anything is spawned, because a refused frame cannot release what it started.
+    for (const px of look.proxies) if (this.fxParticles.state(px.name) === 'loading') return null;
     for (const px of look.proxies) {
       const h = this.fxParticles.spawn(px.name, f => {
         const inv = 1 / (Math.hypot(p.vx, p.vy, p.vz) || 1),
@@ -1908,33 +1912,42 @@ export class Renderer {
             on = false;
             break;
           }
-        if (on && !p.on) {
-          const bone = p.bone,
-            pos = new THREE.Vector3();
-          if (this.fxParticles.state(p.name) === 'ready') {
-            bone.updateWorldMatrix(true, false);
-            p.sys = this.fxParticles.spawn(
-              p.name,
-              f => {
-                bone.getWorldPosition(pos);
-                f.x = pos.x;
-                f.y = pos.y;
-                f.z = pos.z;
-                f.rot = 0;
-                f.scale = 1;
-                f.vx = f.vy = 0;
-              },
-              { basis: basisOf(bone.matrixWorld.elements) }
-            );
-          } else {
-            bone.getWorldPosition(pos);
-            this.explosion(pos.x, pos.y, pos.z, 40);
+        if (!on) {
+          if (p.sys) {
+            p.sys.stop();
+            p.sys = null;
           }
-        } else if (!on && p.on && p.sys) {
-          p.sys.stop();
-          p.sys = null;
+          p.on = false;
+          continue;
         }
-        p.on = on;
+        if (p.on) continue;
+        const bone = p.bone,
+          pos = new THREE.Vector3(),
+          state = this.fxParticles.state(p.name);
+        // A spawn is dropped while its file resolves. Leave p.on false and ask again,
+        // or this section keeps the fallback blast and never draws its own effect.
+        if (state === 'loading') continue;
+        if (state === 'ready') {
+          bone.updateWorldMatrix(true, false);
+          p.sys = this.fxParticles.spawn(
+            p.name,
+            f => {
+              bone.getWorldPosition(pos);
+              f.x = pos.x;
+              f.y = pos.y;
+              f.z = pos.z;
+              f.rot = 0;
+              f.scale = 1;
+              f.vx = f.vy = 0;
+            },
+            { basis: basisOf(bone.matrixWorld.elements) }
+          );
+          if (!p.sys) continue;
+        } else {
+          bone.getWorldPosition(pos);
+          this.explosion(pos.x, pos.y, pos.z, 40);
+        }
+        p.on = true;
       }
       if (c.flight && !c.path && !c.detached && Number.isFinite(c.limit) && c.age >= c.releaseAt) {
         c.detached=true;

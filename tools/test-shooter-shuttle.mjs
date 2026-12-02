@@ -89,11 +89,15 @@ W.step();
 assert.equal(calls.filter(c => c.side === 1).length, 1, 'it launches with the next wave');
 calls.length = 0;
 
+// Use a fresh wave controller: the fixture's transports never leave, so a
+// previous vehicle could still occupy the lane through this command post.
 sh.points = () => [];
+world.time = 0;
+const fallback = new ShuttleWaves(sh);
 world.points = [{ x: 500, y: 500, side: 0 }];
-W.add({ side: 0, who: 'bot', unit: foot, company: foot, done: () => {} });
-world.time = 48;
-W.step();
+fallback.add({ side: 0, who: 'bot', unit: foot, company: foot, done: () => {} });
+world.time = 3;
+fallback.step();
 assert.equal(calls.length, 1, 'without a pad the shuttle lands at a held command post');
 assert.equal(calls[0].x, 500);
 // A configured match uses a common clock for both sides and treats the infantry cap as a manifest limit, not a queue limit.

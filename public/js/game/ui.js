@@ -15,6 +15,11 @@ import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, e
 import { viewOptions as prefs, tacticalWheel, showUnitVitals } from './viewpreferences.js';
 import { edgeCursor, panAxis } from './edge-scroll.js';
 
+// A mission script's `Hide()` writes `scriptHidden` on the units (and on the entity it names);
+// the scene already honours it, so the HUD and hit testing must not offer them either.
+const hiddenFromPlay = s =>
+  !!s.scriptHidden || (!!s.isSquad && s.fighters.length > 0 && s.fighters.every(f => f.scriptHidden));
+
 const ORDER_KEYS = [
   ['ATTACK_MOVE', 'attackmove'],
   ['MOVE', 'move'],
@@ -1550,7 +1555,7 @@ export class UI {
     const p = {},
       all = this.world.selectablesInto((this.picking ||= []));
     for (const s of all) {
-      if (s._iconFrame !== this.overlayFrame || s.dead || (s.player.team !== this.player.team && !this.sees(s)) || hiddenInJump(s)) continue;
+      if (s._iconFrame !== this.overlayFrame || s.dead || hiddenFromPlay(s) || (s.player.team !== this.player.team && !this.sees(s)) || hiddenInJump(s)) continue;
       const h = s._iconSize / 2 + 2;
       if (Math.abs(x - s._iconX) > h || Math.abs(y - s._iconY) > h) continue;
       const d = Math.hypot(x - s._iconX, y - s._iconY);
@@ -1561,7 +1566,7 @@ export class UI {
     }
     if (best) return best;
     for (const s of all) {
-      if (!this.sees(s) || hiddenInJump(s)) continue;
+      if (!this.sees(s) || hiddenFromPlay(s) || hiddenInJump(s)) continue;
       this.screenOf(s, p);
       if (p.behind) continue;
       const r = this.screenRadius(s);
@@ -1744,7 +1749,7 @@ export class UI {
   // Whether the cursor is still on this object by the tests pick() uses: its icon, its screen circle, or for a
   // ship with hardpoints a hardpoint or the spread of its hardpoints.
   stillUnder(s, x, y) {
-    if (!s || s.dead || !this.sees(s) || hiddenInJump(s)) return false;
+    if (!s || s.dead || hiddenFromPlay(s) || !this.sees(s) || hiddenInJump(s)) return false;
     if (s._iconFrame === this.overlayFrame) {
       const h = s._iconSize / 2 + 2;
       if (Math.abs(x - s._iconX) <= h && Math.abs(y - s._iconY) <= h) return true;
@@ -1755,7 +1760,7 @@ export class UI {
   }
 
   systemUnder(unit, x, y) {
-    if (!unit || unit.dead || unit.isSquad || !unit.hpDriven || !this.sees(unit)) return null;
+    if (!unit || unit.dead || unit.isSquad || hiddenFromPlay(unit) || !unit.hpDriven || !this.sees(unit)) return null;
     return this.hardpointAt(unit, x, y) ? unit : null;
   }
 
@@ -2010,7 +2015,7 @@ export class UI {
     if (k.has('PageDown')) rig.dist *= Math.exp(dt * 1.5);
     rig.clamp();
 
-    this.selection = this.selection.filter(s => !s.dead);
+    this.selection = this.selection.filter(s => !s.dead && !hiddenFromPlay(s));
     this.updateHover(m);
     const pointers = (this.pointers ||= new Pointers(this.r.dom));
     if (this.armed?.startsWith('ability:')) {
@@ -2181,7 +2186,7 @@ export class UI {
       const owner = s.capture && this.world.shownOwner ? this.world.shownOwner(s) : s.player.id >= 0 ? s.player : null,
         enemy = !!owner && owner.team !== me.team;
       if (s.player.team !== me.team && s.player.id >= 0 && !this.sees(s)) continue;
-      if (hiddenInJump(s)) continue;
+      if (hiddenFromPlay(s) || hiddenInJump(s)) continue;
       this.screenOf(s, p);
       if (p.behind || p.x < -100 || p.x > this.r.width + 100 || p.y < -100 || p.y > this.r.height + 100) continue;
       if (owner && this.spaceOverview?.paint(g, s, p.x, p.y, enemy, s === this.hover)) {

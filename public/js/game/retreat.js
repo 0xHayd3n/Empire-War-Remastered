@@ -38,6 +38,12 @@ export function setRetreatDisabled(faction, on) {
 }
 export const retreatDisabled = faction => disabledFactions.has(key(faction));
 
+export function evacuationWarning(coordinator, player) {
+  return coordinator?.a?.retreatReachable?.(player) === false
+    ? 'No friendly reinforcement zone. Units may be lost if you retreat.'
+    : '';
+}
+
 export class RetreatCoordinator {
   constructor(adapter) {
     this.a = adapter;
@@ -53,11 +59,24 @@ export class RetreatCoordinator {
     return db.constants.num(`${this.a.prefix}_Retreat_Allowed_Countdown_Seconds`, 30);
   }
 
+  unlockIn() {
+    return Math.max(0, this.allowedAfter() - (this.a.time() - this.start));
+  }
+
+  refusalText(code) {
+    if (code === 2) {
+      const seconds = Math.max(1, Math.ceil(this.unlockIn()));
+      return `Retreat is available in ${seconds} ${seconds === 1 ? 'second' : 'seconds'} of battle time.`;
+    }
+    if (code === 5) return 'A withdrawal is already in progress.';
+    return 'Retreat is not available in this battle right now.';
+  }
+
   canRetreat(player) {
     const a = this.a;
     if (!a.campaign || a.skirmishRules?.() || this.done || !a.isSide(player)) return 1;
     if (a.principals && !a.principals.some(f => key(f) === key(a.factionOf(player)))) return 1;
-    if (a.time() - this.start < this.allowedAfter()) return 2;
+    if (this.unlockIn() > 0) return 2;
     if (this.flight?.partial || (this.active && this.active.player !== player)) return 5;
     if (!db.faction(a.factionOf(player))?.bool('Is_Playable') || retreatDisabled(a.factionOf(player))) return 1;
     return a.blocker(player);

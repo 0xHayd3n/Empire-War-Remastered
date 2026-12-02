@@ -1,9 +1,9 @@
 // Mounted Universal smoke check; uses a throwaway browser profile and no shared player saves.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const host = process.env.HOST || 'http://127.0.0.1:8590/';
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(120000);

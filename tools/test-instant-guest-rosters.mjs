@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
-import { instantForces, packArmy, unpackArmy } from '../public/js/game/instantforces.js';
+import { companyOptions, instantForces, packArmy, unpackArmy } from '../public/js/game/instantforces.js';
 import { COMBAT_KIT, guestRefs } from '../public/js/game/tacticalroster.js';
 import { db, ObjType, guestObjects } from '../public/js/gamedata.js';
 import { portraitClass } from '../public/js/game/portraitclass.js';
 import { prepareDetachments } from '../public/js/game/skirmishdetachments.js';
+
+const companyRows = [
+  ['AA5_Company', 'A-A5 Transport'], ['AA5_Single_Basic_Company', 'A-A5 Transport'],
+  ['AA5_Single_Trained_Assault_Company', 'A-A5 Transport'], ['AAC_Company', 'AAC-1 Missile Platform Company']
+].map(([sourceUnit, label]) => ({ sourceUnit, label, name:`UXF_1770851727__Rebel__GROUP__${sourceUnit}` }));
+assert.deepEqual(companyOptions(companyRows), [
+  ['Default companies', ''],
+  ['A-A5 Transport — AA5 Company', companyRows[0].name],
+  ['A-A5 Transport — AA5 Single Basic Company', companyRows[1].name],
+  ['A-A5 Transport — AA5 Single Trained Assault Company', companyRows[2].name],
+  ['AAC-1 Missile Platform Company', companyRows[3].name]
+]);
+assert.equal(new Set(companyOptions([{ sourceUnit:'default', label:'Default companies', name:'default' }]).map(([label])=>label)).size, 2);
 
 const faction = 'Rebel',
   revision = 'a'.repeat(64);

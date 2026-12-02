@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 (async () => {
   const port = Number(process.env.SWR_CAMPAIGN_SURVEY_PORT || 8792),
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core');
       server.once('error', reject);
       server.once('exit', code => reject(Error(`Universal exited: ${code}`)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const errors = [];
     const open = async (hash, width, height) => {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', hasTouch: width < 500 });

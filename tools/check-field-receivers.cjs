@@ -1,5 +1,5 @@
 // Mounted launcher only. Each option is isolated in a fixed 1080p frame; private captures never leave TEMP.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -9,7 +9,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   world = process.env.LOOK_WORLD || 'Endor',
   id = process.env.LOOK_PROFILE || 'stock';
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       bad = [];

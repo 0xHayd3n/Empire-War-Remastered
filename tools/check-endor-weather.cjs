@@ -1,5 +1,5 @@
 // Test the real launcher/forecast. No fake phase data; speed up the normal sim clock for the wait.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path'),
@@ -9,7 +9,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   out = path.join(os.tmpdir(), 'universal-endor-showers', (eaw ? 'eaw' : 'foc') + '-' + (gl ? 'webgl' : 'webgpu'));
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 1 });
     p.setDefaultTimeout(80000);

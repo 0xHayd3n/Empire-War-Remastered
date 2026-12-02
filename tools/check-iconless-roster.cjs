@@ -1,9 +1,9 @@
 // Keep the real mounted roster and its definitions. Simulate only missing
 // Icon_Name textures in this disposable browser, never edit the donor files.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width:1280, height:800 } });
     await page.goto('http://127.0.0.1:8590/');

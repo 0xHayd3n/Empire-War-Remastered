@@ -1,6 +1,6 @@
 // Mounted Universal only. Pinned test WASM is loaded into this disposable browser page,
 // never installed in the runtime, Workshop playset, or player's profile.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('../brave-browser.cjs'),
   fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -15,7 +15,7 @@ const frames = +(opts.frames || 240),
 assert(Number.isInteger(frames) && frames >= 30 && frames <= 480);
 assert(Number.isInteger(pairs) && pairs >= 1 && pairs <= 3);
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' }),
       errors = [];

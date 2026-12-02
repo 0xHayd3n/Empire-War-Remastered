@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   { spawn } = require('node:child_process'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const port = +(process.env.SWR_TEST_WINDOW_PORT || 8850),
     server = spawn(process.execPath, ['server.mjs', '--universal'], {
@@ -18,7 +18,7 @@ const assert = require('node:assert/strict'),
       });
       server.once('exit', () => no(Error('Disposable port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const starts = [];
     for (const run of ['stock', 'loader', 'direct']) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });

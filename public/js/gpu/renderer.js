@@ -217,6 +217,10 @@ export class GPURenderer {
     this.target = null;
     this.losses = 0;
     this.lost = false;
+    this.disposed = false;
+    this.captures = [];
+    this.readbacks = new Set();
+    this.textureListeners = new Set();
     this.terrainIndexRanges = terrainIndexRangesEnabled;
     this.init(device);
   }
@@ -233,7 +237,6 @@ export class GPURenderer {
     this.frameNo = 0;
     this.encoder = null;
     this.canvasTex = null;
-    this.capture = null;
     this.textures = new WeakMap();
     this.targets = new WeakMap();
     this.depthViews = new WeakMap();
@@ -265,10 +268,11 @@ export class GPURenderer {
     this.lighting = env.lighting;
     this.setup();
     device.lost.then(info => {
-      if (this.device !== device || info.reason === 'destroyed') return;
+      if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
       this.lost = true;
-      this.restore();
+      this.failCaptures(new Error('WebGPU device lost during capture'));
+      this.restore(device);
     });
   }
 
@@ -298,14 +302,25 @@ export class GPURenderer {
     if (isGameCanvas(this.domElement)) markHDROutput(this.domElement, this.hdrPass ? 'extended' : wanted ? 'unsupported' : 'sdr');
   }
 
-  async restore() {
+  async restore(previous = this.device) {
+    if (this.disposed || this.device !== previous || this.restoring) return;
     if (++this.losses > LOSSES) return dropGPU();
-    const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
-    if (!device) return dropGPU();
-    for (const k of LAZY) delete this[k];
-    this.init(device);
-    this.lost = false;
-    console.warn('webgpu: graphics device started again');
+    this.restoring = true;
+    try {
+      const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
+      if (this.disposed || this.device !== previous) {
+        device?.destroy();
+        return;
+      }
+      if (!device) return dropGPU();
+      this.detachTextureListeners();
+      for (const k of LAZY) delete this[k];
+      this.init(device);
+      this.lost = false;
+      console.warn('webgpu: graphics device started again');
+    } finally {
+      this.restoring = false;
+    }
   }
 
   setup() {
@@ -460,8 +475,31 @@ export class GPURenderer {
     return this.settle();
   }
   dispose() {
+    if (this.disposed) return;
+    this.disposed = this.lost = true;
+    this.failCaptures(new Error('WebGPU renderer disposed during capture'));
+    this.detachTextureListeners();
     this.device.destroy();
   }
+
+  dropTexture(t) {
+    const e = this.textures.get(t);
+    t.removeEventListener('dispose', this.onTextureDispose);
+    if (!e || e.rt) return;
+    this.textures.delete(t);
+    this.textureListeners.delete(e.listener);
+    if (e.tex) {
+      if (this.encoder) this.later(e.tex);
+      else e.tex.destroy();
+      e.tex = e.view = null;
+    }
+  }
+
+  detachTextureListeners() {
+    for (const ref of this.textureListeners) ref.deref()?.removeEventListener('dispose', this.onTextureDispose);
+    this.textureListeners.clear();
+  }
+
   later(...xs) {
     for (const x of xs) if (x) this.trash.push(x);
   }
@@ -483,7 +521,7 @@ export class GPURenderer {
   }
 
   begin() {
-    if (this.encoder) return;
+    if (this.encoder || this.lost || this.disposed) return;
     this.syncOutput();
     this.encoder = this.device.createCommandEncoder();
     this.frameNo++;
@@ -507,7 +545,7 @@ export class GPURenderer {
       this.hdrPass.draw(enc, this.canvasTex.createView(), this.canvasState.hdrView, gfx);
     }
     let shot = null;
-    if (this.capture && this.canvasTex) {
+    if (this.captures.length && this.canvasTex) {
       const t = this.canvasTex,
         w = t.width,
         h = t.height,
@@ -515,8 +553,8 @@ export class GPURenderer {
         row = Math.ceil((w * (half ? 8 : 4)) / 256) * 256;
       const buf = this.device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       enc.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: row }, [w, h]);
-      shot = { buf, w, h, row, half, ...this.capture, bgra: this.format === 'bgra8unorm' };
-      this.capture = null;
+      shot = { buf, w, h, row, half, requests: this.captures.splice(0), bgra: this.format === 'bgra8unorm' };
+      this.readbacks.add(shot);
     }
     for (const c of this.chunks) if (c.used) q.writeBuffer(c.buffer, 0, c.f32, 0, (c.used * SLOT) / 4);
     for (const a of this.retired) {
@@ -543,31 +581,55 @@ export class GPURenderer {
     this.retiredSlots.length = 0;
     for (const x of this.trash) x.destroy();
     this.trash.length = 0;
-    if (shot)
-      shot.buf.mapAsync(GPUMapMode.READ).then(() => {
-        const data = shot.buf.getMappedRange(),
-          src = shot.half ? new Uint16Array(data) : new Uint8Array(data),
-          wide = shot.half && shot.extended,
-          out = wide ? new Float32Array(shot.w * shot.h * 4) : new Uint8Array(shot.w * shot.h * 4);
-        for (let y = 0; y < shot.h; y++)
-          for (let x = 0; x < shot.w; x++) {
-            const s = (shot.h - 1 - y) * (shot.row / src.BYTES_PER_ELEMENT) + x * 4,
-              o = (y * shot.w + x) * 4;
-            if (shot.half) {
+    if (shot) void this.finishCapture(shot);
+  }
+
+  async finishCapture(shot) {
+    const { buf, requests, w, h, row, half, bgra } = shot;
+    try {
+      await buf.mapAsync(GPUMapMode.READ);
+      if (!this.readbacks.has(shot)) return;
+      const data = buf.getMappedRange(), src = half ? new Uint16Array(data) : new Uint8Array(data);
+      const formats = new Map();
+      for (const { extended, resolve } of requests) {
+        const wide = half && extended, cached = formats.get(wide);
+        if (cached) {
+          resolve({ width: w, height: h, data: cached.slice() });
+          continue;
+        }
+        const out = wide ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++) {
+            const s = (h - 1 - y) * (row / src.BYTES_PER_ELEMENT) + x * 4, o = (y * w + x) * 4;
+            if (half) {
               for (let k = 0; k < 4; k++) {
                 const v = THREE.DataUtils.fromHalfFloat(src[s + k]);
                 out[o + k] = wide ? v : Math.round(Math.min(1, Math.max(0, v)) * 255);
               }
-              continue;
+            } else {
+              out[o] = src[s + (bgra ? 2 : 0)];
+              out[o + 1] = src[s + 1];
+              out[o + 2] = src[s + (bgra ? 0 : 2)];
+              out[o + 3] = src[s + 3];
             }
-            out[o] = src[s + (shot.bgra ? 2 : 0)];
-            out[o + 1] = src[s + 1];
-            out[o + 2] = src[s + (shot.bgra ? 0 : 2)];
-            out[o + 3] = src[s + 3];
           }
-        shot.buf.destroy();
-        shot.done({ width: shot.w, height: shot.h, data: out });
-      });
+        formats.set(wide, out);
+        resolve({ width: w, height: h, data: out });
+      }
+    } catch (error) {
+      for (const request of requests) request.reject(error);
+    } finally {
+      if (this.readbacks.delete(shot)) buf.destroy();
+    }
+  }
+
+  failCaptures(error) {
+    for (const request of this.captures.splice(0)) request.reject(error);
+    for (const { buf, requests } of this.readbacks) {
+      for (const request of requests) request.reject(error);
+      buf.destroy();
+    }
+    this.readbacks.clear();
   }
 
   pendingPipelines() {
@@ -581,9 +643,8 @@ export class GPURenderer {
   }
 
   readNext({ extended = false } = {}) {
-    return new Promise(done => {
-      this.capture = { done, extended };
-    });
+    if (this.lost || this.disposed) return Promise.reject(new Error('WebGPU renderer unavailable for capture'));
+    return new Promise((resolve, reject) => this.captures.push({ resolve, reject, extended }));
   }
 
   async readRenderTargetPixelsAsync(t, x, y, w, h, buffer) {
@@ -607,33 +668,34 @@ export class GPURenderer {
     if (!t) {
       const c = this.domElement,
         w = c.width,
-        h = c.height;
+        h = c.height,
+        samples = gfx.aa === false ? 1 : MSAA;
       let s = this.canvasState;
-      if (!s || s.w !== w || s.h !== h || s.format !== this.format) {
+      if (!s || s.w !== w || s.h !== h || s.format !== this.format || s.samples !== samples) {
         if (s) this.later(s.color, s.depth, s.hdrColor);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
         s = this.canvasState = {
           depthRead: null,
           w,
           h,
-          samples: MSAA,
+          samples,
           format: this.format,
-          color: this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }),
+          color: samples > 1 ? this.device.createTexture({ size: [w, h], format: this.format, sampleCount: samples, usage }) : null,
           depth: this.device.createTexture({
             size: [w, h],
             format: this.depthFormat,
-            sampleCount: MSAA,
+            sampleCount: samples,
             usage: usage | GPUTextureUsage.TEXTURE_BINDING
           }),
           depthFormat: this.depthFormat
         };
-        s.colorView = s.color.createView();
+        s.colorView = s.color?.createView();
         s.depthView = s.depth.createView();
         if (this.hdrPass) {
           s.hdrColor = this.device.createTexture({ size: [w, h], format: this.format, usage: usage | GPUTextureUsage.TEXTURE_BINDING });
           s.hdrView = s.hdrColor.createView();
         }
-        s.key = 'canvas|' + this.format + '|' + this.depthFormat;
+        s.key = 'canvas|' + this.format + '|' + this.depthFormat + '|' + samples;
       }
       return s;
     }
@@ -723,7 +785,9 @@ export class GPURenderer {
     this.clears.delete(this.target);
     if (!this.target) {
       if (!this.canvasTex) this.canvasTex = this.context.getCurrentTexture();
-      T.resolve = T.hdrView || this.canvasTex.createView();
+      const output = T.hdrView || this.canvasTex.createView();
+      if (T.samples > 1) T.resolve = output;
+      else T.colorView = output;
     }
     const soft = this.softWanted(L.transparent, T);
     this.softNow = soft;
@@ -1899,6 +1963,13 @@ export class GPURenderer {
     if (!e) {
       e = { id: attrId(t), gen: 0, version: 0, view: null, tex: null, levels: 1, w: 0, h: 0, fmt: '' };
       this.textures.set(t, e);
+      if (t.addEventListener) {
+        // Track only weak references here; ephemeral textures must still be
+        // collectible, and long-lived shared textures must not retain a closed device.
+        e.listener = new WeakRef(t);
+        this.textureListeners.add(e.listener);
+        t.addEventListener('dispose', (this.onTextureDispose ||= ev => this.dropTexture(ev.target)));
+      }
     }
     if (t.version > 0 && e.version !== t.version) {
       try {

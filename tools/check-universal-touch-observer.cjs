@@ -1,8 +1,8 @@
 // Mounted acceptance: apply preferences on a phone-size screen, then use real touch input in a live space spectator match.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }),
       errors = [];

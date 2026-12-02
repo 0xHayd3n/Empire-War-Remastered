@@ -1,9 +1,9 @@
 // Watch the actual canvas draw source (including cached composites), not just
 // requests or a populated PNG index. No fixture art, mods or campaign saves.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const browser = await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']});
+  const browser = await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     for (const profile of process.argv.slice(2).length ? process.argv.slice(2) : ['stock','1976399102']) {
       const page = await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});

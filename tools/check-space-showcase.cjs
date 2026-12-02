@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { existsSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 const baseline = process.argv.includes('--before');
 const checkout = process.argv.includes('--checkout');
@@ -30,7 +30,7 @@ const assetHeaders = {
 async function run() {
   const out = mkdtempSync(join(tmpdir(), 'ew-abregado-'));
   console.log('Evidence:', out);
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion, serviceWorkers: 'block' });
     page.setDefaultTimeout(75000);

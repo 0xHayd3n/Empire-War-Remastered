@@ -391,7 +391,7 @@ export function snapshotGalaxy(g) {
     ...(g.blockade != null ? { blockade: g.blockade } : {}),
     ...(g.warChronicle?.length ? { warChronicle: g.warChronicle.map(e => ({ ...e })) } : {}),
     ...(g.worldPins?.length ? { worldPins: [...g.worldPins] } : {}),
-    ...(g.yardRallies ? { yardRallies: { ...g.yardRallies } } : {}),
+    ...(g.yardRallies && Object.keys(g.yardRallies).length ? { yardRallies: { ...g.yardRallies } } : {}),
     ...(g.frontTruce ? { frontTruce: { ...g.frontTruce } } : {}),
     ...(g.quartermaster && localQuartermaster(g) ? { quartermaster: readQuartermaster(g,g.quartermaster) } : {}),
     displayFilters: g.displayFilters || 0,

@@ -1,8 +1,8 @@
 // Require a locally installed HD library; no image proxies or fixture URLs.
 // Open through the Universal window, bind the mount's real definitions, then
 // check provenance, decoded resolution, alpha, model priority and stale binds.
-const assert=require('node:assert/strict'),{chromium}=require('playwright-core'),{mounted}=require('./check-portrait-waist-studio.cjs');
-(async()=>{const b=await chromium.launch({channel:'chrome'});try{const p=await b.newPage(),remote=[];p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).hostname!=='127.0.0.1')remote.push(r.url());});await p.goto(process.env.BASE_URL||'http://127.0.0.1:8590/');for(const profile of ['stock','1976399102','1125571106']){
+const assert=require('node:assert/strict'),{ launchBrave }=require('./brave-browser.cjs'),{mounted}=require('./check-portrait-waist-studio.cjs');
+(async()=>{const b=await launchBrave();try{const p=await b.newPage(),remote=[];p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).hostname!=='127.0.0.1')remote.push(r.url());});await p.goto(process.env.BASE_URL||'http://127.0.0.1:8590/');for(const profile of ['stock','1976399102','1125571106']){
  const f=await mounted(p,profile);const result=await f.evaluate(async profile=>{
   const {db}=await import('/js/gamedata.js'),{SurfaceConstruction}=await import('/js/game/surface-construction.js'),{SurfacePortraits}=await import('/js/game/surface-portraits.js'),{referenceForTile,warmCharacterPortraits}=await import('/js/game/surface-reference-art.js');
   if(!(await warmCharacterPortraits())?.size)throw Error('HD index absent; install it and restart the Universal launcher');

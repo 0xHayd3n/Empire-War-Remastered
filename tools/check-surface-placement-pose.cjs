@@ -1,9 +1,9 @@
 // Mounted stock campaign: use an actual company whose infantry borrows another
 // rig's idle. Check the bones on the *displayed map figure*, not a roster still.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     const errors = [];

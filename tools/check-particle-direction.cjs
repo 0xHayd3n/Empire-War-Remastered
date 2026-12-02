@@ -15,7 +15,7 @@ const { createHash } = require('node:crypto');
 const { mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 const ORIGIN = 'http://127.0.0.1:8590/';
@@ -249,7 +249,7 @@ async function stage({ kinds, backend }) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   const out = mkdtempSync(join(tmpdir(), 'swr-particle-direction-'));
   console.log('Evidence:', out);
   const pin = Object.fromEntries(

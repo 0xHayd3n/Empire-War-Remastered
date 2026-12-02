@@ -45,7 +45,7 @@
  * @returns {Promise<object>} JSON-serializable evidence (see header)
  */
 async function landProbe(options = {}) {
-  const cfg = { seed: 20261214, dt: 1 / 30, steps: 360, gap: null, category: null };
+  const cfg = { seed: 20261214, dt: 1 / 30, steps: 360, gap: null, category: null, engagement: null };
   if (options && typeof options === 'object')
     for (const key of Object.keys(cfg)) if (options[key] !== undefined) cfg[key] = options[key];
   cfg.steps = Math.max(30, Math.min(3000, Math.round(Number(cfg.steps) || 360)));
@@ -144,9 +144,14 @@ async function landProbe(options = {}) {
   const wild = w.wild ?? -1;
   const armed = w.units.filter(u => live(u) && straight(u) && u.side >= 0 && u.side !== wild)
     .sort((a, b) => (a.squad.members.length - b.squad.members.length) || a.id - b.id);
-  const shooters = humanSide === null ? armed : armed.filter(u => u.side === humanSide);
+  const pinned = cfg.engagement;
+  const matches = (u, pick) => u.side === pick?.side && u.type.name === pick.type &&
+    (pick.squadMembers === undefined || u.squad.members.length === pick.squadMembers);
+  const shooters = pinned ? armed.filter(u => matches(u, pinned.shooter)) :
+    humanSide === null ? armed : armed.filter(u => u.side === humanSide);
   if (!shooters.length && !armed.length)
     return blocked(`No live unit with a straight ${cfg.category || 'DEFAULT/LASER'} primary weapon (minRange < 150) on this map`);
+  if (!shooters.length && pinned) return blocked('The pinned shooter is not present in this opening');
   if (!shooters.length) shooters.push(...armed);
   // Dispatch through game.command for the human side; game.execute(side) for a
   // non-human fallback shooter. Both reach the real executeLand order path.
@@ -157,9 +162,8 @@ async function landProbe(options = {}) {
   const targetPool = w.units
     .filter(u => live(u) && u.side >= 0 && u.side !== wild && !u.spot && (u.guns?.length || u.weapon))
     .sort((a, b) => a.id - b.id);
-  const targets = targetPool.length
-    ? targetPool
-    : w.units.filter(u => live(u) && u.side >= 0 && (u.guns?.length || u.weapon)).sort((a, b) => a.id - b.id);
+  const targets = pinned ? w.units.filter(u => live(u) && matches(u, pinned.target)).sort((a, b) => a.id - b.id) :
+    targetPool.length ? targetPool : w.units.filter(u => live(u) && u.side >= 0 && (u.guns?.length || u.weapon)).sort((a, b) => a.id - b.id);
   if (!targets.length) return blocked('No live armed ground target is available on this map');
 
   const M = w.map || {};
@@ -181,8 +185,17 @@ async function landProbe(options = {}) {
   let pair = null;
   let gapUsed = null;
   let gridProbes = 0;
+  if (pinned) {
+    const shooter = shooters[0], target = targets.find(u => enemyOf(shooter, u));
+    const { from, at } = pinned;
+    if (!target || ![from?.x, from?.y, at?.x, at?.y].every(Number.isFinite) || !box(from.x, from.y) || !box(at.x, at.y) ||
+        !w.isOpen(from.x, from.y) || !w.isOpen(at.x, at.y)) return blocked('The pinned positions or opposing sides no longer match the mounted opening');
+    gapUsed = Math.hypot(at.x - from.x, at.y - from.y);
+    if (!(gapUsed > 0 && gapUsed < shooter.range)) return blocked('The pinned target is outside the shooter range');
+    pair = { shooter, target, from, at, dir: [(at.x - from.x) / gapUsed, (at.y - from.y) / gapUsed] };
+  }
   search:
-  for (const shooter of shooters) {
+  for (const shooter of pinned ? [] : shooters) {
     const min = Math.max(0, shooter.minRange || 0);
     const range = shooter.range || shooter.weapon.range;
     const foes = opposing(shooter);
@@ -730,12 +743,11 @@ module.exports = { landProbe };
 // ---------------------------------------------------------------------------
 async function main() {
   const assert = require('node:assert/strict');
-  const { chromium } = require('playwright-core');
+  const { launchBrave } = require('./brave-browser.cjs');
   const { useCheckout } = require('./use-checkout-universal.cjs');
   const { launch } = require('./check-projectile-matrix.cjs');
   const base = process.env.EW_BASE || 'http://127.0.0.1:8590/';
-  const browser = await chromium.launch({
-    channel: 'chrome',
+  const browser = await launchBrave({
     args: ['--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
   });
   try {

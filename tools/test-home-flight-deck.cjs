@@ -1,8 +1,8 @@
-// Mounted title preview, with isolated Chrome storage and no gameplay launch.
+// Mounted title preview, with isolated Brave storage and no gameplay launch.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 (async () => {
   const port = Number(process.env.SWR_FLIGHT_HOME_PORT || 8810),
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core');
       server.once('error', reject);
       server.once('exit', code => reject(Error(`Universal exited: ${code}`)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const errors = [];
     const capture = (page, name) => shots && page.screenshot({ path: path.join(shots, `flight-home-${name}.png`), animations: 'disabled' });
     async function open(width, height, preview = true, reducedMotion = 'no-preference') {

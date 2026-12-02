@@ -1,5 +1,5 @@
 // Mounted-only visual acceptance. Captures are private to TEMP, never shipped.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path'),
@@ -7,7 +7,7 @@ const { chromium } = require('playwright-core'),
 const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER==='detail', steady=process.env.LOOK_FILTER==='steady',
   startFleet = require('./mounted-space-roster.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), steady?'universal-steady-battle':detail?'universal-fleet-detail':'universal-fleet-edges'), gl ? 'webgl' : 'webgpu');
   fs.mkdirSync(out, { recursive: true });
   try {

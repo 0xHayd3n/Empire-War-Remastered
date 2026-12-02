@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const { mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 const { parseArgs } = require('node:util');
 
@@ -116,7 +116,7 @@ async function observe(pin) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   const out = mkdtempSync(join(tmpdir(), 'swr-terrain-index-'));
   console.log('Evidence:', out);
   const pins = Object.fromEntries(sourceFiles.map(file => [file, hash(readFileSync(join(__dirname, '..', built ? 'dist' : 'public', file)))]));

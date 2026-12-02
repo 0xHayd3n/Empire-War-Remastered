@@ -1,9 +1,20 @@
-/* Keep the playing field sharp. A still rim catches the light; only Play takes input. */
-.game-pause-ui {
+/* Separate the pause light from the interactive overlay. The rim sits just
+   above the battlefield canvas, behind every HUD control. */
+.game-pause-ui,
+.game-pause-rim {
   position: fixed;
   inset: 0;
-  z-index: 55; /* Above the HUD, below native modal dialogs. */
   pointer-events: none;
+}
+.game-pause-ui {
+  z-index: 55;
+}
+.game-pause-rim {
+  z-index: 2;
+}
+.game-pause-rim:not(.game-pause-edge),
+body:has(#cmdbar[data-battle-line]) > .game-pause-rim {
+  display: none;
 }
 .game-pause-edge {
   --frost: clamp(14px, 3.6vmin, 38px);
@@ -12,11 +23,28 @@
     inset 0 0 var(--frost) #9bd0e8a3;
   background: radial-gradient(ellipse 24% 32% at 0 0, #b4dce555, transparent 92%),
     radial-gradient(ellipse 24% 32% at 100% 100%, #b4dce544, transparent 92%);
+  animation: game-pause-breathe 3.2s ease-in-out infinite alternate;
+}
+@keyframes game-pause-breathe {
+  from {
+    opacity: 0.52;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-pause-edge {
+    animation: none;
+  }
 }
 .game-pause-ui[hidden],
 .game-pause-play[hidden],
+body:has(#cmdbar[data-battle-line] .deck-map-playback > [data-component='B_PLAY_PAUSE_T']:not([hidden]))
+  > .game-pause-ui
+  > .game-pause-play,
 body:has(#menu:not(.hidden)) > .game-pause-ui,
-body:is(.hud-hidden, .cinematic, .shooter-on, .chase-view) > .game-pause-ui:not(.game-pause-edge) {
+body:is(.hud-hidden, .cinematic, .shooter-on, .chase-view) > .game-pause-ui:not([data-frost]) {
   display: none;
 }
 .game-pause-play {
@@ -73,14 +101,40 @@ body:is(.hud-hidden, .cinematic, .shooter-on, .chase-view) > .game-pause-ui:not(
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: center;
-  font: 600 14px/1.35 system-ui, sans-serif;
+  font:
+    600 14px/1.35 system-ui,
+    sans-serif;
   color: #f1f6f5;
   background: #0b1b28;
   border: 1px solid #c4dce5aa;
 }
+/* Battle line already has a live Resume control by the chart. Use the same
+   status text/announcement without washing out the battlefield. */
+body:has(#cmdbar[data-battle-line]) > .game-pause-ui[data-frost] > .game-pause-status {
+  top: max(36px, calc(env(safe-area-inset-top) + 29px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  height: auto;
+  padding: 3px 11px;
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 50%, calc(100% - 5px) 100%, 5px 100%, 0 50%);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  font: 600 11px/1.3 var(--ui-font);
+  color: #ceebf5;
+  background: #101f2c;
+  border: 0;
+  box-shadow: inset 0 1px #5f7b8b;
+  text-shadow: 0 1px 2px #050b10;
+}
 .game-pause-sample {
   position: absolute;
   z-index: 0;
+  animation: none;
 }
 .game-pause-sample button {
   pointer-events: none;

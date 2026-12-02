@@ -272,6 +272,14 @@ html.word-portrait-badges:not(.no-portrait-badges) .bf-card strong > .portrait-i
     inset 0 0 4px 2px #37383a;
   cursor: pointer;
 }
+.bf-screen .bf-ai {
+  margin-top: .6vh;
+  height: auto;
+  min-height: 22px;
+  padding: 3px 6px;
+  font-size: clamp(10px, 1.22vh, 14px);
+}
+.bf-screen .bf-ai[hidden] { display: none; }
 .bf-screen .bf-go:is(:hover, :focus-visible):not(:disabled) {
   border-color: #d1bd86;
   color: var(--bf-gold);

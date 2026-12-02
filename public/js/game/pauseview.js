@@ -23,20 +23,24 @@ function paintButton(button, paused) {
 }
 function pauseArt() {
   const root = document.createElement('div'),
+    edge = document.createElement('div'),
     button = document.createElement('button');
   root.className = 'game-pause-ui';
   button.type = 'button';
   button.className = 'game-pause-play';
   button.innerHTML = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path fill="currentColor"/></svg>';
+  edge.className = 'game-pause-rim';
+  edge.setAttribute('aria-hidden', 'true');
   root.append(button);
-  return { root, button };
+  return { root, edge, button };
 }
 export function frozenPauseSample(stage) {
-  const { root, button } = pauseArt();
-  root.classList.add('game-pause-sample', 'game-pause-edge');
+  const { root, edge, button } = pauseArt();
+  root.classList.add('game-pause-sample');
+  edge.classList.add('game-pause-sample', 'game-pause-edge');
   root.inert = true;
   paintButton(button, true);
-  stage.append(root);
+  stage.append(edge, root);
   return { caption: 'Frozen edges · paused view', update() {} };
 }
 // An overlay is a presentation of a player pause, never the owner of the clock.
@@ -49,13 +53,13 @@ export function mountPauseView(game) {
     shown,
     lastIcon,
     frosted;
-  const { root, button } = pauseArt(),
+  const { root, edge, button } = pauseArt(),
     status = document.createElement('span');
   root.hidden = true;
   status.className = 'game-pause-status';
   status.setAttribute('role', 'status');
   root.append(status);
-  document.body.prepend(root);
+  document.body.prepend(edge, root);
   const readOnly = () => game.lock && !game.lock.host;
   const blocked = () =>
     game.over ||
@@ -123,14 +127,16 @@ export function mountPauseView(game) {
       const text = paused ? reason || label('TEXT_GAME_PAUSED', 'Game paused') : '';
       if (text !== status.textContent) status.textContent = text;
       root.classList.toggle('game-pause-event', !!reason);
-      const frost = paused && !traditional;
+      const frost = paused && visible;
       if (frost !== frosted) {
-        root.classList.toggle('game-pause-edge', frost);
+        edge.classList.toggle('game-pause-edge', frost);
+        root.toggleAttribute('data-frost', frost);
         frosted = frost;
       }
     },
     close() {
       nativeShell(false);
+      edge.remove();
       root.remove();
       game.pauseView = null;
     }

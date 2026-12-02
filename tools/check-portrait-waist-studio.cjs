@@ -9,7 +9,7 @@
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 
 const HOST = process.env.HOST || 'http://127.0.0.1:8590/',
   SHOT_DIR = process.env.SHOT_DIR || '',
@@ -146,7 +146,7 @@ module.exports = { mounted };
 if (require.main === module) (async () => {
   const shotDir = SHOT_DIR ? path.resolve(SHOT_DIR) : '';
   if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(240000);

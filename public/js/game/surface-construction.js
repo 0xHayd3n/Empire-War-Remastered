@@ -419,10 +419,14 @@ export class SurfaceConstruction {
         this.price.textContent = [`${cost} credits`, `${time}s`, why].filter(Boolean).join(' · ');
       }
     }
+    const ids = jobs.map(q => String(s.id(q))), stamp = ids.join('/');
+    const focused = document.activeElement;
+    const oldIndex = stamp !== this.queueStamp && this.queue.contains(focused)
+      ? Array.prototype.indexOf.call(this.queue.children, focused)
+      : -1;
     this.work.hidden = !jobs.length && !this.notice.textContent;
     this.queueTitle.hidden = !jobs.length;
     this.queueTitle.textContent = `${this.domain === 'ground' ? 'Land' : 'Orbit'} queue · ${jobs.length}`;
-    const stamp = jobs.map(q => s.id(q)).join('/');
     if (stamp !== this.queueStamp) {
       this.queueStamp = stamp;
       this.queue.replaceChildren();
@@ -438,11 +442,23 @@ export class SurfaceConstruction {
               this.refresh(true);
             }
           });
+        b.dataset.job = String(s.id(job));
         b.setAttribute('aria-label', `Cancel ${nameOf(job.type)}`);
         b.title = b.getAttribute('aria-label');
         b.append(node('span', nameOf(job.type)), pct);
         this.queue.append(b);
         this.progress.push(pct);
+      }
+      if (oldIndex >= 0) {
+        // Keep the same job when it survives; otherwise the next job takes its slot.
+        const same = ids.indexOf(focused.dataset.job);
+        const target = jobs.length ? this.queue.children[same >= 0 ? same : Math.min(oldIndex, jobs.length - 1)] :
+          (this.mode ? [this.list.querySelector('[aria-pressed="true"]'), this.heading] : [
+            this.unitTiles.querySelector('button[data-empty="true"]'),
+            this.sites.querySelector('button[data-empty="true"]:enabled'),
+            this.orbit.querySelector('button')
+          ]).find(el => el?.getClientRects().length) || s.name;
+        target.focus({ preventScroll: true });
       }
     }
     jobs.forEach(

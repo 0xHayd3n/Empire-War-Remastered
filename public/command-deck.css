@@ -1,11 +1,1050 @@
 /* The live battlefield is the scene. Only the shared controls receive new chrome. */
+#cmdbar {
+  --deck-surface: rgb(10 18 25 / 0.94);
+}
+#cmdbar > .deck-radar-frame {
+  display: none;
+}
+#cmdbar[data-deck-radar-framed] > .deck-radar-frame {
+  display: block;
+  pointer-events: none;
+  transform-origin: bottom left;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  border: 1px solid var(--brief-rule);
+  background: var(--deck-surface);
+  color: var(--brief-title);
+  font: 400 14px/18px var(--ui-font);
+}
+#cmdbar[data-deck-radar-framed] > #minimap {
+  z-index: 1;
+}
+#cmdbar[data-deck-radar-framed] > .scan {
+  z-index: 2;
+}
+#cmdbar[data-battle-line] > .scan {
+  display: none;
+}
+.deck-radar-north {
+  display: none;
+}
+#cmdbar[data-diamond-radar] > #minimap {
+  width: var(--deck-chart-width) !important;
+  height: var(--deck-chart-height) !important;
+  rotate: 45deg;
+  transform-origin: center;
+  z-index: 3;
+}
+#cmdbar[data-diamond-radar] > .deck-radar-frame {
+  background: none;
+  border: 0;
+}
+#cmdbar[data-diamond-radar] .deck-radar-header {
+  position: absolute;
+  z-index: 1;
+  inset: auto 0 0;
+  padding: 2px 5px;
+  border: 1px solid #516575;
+  border-bottom-color: #8397a4;
+  background: var(--deck-surface);
+}
+#cmdbar[data-diamond-radar] .deck-radar-narrow .deck-radar-header .ht:first-child {
+  -webkit-line-clamp: 2;
+}
+#cmdbar[data-diamond-radar] .deck-radar-north {
+  position: absolute;
+  z-index: 3;
+  transform: translateX(-50%);
+  left: 50%;
+  top: -10px;
+  display: grid;
+  width: 22px;
+  height: 20px;
+  place-items: center;
+  background: #182832;
+  border: 1px solid #81929e;
+  color: var(--brief-title);
+  clip-path: polygon(26% 0, 74% 0, 100% 100%, 0 100%);
+}
+.deck-radar-header,
+#cmdbar[data-battle-line] .deck-radar-label {
+  display: none;
+}
+#cmdbar[data-battle-line] .deck-radar-header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 4px;
+}
+#cmdbar[data-battle-line] .deck-radar-narrow .deck-radar-header {
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 13px;
+}
+#cmdbar :is(.deck-radar-header, .deck-resources) .ht {
+  position: static;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0;
+  margin: 0;
+  padding: 0 !important;
+  transform: none !important;
+  translate: none;
+  font: inherit !important;
+  color: inherit !important;
+}
+.deck-radar-header .ht:first-child {
+  display: block;
+  text-align: left !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deck-radar-narrow .deck-radar-header .ht:first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#cmdbar .deck-radar-header [data-era] {
+  flex: none;
+  font-size: 0 !important;
+  color: var(--brief-copy) !important;
+}
+.deck-radar-header [data-era]::after {
+  content: 'Era ' attr(data-era);
+  font-size: 13px;
+}
+#cmdbar > :is(.deck-map-controls, .deck-corner-controls, .deck-resources) {
+  display: none;
+  transform-origin: bottom left;
+  box-sizing: border-box;
+  z-index: 4;
+  pointer-events: none;
+}
+#cmdbar[data-battle-line]
+  > :is(.deck-map-controls, .deck-corner-controls):where(:has(> [data-deck-action]:not([hidden]), .deck-quick-tile:not([hidden]))) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 32px;
+  gap: 2px;
+}
+#cmdbar > .deck-corner-controls {
+  transform-origin: top left;
+}
+#cmdbar > .deck-resources {
+  transform-origin: top right;
+}
+#cmdbar[data-battle-line] > .deck-resources {
+  display: grid;
+  width: min(130px, 37vw);
+  gap: 2px;
+  color: var(--brief-title);
+  font: 400 17px/1.15 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
+.deck-resources > [data-resource] {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  min-height: 27px;
+  box-sizing: border-box;
+  background: linear-gradient(110deg, #303941, #141c24 65%);
+  border: 1px solid #62737e;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+.deck-resources [data-resource='credits'] .deck-resource-glyph {
+  color: var(--brief-amber);
+}
+.deck-resource-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#cmdbar .deck-resources .ht {
+  display: block;
+  text-align: right !important;
+  overflow-wrap: anywhere;
+}
+#cmdbar :is(.deck-map-controls, .deck-corner-controls) [data-deck-action] {
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  padding: 2px;
+  border: 1px solid #566a79;
+  background: #15232d !important;
+}
+#cmdbar :is(.deck-map-controls, .deck-corner-controls) [data-deck-action][hidden] {
+  display: none;
+}
+#cmdbar :is(.deck-map-controls, .deck-corner-controls) [data-deck-action]::after,
+#cmdbar :is(.deck-map-controls, .deck-corner-controls) [data-deck-action] > :not(.deck-map-glyph) {
+  display: none;
+}
+#cmdbar :is(.deck-map-controls, .deck-corner-controls) [data-deck-action] > .deck-map-glyph,
+.deck-resource-glyph,
+#cmdbar[data-battle-line] .deck-unit-abilities .deck-ability-glyph {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+#cmdbar :is(.deck-map-controls, .deck-corner-controls) [data-deck-action]:is(:hover, :focus-visible) {
+  background: #354551 !important;
+}
+#cmdbar .deck-map-controls [data-deck-action].sel {
+  border-color: var(--brief-amber);
+  box-shadow: inset 0 -2px var(--brief-amber);
+}
+#cmdbar .deck-map-controls [data-deck-action].dis {
+  opacity: 0.68;
+  cursor: default;
+}
+.deck-map-glyph path:nth-child(2),
+.deck-map-controls .sel .deck-map-glyph:has(path:nth-child(2)) path:first-child {
+  display: none;
+}
+.deck-map-controls .sel .deck-map-glyph path:nth-child(2) {
+  display: block;
+}
+#cmdbar[data-battle-line-wide] > .shared-command-context {
+  border-top: 1px solid var(--brief-rule);
+}
+/* The rail follows the roster's center, but doesn't scroll with its cards. */
+#cmdbar > .deck-quick-tools {
+  display: none;
+  pointer-events: none;
+  transform-origin: bottom left;
+  z-index: 6;
+  font: 400 14px/1.25 var(--ui-font);
+  color: var(--brief-copy);
+}
+#cmdbar[data-battle-line] > .deck-quick-tools:not([hidden]) {
+  display: flex;
+  justify-content: center;
+}
+.tactical-desk[data-quick-mounted] {
+  display: none !important;
+}
+.deck-quick-bank {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #536470;
+  background: #101820f7;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.deck-quick-tile {
+  display: grid;
+  place-items: center;
+  position: relative;
+  box-sizing: border-box;
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  background: linear-gradient(155deg, #333b43, #14191f 75%);
+  border: 1px solid #71818c;
+  color: #dce6ea;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.deck-quick-tile:is(:hover, :focus-visible, :has(input:focus-visible)) {
+  outline: 1px solid var(--brief-title);
+  outline-offset: -2px;
+  color: #fff;
+}
+.deck-quick-tile:is([aria-expanded='true'], [aria-pressed='true'], :has(input:checked)) {
+  border-color: var(--brief-amber);
+  color: var(--brief-amber);
+  box-shadow: inset 0 -2px var(--brief-amber);
+}
+.deck-quick-tile > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.deck-quick-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.deck-quick-glyph {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.deck-quick-flyout:not([hidden]) {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  display: grid;
+  gap: 6px;
+  width: min(320px, 100%);
+  box-sizing: border-box;
+  max-height: min(38vh, 300px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  background: #101a22;
+  border: 1px solid #778893;
+  pointer-events: auto;
+}
+.deck-quick-flyout > strong {
+  color: var(--brief-title);
+}
+.deck-quick-flyout :is(button, select) {
+  max-width: 100%;
+  min-height: 24px;
+  background: #242f38;
+  color: inherit;
+  border: 1px solid #687c89;
+  font: inherit;
+}
+.deck-quick-flyout :is(button, input, select):focus-visible {
+  outline: 1px solid var(--brief-title);
+  outline-offset: 1px;
+}
+.deck-quick-flyout button:disabled {
+  opacity: 0.58;
+}
+.deck-quick-flyout p,
+.deck-quick-flyout ol {
+  margin-block: 3px;
+}
+@media (max-width: 480px) {
+  .deck-quick-tile {
+    width: 30px;
+    height: 28px;
+  }
+}
+.deck-map-tools,
+.deck-map-playback {
+  display: contents;
+}
+#cmdbar[data-battle-line] > .deck-map-controls {
+  z-index: 7;
+}
+#cmdbar[data-battle-line]:not([data-diamond-radar]) > .deck-map-controls.deck-map-tools-narrow {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: row;
+  grid-auto-columns: auto;
+}
+.deck-map-tools .deck-quick-tile,
+.deck-map-playback > .deck-plan-toggle {
+  width: 100%;
+  height: 28px;
+}
+.deck-map-playback > .deck-plan-toggle {
+  order: 100;
+}
+.deck-plan-toggle[hidden],
+.tactical-plan[data-docked] {
+  display: none !important;
+}
+.deck-plan-count {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  padding: 0 2px;
+  background: #111920;
+  color: var(--brief-title);
+  font: 400 10px/1 var(--ui-font);
+  pointer-events: none;
+}
+.deck-plan-drafts:not([hidden]) {
+  display: grid;
+  gap: 4px;
+  padding-block: 5px;
+  border-bottom: 1px solid var(--brief-rule);
+  font-size: 13px;
+}
+.deck-plan-drafts > strong {
+  color: var(--brief-title);
+}
+.deck-plan-guide {
+  margin: 0;
+  padding-block: 5px;
+  font-size: 13px;
+}
+.deck-plan-drafts ol {
+  margin: 0;
+  padding-left: 22px;
+  max-height: min(110px, 19vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.deck-plan-drafts li {
+  padding: 2px 0;
+}
+.deck-plan-drafts li::marker {
+  color: var(--brief-amber);
+}
+.deck-plan-drafts .deck-plan-coords {
+  display: none;
+}
+.deck-plan-drafts button {
+  margin-left: 4px;
+  padding: 2px 5px;
+  background: #25323c;
+  border: 1px solid #687c89;
+  color: var(--brief-title);
+  font: inherit;
+}
+.deck-plan-drafts button:disabled {
+  opacity: 0.55;
+}
+.deck-plan-drafts button:focus-visible {
+  outline: 1px solid var(--brief-title);
+  outline-offset: -2px;
+}
+.deck-map-tools .deck-quick-flyout {
+  width: min(230px, calc(100vw - 20px));
+  left: 0;
+  transform: none;
+}
+.deck-map-controls[data-map-right] .deck-map-tools .deck-quick-flyout {
+  left: auto;
+  right: 0;
+}
+.deck-utility-grid > .deck-quick-tile {
+  grid-area: 4 / 2;
+  width: var(--utility-tile);
+  height: var(--utility-tile);
+}
+.deck-quick-flyout > div > div:has(> button:nth-child(2)) {
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+}
+.deck-pace-hint {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  padding: 3px 7px;
+  background: #101b24;
+  color: var(--brief-title);
+  border: 1px solid #778893;
+  font: 400 14px/1.25 var(--ui-font);
+  white-space: nowrap;
+}
+.deck-roster-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+.deck-roster-group-cards {
+  display: flex;
+  align-items: end;
+  gap: 0;
+}
+.deck-roster-group-label {
+  display: none;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab[data-deck-ready] {
+  color: #d7f8e9;
+  filter: drop-shadow(0 0 3px #a2d6aa88);
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab[data-deck-ready-pulse] {
+  animation: deck-ability-ready 0.85s ease-out;
+}
+@keyframes deck-ability-ready {
+  from {
+    background: #82d6a179;
+  }
+  to {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #cmdbar[data-battle-line] .deck-unit-abilities .hab[data-deck-ready-pulse] {
+    animation: none;
+  }
+}
+.deck-cards,
+.deck-card-slot {
+  display: contents;
+}
+#cmdbar[data-battle-line] .deck-card-slot:has(> .deck-unit-abilities) {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--unit-width);
+}
+#cmdbar[data-battle-line] .deck-unit-abilities {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1px;
+  width: calc(var(--unit-width) * var(--deck-card-span, 1));
+  padding-inline: 3px;
+  box-sizing: border-box;
+  background: #172936;
+  border: 1px solid #587d8c;
+  border-bottom: 0;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab {
+  position: relative;
+  inset: auto !important;
+  width: 24px !important;
+  height: 23px !important;
+  border: 0;
+  background: none;
+  color: #fff;
+  box-sizing: border-box;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.deck-unit-abilities .deck-ability-image {
+  position: absolute;
+  inset: 2px;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab[data-deck-ability-art='label'] {
+  width: max-content !important;
+  min-width: 24px;
+  max-width: 100%;
+  padding-inline: 2px;
+  background: #1e3441;
+}
+.deck-ability-label {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font: 600 9px/1.1 var(--ui-font);
+  pointer-events: none;
+}
+.deck-unit-abilities .deck-ability-glyph {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  margin: 0;
+  translate: -50% -50%;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab::after {
+  display: none;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab.sel {
+  color: var(--brief-amber);
+  background: #a67e2c25;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab:is(:hover, :focus-visible) {
+  outline: 1px solid var(--brief-title);
+  outline-offset: -1px;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab.off {
+  opacity: 0.65;
+  cursor: default;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .cool {
+  z-index: 1;
+  background: rgb(4 12 20 / 0.6);
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hab.auto::before {
+  inset: 3px 3px auto auto;
+  width: 4px;
+  height: 4px;
+  background: var(--brief-amber);
+  border-radius: 50%;
+  animation: none;
+}
+#cmdbar[data-battle-line] .deck-unit-abilities .hb-key {
+  display: none;
+}
+#cmdbar[data-battle-line] .deck-cards :is(.hslot.on:not(.build), .hqueue[data-deck-queue]) {
+  --roster-art-inset: 5%;
+  --roster-art-top: 10%;
+  --roster-art-bottom: 5%;
+  --badge-rim: #9eadb4;
+  --badge-ink: #e1f1f1;
+  flex: none;
+  isolation: isolate;
+  width: var(--unit-width) !important;
+  height: var(--unit-height) !important;
+  border: 0;
+  background: none !important;
+}
+#cmdbar[data-battle-line] .deck-cards > .deck-queue {
+  display: contents;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] > .ic {
+  isolation: isolate;
+  inset: 0;
+  overflow: hidden;
+  opacity: 1;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] > .ic::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, #75d6ff44 0 1px, transparent 1px 3px);
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] > .ic::after,
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] .surface-portrait {
+  filter: grayscale(1) sepia(1) hue-rotate(151deg) saturate(2) contrast(1.05) brightness(1.28) drop-shadow(0 0 3px #50cfff);
+  opacity: 0.9;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] .portrait-insignia {
+  display: none;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] .deck-build-progress {
+  inset: auto 0 -20px;
+  height: 3px !important;
+  box-shadow: inset 0 0 0 1px #8996a2;
+  background: #101820 !important;
+  opacity: 1;
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] .deck-build-progress::after {
+  content: '';
+  display: block;
+  width: var(--deck-build-progress, 0%);
+  height: 100%;
+  background: #8fe2ff;
+  box-shadow: 0 0 4px #57c5fa;
+}
+#cmdbar[data-battle-line] .deck-queue .hqueue[data-deck-queue] > span:not(.deck-unit-class) {
+  inset: 3px 3px auto auto !important;
+  padding: 0 3px;
+  background: #0b1722eb;
+  color: var(--brief-title);
+  font: 400 11px/1.3 var(--ui-font);
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue])::before,
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue])::before {
+  z-index: -2;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--roster-faction, #748da0) 64%, white), #1b2b38 78%);
+}
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue])::after {
+  z-index: -1;
+  inset: 1px;
+  background: linear-gradient(148deg, color-mix(in srgb, var(--roster-faction, #748da0) 39%, #17242c), #0c141b 92%);
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] {
+  --roster-faction: #86dafa !important;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue]::before {
+  background: linear-gradient(135deg, #b6eeff, #215073 22%, #4aa6d1 70%, #98e5ff);
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue]::after {
+  background: linear-gradient(160deg, #1c4059bc, #071825 75%);
+  box-shadow: inset 0 -6px 12px #298abc55;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] .deck-unit-crest.has-art {
+  inset: 0;
+  background: repeating-linear-gradient(0deg, transparent 0 1px, #9fe6ff 1px 2px, #146093 2px 4px);
+  opacity: 0.6;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .pad,
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .ic > .portrait-insignia {
+  display: none;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .ic {
+  isolation: isolate;
+  overflow: hidden;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .tint {
+  padding: var(--roster-art-top) var(--roster-art-inset) var(--roster-art-bottom);
+  mask-origin: content-box !important;
+  mask-position: center !important;
+  mask-size: contain !important;
+}
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue]) > .ic > .surface-portrait {
+  position: absolute;
+  pointer-events: none;
+  object-fit: contain;
+  inset: var(--roster-art-top) var(--roster-art-inset) var(--roster-art-bottom);
+  width: calc(100% - 2 * var(--roster-art-inset));
+  height: calc(100% - var(--roster-art-top) - var(--roster-art-bottom));
+}
+.deck-unit-crest,
+.deck-unit-class {
+  display: none;
+}
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue]) .deck-unit-crest.has-art {
+  display: block;
+  position: absolute;
+  z-index: -1;
+  inset: var(--roster-art-top) 0 12%;
+  mask: var(--crest-art) center / 158% auto no-repeat;
+  background: repeating-linear-gradient(0deg, transparent 0 2px, #e9f8ff42 2px 3px),
+    linear-gradient(150deg, #dff6ff, var(--roster-faction, #748da0));
+  opacity: 0.42;
+  pointer-events: none;
+}
+html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue]) > .deck-unit-class {
+  --class-diamond: polygon(22% 0, 78% 0, 100% 28%, 84% 78%, 50% 100%, 16% 78%, 0 28%);
+  display: block;
+  inset: auto auto 0 50%;
+  translate: -50% 50%;
+  width: var(--roster-badge-size);
+  aspect-ratio: 1;
+  isolation: isolate;
+  z-index: 2;
+  clip-path: var(--class-diamond);
+  background: linear-gradient(145deg, #e4eef2, var(--badge-rim) 44%, #334550 45% 55%, var(--badge-rim) 56% 75%, #647c8b);
+  pointer-events: none;
+}
+.deck-unit-class[data-hero] {
+  --badge-rim: #c9a267;
+  --badge-ink: #ffe6b6;
+}
+#cmdbar[data-battle-line] .hqueue[data-deck-queue] .deck-unit-class:not([data-hero]) {
+  --badge-rim: #75c9ed;
+  --badge-ink: #b7edff;
+}
+#cmdbar .deck-unit-class > .deck-class-rank:not([hidden]) {
+  position: absolute;
+  z-index: 1;
+  inset: auto auto 19% 50%;
+  translate: -50%;
+  height: 2px;
+  width: calc(var(--class-pips) * 2.5px);
+  background: repeating-linear-gradient(90deg, var(--badge-ink) 0 1.5px, transparent 1.5px 2.5px);
+}
+.deck-unit-class::before,
+.deck-unit-class::after {
+  content: '';
+  position: absolute;
+}
+.deck-unit-class::before {
+  inset: 1px;
+  clip-path: var(--class-diamond);
+  background: linear-gradient(150deg, #304854 0 12%, #151f27 13% 80%, #314653 81%);
+}
+.deck-unit-class::after {
+  inset: 11% 13% 19%;
+  mask: var(--roster-class-mask) center / contain no-repeat;
+  background: var(--badge-ink);
+}
+.deck-unit-class:has(.deck-class-rank:not([hidden]))::after {
+  bottom: 27%;
+}
+/* Keep the mounted art above its faction emblem. */
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue]) > .ic {
+  background-image: none !important;
+}
+#cmdbar[data-battle-line] :is(.hslot.on:not(.build), .hqueue[data-deck-queue]) > .ic:not(:has(.surface-portrait))::after {
+  content: '';
+  position: absolute;
+  inset: var(--roster-art-top) var(--roster-art-inset) var(--roster-art-bottom);
+  background: var(--slot-portrait, none) center / contain no-repeat;
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .num:not(:empty) {
+  top: auto;
+  bottom: 15%;
+  right: 12%;
+  padding: 3px;
+  background: #121b23;
+  font-size: 13px;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .hbar {
+  left: 0 !important;
+  width: 100% !important;
+  height: var(--roster-health-height) !important;
+  z-index: 2;
+  overflow: hidden;
+  background: #111a21 !important;
+  box-shadow: inset 0 -1px #748593;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .hp {
+  top: 0 !important;
+  bottom: auto !important;
+  clip-path: polygon(4px 0, 100% 0, 100% 100%, 0 100%, 0 4px);
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .sh {
+  top: var(--roster-health-height) !important;
+  bottom: auto !important;
+  height: 2px !important;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .hp > i {
+  background: linear-gradient(
+    90deg,
+    var(--roster-health-tone, #73d278),
+    color-mix(in srgb, var(--roster-health-tone, #73d278) 60%, #fff4cb)
+  ) !important;
+}
+#cmdbar[data-battle-line] .hslot.on:not(.build) > .sh > i {
+  background: linear-gradient(90deg, #5186cc, #a9e2ff) !important;
+}
+#cmdbar[data-battle-line] .hslot[data-roster-input]:focus-visible {
+  outline: 2px solid var(--brief-title);
+  outline-offset: 1px;
+}
+#cmdbar[data-battle-line] .deck-cells .hslot:not(.on) {
+  display: none;
+}
+#cmdbar[data-tactical-dock] > .shared-command-deck {
+  transform-origin: bottom left;
+  border: 1px solid var(--brief-rule);
+}
+#cmdbar[data-tactical-dock] > .shared-command-context {
+  border: 1px solid var(--brief-rule);
+  border-top: 0;
+  max-height: min(22vh, 11rem);
+}
+#cmdbar[data-tactical-dock] .deck-groups {
+  max-height: min(32vh, 14rem);
+}
+#cmdbar[data-battle-line-wide] .deck-groups {
+  max-height: min(45vh, 360px);
+}
+#cmdbar[data-battle-line] .deck-selection-profile:not([hidden]) {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--brief-rule);
+}
+#cmdbar[data-battle-line] .deck-selection-profile[data-selection='empty'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.deck-selection-portrait {
+  position: relative;
+  min-height: 52px;
+  background: #15232f center / contain no-repeat;
+  border: 1px solid var(--brief-rule);
+}
+.deck-selection-portrait .surface-portrait {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.deck-selection-name {
+  color: var(--brief-title);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.deck-selection-details {
+  min-width: 0;
+}
+.deck-selection-role {
+  color: var(--brief-copy);
+  font-size: 13px;
+}
+.deck-selection-role:empty {
+  display: none;
+}
+.deck-selection-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.deck-selection-stats > div:not([hidden]) {
+  display: flex;
+  gap: 4px;
+}
+.deck-selection-stats dd {
+  margin: 0;
+  color: var(--brief-title);
+}
+.deck-range-note:not([hidden]) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brief-copy);
+  font-size: 13px;
+  cursor: help;
+}
+.deck-range-note:focus-visible {
+  outline: 1px solid var(--brief-title);
+}
+.deck-range-note .deck-quick-glyph {
+  width: 14px;
+  height: 14px;
+}
+.deck-range-tip {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  left: 0;
+  padding: 5px;
+  color: var(--brief-title);
+  border: 1px solid #778893;
+  background: #101a22;
+  width: max-content;
+  max-width: 160px;
+}
+.deck-range-note:is(:hover, :focus) .deck-range-tip {
+  display: block;
+}
+.deck-command-banks {
+  display: contents;
+}
+#cmdbar[data-battle-line] .deck-command-banks {
+  --utility-tile: var(--deck-fit-utility, 28px);
+  --order-tile: var(--deck-fit-order, 40px);
+  --tile-gap: 3px;
+  display: flex;
+  align-items: start;
+  justify-content: center;
+  gap: 6px;
+  position: relative;
+  padding: 14px 0 0;
+  border: 0;
+}
+.deck-command-titles {
+  display: none;
+}
+#cmdbar[data-battle-line] .deck-command-titles {
+  position: absolute;
+  inset: 0 0 auto;
+  margin-inline: auto;
+  width: min(100%, calc(2 * var(--utility-tile) + 4 * var(--order-tile) + 18px));
+  height: 12px;
+  display: grid;
+  grid-template-columns: calc(2 * var(--utility-tile) + 9px) minmax(0, 1fr) max-content;
+  align-items: center;
+  color: #afc8d3;
+  font: 600 9px/1.1 var(--ui-font);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+#cmdbar[data-battle-line] .deck-command-banks[data-deployment-open] .deck-bank-label {
+  visibility: hidden;
+}
+#cmdbar[data-battle-line] .deck-utility-grid,
+#cmdbar[data-battle-line] .deck-order-grid {
+  display: grid;
+  gap: var(--tile-gap);
+  padding: 0;
+  border: 0;
+  /* Recesses for unassigned slots: no extra buttons or accessible names. */
+  background: linear-gradient(90deg, transparent var(--tile-size), #0f1a23 0), linear-gradient(transparent var(--tile-size), #0f1a23 0),
+    #17252e;
+  box-shadow: none;
+  background-size: calc(var(--tile-size) + var(--tile-gap)) calc(var(--tile-size) + var(--tile-gap));
+}
+#cmdbar[data-battle-line] .deck-utility-grid {
+  --tile-size: var(--utility-tile);
+  grid-template: repeat(4, var(--tile-size)) / repeat(2, var(--tile-size));
+}
+#cmdbar[data-battle-line] .deck-order-grid {
+  --tile-size: var(--order-tile);
+  grid-template: repeat(3, var(--tile-size)) / repeat(4, var(--tile-size));
+}
+.deck-position-picker {
+  grid-area: 1 / 1;
+}
+.deck-target-picker {
+  grid-area: 1 / 2;
+}
+[data-utility-tile='route'] {
+  grid-area: 3 / 1;
+}
+#cmdbar[data-battle-line] .deck-utility-grid > [data-deck-team-ping] {
+  grid-area: 4 / 2;
+  width: var(--utility-tile) !important;
+  height: var(--utility-tile) !important;
+}
+#cmdbar[data-battle-line] .deck-utility-grid > [data-deck-team-ping]:not([data-beacon-available]) {
+  display: none;
+}
+[data-utility-tile='hold-fire'],
+[data-utility-tile='aim'] {
+  grid-area: 2 / 1;
+}
+[data-utility-tile='resume-fire'],
+[data-utility-tile='pickup'] {
+  grid-area: 2 / 2;
+}
+[data-utility-tile='hold'] {
+  grid-area: 3 / 1;
+}
+[data-utility-tile='escort'] {
+  grid-area: 3 / 2;
+}
+[data-utility-tile='screen'] {
+  grid-area: 4 / 1;
+}
+.deck-utility-grid .deck-stance-host,
+.deck-utility-grid .deck-stance-host > .space-stance-panel:not([hidden]),
+.deck-utility-grid .space-stance-actions,
+.deck-utility-grid .land-tactical-utility:not([hidden]) {
+  display: contents !important;
+}
+.deck-utility-grid .space-stance-panel > :is(strong, small),
+.shared-command-deck[data-flat] > summary {
+  display: none;
+}
+#cmdbar .deck-tools-inline > summary {
+  display: none;
+}
+#cmdbar .deck-tools-inline > .deck-battle-tools-body {
+  padding: 3px 0;
+}
+@media (max-width: 480px) {
+  #cmdbar[data-battle-line] .deck-groups {
+    max-height: min(40vh, 304px);
+  }
+}
+#cmdbar[data-tactical-dock] .deck-stats .ht {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #cmdbar .shared-command-deck {
   z-index: 4;
   transform-origin: top left;
   box-sizing: border-box;
   color: var(--brief-copy);
   font: 400 15px/1.2 var(--ui-font);
-  background: rgb(10 18 25 / 0.94);
+  background: var(--deck-surface);
   border-block-start: 2px solid var(--brief-rule);
   pointer-events: auto;
 }
@@ -21,15 +1060,229 @@
   max-height: 32vh;
   overscroll-behavior: contain;
 }
-.deck-groups > [role='group'] {
+:is(.deck-groups, .deck-command-banks) > [role='group'] {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr));
   gap: 3px;
   border-top: 1px solid var(--brief-rule);
   padding: 4px 0;
 }
-.deck-groups > [role='group']:not(:has(> :not([hidden]))) {
+.deck-groups > [role='group']:not(:has(> :not([hidden]))),
+#cmdbar:not([data-battle-line]) .deck-order-grid:not(:has(> :not([hidden]))) {
   display: none;
+}
+#cmdbar:not([data-battle-line]) .deck-utility-grid,
+#cmdbar .deck-command-picker[hidden],
+#cmdbar .deck-position-picker:not(:has(.deck-position-orders > :is([data-deck-action], .deck-quick-tile):not([hidden]))) {
+  display: none;
+}
+.deck-command-picker {
+  position: relative;
+  min-width: 0;
+}
+.deck-command-picker[open] {
+  z-index: 2;
+}
+.deck-picker-choices {
+  position: absolute;
+  z-index: 1;
+  left: 100%;
+  top: 0;
+  width: max-content;
+  max-width: min(220px, 58vw);
+  background: #111820;
+  padding: 6px;
+  border: 1px solid #a6b3ba;
+}
+.deck-position-orders {
+  display: grid;
+  grid-template-columns: repeat(2, var(--order-tile));
+  gap: 3px;
+}
+.deck-target-orders:not([hidden]) {
+  display: grid;
+  gap: 4px;
+}
+.deck-target-orders label {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+.deck-hardpoint-art {
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+}
+.deck-target-orders select {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-width: 100%;
+}
+.deck-choice-count {
+  position: absolute;
+  inset: auto 2px 0 auto;
+  color: var(--brief-title);
+  font: 400 10px/1 var(--ui-font);
+  background: #181f25;
+  padding: 1px 2px;
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] :is([data-deck-action][data-order-tone], .deck-command-picker > summary, [data-utility-tile]) {
+  --order-ink: #9fe7ab;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  aspect-ratio: 1;
+  padding: 3px;
+  border: 1px solid #657d89;
+  color: var(--order-ink);
+  background: #1b2b35 !important;
+  box-shadow: none;
+  clip-path: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+#cmdbar[data-battle-line] :is(.deck-order-grid, .deck-position-orders, .deck-target-orders) > [data-deck-action] {
+  width: var(--order-tile) !important;
+  height: var(--order-tile) !important;
+}
+#cmdbar[data-battle-line] .deck-order-grid > [data-deck-action] {
+  grid-area: var(--order-cell, auto);
+}
+#cmdbar[data-battle-line] .deck-utility-grid :is(.deck-command-picker > summary, [data-utility-tile]) {
+  inset: auto;
+  width: var(--utility-tile);
+  height: var(--utility-tile);
+  min-height: 0;
+  font-size: 0;
+  margin: 0;
+}
+#cmdbar[data-battle-line] [data-utility-tile]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--utility-illustration, none) center / 92% no-repeat;
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] [data-utility-tile] input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+#cmdbar[data-battle-line] [data-utility-tile] {
+  --order-ink: #c9d6dd;
+}
+#cmdbar[data-battle-line] [data-utility-tile='hold-fire'] {
+  --order-ink: #ffaaa0;
+}
+#cmdbar[data-battle-line] [data-utility-tile]:disabled {
+  opacity: 0.55;
+}
+#cmdbar[data-battle-line] :is([data-utility-tile]:has(input:checked), [data-utility-tile][aria-pressed='true']) {
+  --order-ink: var(--brief-amber);
+  border-color: var(--order-ink);
+  box-shadow: inset 0 -2px var(--order-ink);
+}
+#cmdbar[data-battle-line] :is([data-utility-tile]:focus-visible, [data-utility-tile]:has(input:focus-visible)) {
+  outline: 2px solid var(--brief-title);
+  outline-offset: -2px;
+}
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone='attack'] {
+  --order-ink: #ffaaa0;
+}
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone='support'] {
+  --order-ink: #f8d585;
+}
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone][hidden],
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone]::after,
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone] > :not(.deck-order-glyph, .deck-action-caption) {
+  display: none;
+}
+#cmdbar[data-battle-line] :is([data-deck-action][data-order-tone], .deck-command-picker > summary) > .deck-order-glyph {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.deck-action-illustration path:nth-child(1) {
+  fill: var(--scene-body, #395660);
+  stroke: none;
+}
+.deck-action-illustration path:nth-child(2) {
+  fill: var(--scene-accent, currentColor);
+  stroke: none;
+}
+.deck-action-illustration path:nth-child(3) {
+  fill: none;
+  stroke: #e6f5fa;
+  stroke-width: 1.45;
+}
+#cmdbar[data-battle-line] :is([data-deck-action], .deck-support .hb) > .deck-action-caption {
+  position: absolute;
+  inset: auto 1px 2px;
+  display: block;
+  color: #e4edf2;
+  text-align: center;
+  white-space: nowrap;
+  font: 600 clamp(8px, calc(var(--order-tile, 36px) * 0.275), 10px) / 1 var(--ui-font);
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] [data-deck-action][data-deck-team-ping] > .deck-action-caption {
+  font-size: 8px;
+}
+#cmdbar[data-battle-line] [data-order-tone] > .deck-order-glyph:has(+ .deck-action-caption) {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  translate: -50%;
+  width: 79%;
+  height: calc(100% - 15px);
+  stroke-width: 1.8;
+}
+#cmdbar[data-battle-line] .deck-target-toggle > .deck-order-glyph {
+  position: absolute;
+  top: 1px;
+  width: 74%;
+  height: calc(100% - 12px);
+}
+#cmdbar[data-battle-line] .deck-target-toggle > .deck-action-caption {
+  position: absolute;
+  inset: auto 1px 2px;
+  color: #e4edf2;
+  text-align: center;
+  font: 600 8px/1 var(--ui-font);
+}
+#cmdbar[data-battle-line] .deck-target-toggle > .deck-choice-count {
+  inset: 1px 1px auto auto;
+  font-size: 7px;
+}
+#cmdbar[data-battle-line] .deck-corner-controls [data-evacuation-risk] > .deck-map-glyph {
+  color: #ffd690;
+}
+#cmdbar[data-battle-line]
+  :is(
+    [data-deck-action][data-order-tone]:is(.sel, :hover, :focus-visible),
+    .deck-command-picker[open] > summary,
+    [data-utility-tile]:hover
+  ) {
+  border-color: var(--order-ink);
+}
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone].sel {
+  box-shadow: inset 0 -2px var(--order-ink);
+}
+#cmdbar[data-battle-line] [data-deck-action][data-order-tone].dis {
+  opacity: 0.64;
 }
 #cmdbar [data-deck-action] {
   order: var(--deck-order);
@@ -119,7 +1372,7 @@
   z-index: 3;
   transform-origin: bottom left;
   border-top: 1px solid var(--brief-rule);
-  background: rgb(10 18 25 / 0.94);
+  background: var(--deck-surface);
   color: var(--brief-copy);
   font: 400 15px/1.2 var(--ui-font);
   overscroll-behavior: contain;
@@ -199,7 +1452,7 @@
   filter: grayscale(0.8) brightness(0.65);
 }
 #cmdbar .deck-cells .galactic-build > span,
-#cmdbar .deck-queue .hqueue > span {
+#cmdbar .deck-queue .hqueue > span:not(.deck-unit-class) {
   position: absolute;
   inset: auto 0 0 !important;
   transform: none !important;
@@ -281,6 +1534,75 @@
 #cmdbar [data-card-size='large'] {
   --deck-card: 56px;
   --deck-ability: 46px;
+}
+
+/* Optional feature controls are folded into one disclosure, not another HUD stack. */
+.deck-battle-tools {
+  border-bottom: 1px solid var(--brief-rule);
+}
+.deck-battle-tools[hidden],
+.deck-battle-tools:not(:has(.deck-battle-tools-body > :not([hidden]))),
+.deck-battle-tools-body > [hidden] {
+  display: none !important;
+}
+.shared-command-deck .deck-battle-tools summary {
+  padding: 4px 3px;
+  font-size: 14px;
+  min-height: 20px;
+}
+.deck-groups:has(.deck-battle-tools[open]:not(.deck-tools-inline)) {
+  scroll-padding-block-start: 30px;
+}
+.deck-battle-tools[open] > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #101a23;
+}
+.deck-battle-tools-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 5px;
+}
+.deck-battle-tools-body > :is(details, label, div) {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.deck-battle-tools-body > :is(.space-production, .space-stance-panel, .land-route-preview, .land-tactical-utility) {
+  position: static;
+  margin: 0;
+  padding: 3px 6px;
+  border: 0;
+  background: #16222b;
+  color: var(--brief-copy);
+  font: inherit;
+}
+.deck-battle-tools-body .land-tactical-utility {
+  flex-wrap: wrap;
+}
+.deck-battle-tools-body :is(.space-production-body, .tactical-desk > div) {
+  max-height: none;
+  overflow: visible;
+}
+.deck-battle-tools-body :is(button, select) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  background: #202c36;
+  color: var(--brief-copy);
+  border: 1px solid #728391;
+  font: inherit;
+}
+.deck-battle-tools-body :is(button, select, input):focus-visible {
+  outline: 2px solid var(--brief-title);
+  outline-offset: 1px;
+}
+.deck-battle-tools-body button:disabled {
+  opacity: 0.6;
 }
 
 /* Portable panel owners keep receiving their normal game updates. Override only
@@ -419,6 +1741,106 @@
   color: var(--brief-title);
   background: #101a22;
   cursor: auto;
+}
+/* Authored HUD modules are moved in place, without changing their hit handlers. */
+[data-hud-placed] {
+  translate: var(--hud-place-x) var(--hud-place-y);
+}
+#cmdbar .htop[data-hud-placed] {
+  translate: var(--hud-place-x) calc(var(--hud-place-y) - var(--slack, 0px));
+}
+[data-hud-mirrored] {
+  scale: 1 -1;
+}
+#cmdbar > [data-hud-replaced-plate] {
+  opacity: 0;
+  pointer-events: none !important;
+}
+/* Rebuild complete backings around the live groups. Keep the native art within
+   the safe crop; a dark backing and closed edge finish it instead of exposing a tear. */
+#cmdbar > .hud-faceplate-slice {
+  pointer-events: auto;
+  background: #111922;
+  outline: 1px solid #536373;
+  outline-offset: -1px;
+  border-radius: 6px;
+  clip-path: inset(0 round 6px);
+}
+#reinforceWin[data-hud-placed] > canvas {
+  clip-path: inset(0 round 6px);
+}
+#cmdbar > #minimap[data-hud-placed='radar'],
+#cmdbar > .scan[data-hud-placed='radar'] {
+  border-radius: 4px;
+}
+.space-showcase[data-hud-placed='hud-space-showcase']
+  > :is(
+    details,
+    label,
+    button,
+    .space-stance-panel,
+    .space-overview-key,
+    .space-formation-readout,
+    .space-fleet-panel,
+    .space-command-feedback,
+    .space-order-readout
+  ),
+[data-hud-placed='battle-sidebar'] {
+  border-radius: 6px;
+}
+/* The native window behind Settings is measured but never given focus or input. */
+.dlg-veil.hud-window-preview {
+  display: block !important;
+  background: none;
+  opacity: 0;
+}
+.dlg-veil.hud-window-preview-selected {
+  opacity: 1;
+}
+.dlg-veil.hud-window-preview,
+.dlg-veil.hud-window-preview * {
+  pointer-events: none !important;
+}
+.us-hud-editor {
+  cursor: default;
+}
+.us-hud-editor .us-hud-grip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  pointer-events: auto;
+  border-radius: 0;
+  padding: 2px 5px;
+  overflow: hidden;
+  color: var(--brief-title);
+  background: rgb(13 24 34 / 28%);
+  font:
+    500 0.9rem/1.4 system-ui,
+    sans-serif;
+  text-shadow:
+    0 1px 4px #000,
+    0 1px 2px #000;
+  cursor: grab;
+  touch-action: none;
+}
+.us-hud-editor .us-hud-grip[hidden] {
+  display: none;
+}
+.us-hud-editor .us-hud-grip:active {
+  cursor: grabbing;
+}
+.us-hud-editor .us-hud-grip:focus-visible {
+  outline: 2px solid var(--brief-title);
+  outline-offset: -5px;
+}
+.us-hud-editor .us-place-tools {
+  inset: 8px 8px auto;
+}
+.us-hud-editor:has(.us-hud-grip[data-near-top]) .us-place-tools {
+  inset: auto 8px 8px;
+}
+.us-hud-editor-status {
+  color: var(--brief-copy);
 }
 /* Schematic only: no invented map, private artwork or disabled sample commands. */
 .us-layout-preview {

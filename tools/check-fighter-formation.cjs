@@ -1,11 +1,11 @@
 // Mounted regression: move a dense stock TIE group and watch its assigned patrol slots.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 const startFleet = require('./mounted-space-roster.cjs');
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(90000);

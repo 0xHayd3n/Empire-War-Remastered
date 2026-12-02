@@ -1,4 +1,4 @@
-import { startReplay, downloadReplay } from './replay.js';
+import { startReplay, downloadReplay, REPLAY_FORMAT } from './replay.js';
 
 export function validBookmarks(input, end) {
   if (!Array.isArray(input)) return [];
@@ -15,7 +15,7 @@ const node = (tag, text = '') => Object.assign(document.createElement(tag), { te
 export function replayDesk(game, parent) {
   const replay = game.setup.replay;
   if (!replay?.review || replay.takeover) return null;
-  const { end, saved, build, content, version, timeline } = replay.review;
+  const { end, saved, build, content, version, timeline, setup, forkStep } = replay.review;
   const tick = replay.until;
   let marks = validBookmarks(replay.review.bookmarks, end);
   const panel = node('details');
@@ -68,22 +68,20 @@ export function replayDesk(game, parent) {
     controls.push(b);
     return b;
   };
-  const original = () => {
-    const { replay: _, ...setup } = game.setup;
-    return {
-      format: 'sw-revival-replay',
-      version,
-      saved,
-      build,
-      content,
-      timeline,
-      setup,
-      until: end,
-      inputs: replay.inputs,
-      checks: replay.checks,
-      bookmarks: marks
-    };
-  };
+  const original = () => ({
+    format: REPLAY_FORMAT,
+    version,
+    saved,
+    build,
+    content,
+    timeline,
+    setup,
+    until: end,
+    ...(forkStep === undefined ? {} : { forkStep }),
+    inputs: replay.inputs,
+    checks: replay.checks,
+    bookmarks: marks
+  });
   const jump = target => {
     for (const b of controls) b.disabled = true;
     startReplay(original(), { until: target, viewer: Number(view.value), scrub: true });
@@ -104,15 +102,18 @@ export function replayDesk(game, parent) {
   const download = button('Download with bookmarks', () => downloadReplay(original(), 'battle-bookmarks'));
   function paint() {
     markList.replaceChildren(
-      ...marks.map((m, i) => {
+      ...marks.map(m => {
         const row = node('li'),
           b = node('button', `${m.label} · ${m.tick}`),
           remove = node('button', 'Remove');
         for (const o of [b, remove]) o.type = 'button';
         b.onclick = () => jump(m.tick);
         remove.onclick = () => {
-          marks = marks.filter((_, j) => i !== j);
-          paint();
+          const keepFocus = row.contains(document.activeElement);
+          const next = row.nextElementSibling || row.previousElementSibling;
+          marks = marks.filter(mark => mark !== m);
+          row.remove();
+          if (keepFocus) (next?.lastElementChild || save).focus();
         };
         row.append(b, remove);
         return row;

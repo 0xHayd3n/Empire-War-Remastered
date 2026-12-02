@@ -28,7 +28,7 @@ const { existsSync, mkdtempSync, readFileSync, writeFileSync } = require('node:f
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { PNG } = require('pngjs');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 const { fleetSpec, stageFleet } = require('./webgpu-fleet-engagement.cjs');
 
@@ -282,7 +282,7 @@ async function run() {
   const out = CAPTURE ? mkdtempSync(join(tmpdir(), 'ew-abregado-demo-')) : null;
   if (out) console.log('Evidence:', out);
 
-  const browser = await chromium.launch({ channel: 'chrome', headless: CAPTURE, args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ headless: CAPTURE, args: ['--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference', serviceWorkers: 'block' });
   page.setDefaultTimeout(180000);
   const errors = [];

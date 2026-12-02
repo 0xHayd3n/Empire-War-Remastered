@@ -1,4 +1,4 @@
-// Real mounted load-picker round trip in disposable Chrome storage. No server is started.
+// Real mounted load-picker round trip in disposable Brave storage. No server is started.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { parseArgs } = require('node:util');
@@ -52,8 +52,8 @@ async function offline(sparseGalacticSave) {
 }
 
 async function mounted(omit) {
-  const { chromium } = require('playwright-core');
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const { launchBrave } = require('./brave-browser.cjs');
+  const browser = await launchBrave();
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(45000);
@@ -228,7 +228,7 @@ async function mounted(omit) {
         if (await getSave(slot)) throw Error(`Pilot slot not removed: ${slot}`);
       }
     }, Object.values(slots));
-    return { ...opening, move, credits, unreadable, route: 'Choose campaign (two actual reloads)', storage: 'disposable Chrome profile' };
+    return { ...opening, move, credits, unreadable, route: 'Choose campaign (two actual reloads)', storage: 'disposable Brave profile' };
   } finally {
     await browser.close();
   }

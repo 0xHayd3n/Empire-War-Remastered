@@ -46,6 +46,8 @@ import {
   turnToward,
   rocketPath,
   pathAt,
+  PROJECTILE_SWEEP_RULE,
+  remainingFlight,
   sweep,
   sweepBox,
   leadCircle
@@ -5994,7 +5996,8 @@ export class World {
 
   updateProjectiles(dt) {
     const ps = this.projectiles,
-      store = this.shotStore();
+      store = this.shotStore(),
+      swept = this.battlePhysicsRule >= PROJECTILE_SWEEP_RULE;
     store.nextStep();
     this.alignShotRows();
     if (ps.length) this.makeHitGrid();
@@ -6033,25 +6036,28 @@ export class World {
       }
       if (store.kind[row] === SHOT_PLAIN) {
         // a plain bolt flies straight from its row of numbers; the shot itself is only needed when it may hit or ends
-        const step = store.speed[row] * dt,
-          age = (store.age[row] += dt),
+        const speed = store.speed[row], reach = store.reach[row], life = store.life[row],
+          remaining = swept ? remainingFlight(store.age[row], store.flown[row], speed, reach, life) : Infinity,
+          tick = Math.min(dt, remaining),
+          step = speed * tick,
+          age = (store.age[row] += tick),
           x0 = store.x[row],
           y0 = store.y[row],
           z0 = store.z[row],
-          x1 = (store.x[row] = x0 + store.vx[row] * dt),
-          y1 = (store.y[row] = y0 + store.vy[row] * dt),
-          z1 = (store.z[row] = z0 + store.vz[row] * dt),
+          x1 = (store.x[row] = x0 + store.vx[row] * tick),
+          y1 = (store.y[row] = y0 + store.vy[row] * tick),
+          z1 = (store.z[row] = z0 + store.vz[row] * tick),
           flown = (store.flown[row] += step),
-          reach = store.reach[row],
-          struck = this.shotStrike(store.team[row], x0, y0, z0, x1, y1, z1, step);
-        if (struck < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
+          expires = swept ? dt >= remaining : reach > 0 ? flown >= reach : life > 0 && age >= life,
+          struck = (!swept || tick > 0) ? this.shotStrike(store.team[row], x0, y0, z0, x1, y1, z1, step) : -1;
+        if (struck < 0 && !expires) {
           this.shotRows[n] = row;
           ps[n++] = ps[i];
           continue;
         }
         const p = ps[i];
         if (struck >= 0) this.shotStruck(p, struck, x0, y0, z0);
-        if (this.shotFliesOn(p, struck < 0)) {
+        if (this.shotFliesOn(p, struck < 0 && (!swept || !expires))) {
           this.shotRows[n] = row;
           ps[n++] = p;
         } else {
@@ -6073,8 +6079,10 @@ export class World {
         continue;
       }
       let keep = true;
-      const step = p.speed * dt;
-      p.age += dt;
+      const remaining = swept && p.cat >= 0 ? remainingFlight(p.age, p.flown, p.speed, p.reach, p.life) : Infinity,
+        tick = Math.min(dt, remaining),
+        step = p.speed * tick;
+      p.age += tick;
       const t = p.target;
       if (p.point) {
         const dx = p.point.x - p.x,
@@ -6140,13 +6148,14 @@ export class World {
             let gx = tp.x,
               gy = tp.y,
               gz = tp.z;
-            if (p.ox && p.oy && p.oz) {
+            if (swept ? p.ox || p.oy || p.oz : p.ox && p.oy && p.oz) {
               const h = tt.heading || 0,
                 c = Math.cos(h),
                 s = Math.sin(h);
-              gx += p.ox * c - p.oy * s;
-              gy += p.ox * s + p.oy * c;
-              gz += p.oz;
+              const ox = p.ox || 0, oy = p.oy || 0;
+              gx += ox * c - oy * s;
+              gy += ox * s + oy * c;
+              gz += p.oz || 0;
             }
             wx = gx - p.x;
             wy = gy - p.y;
@@ -6168,28 +6177,29 @@ export class World {
           }
           const wl = Math.hypot(wx, wy, wz) || 1,
             il = 1 / p.speed;
-          turnToward(_p4, p.vx * il, p.vy * il, p.vz * il, wx / wl, wy / wl, wz / wl, p.turn * dt);
+          turnToward(_p4, p.vx * il, p.vy * il, p.vz * il, wx / wl, wy / wl, wz / wl, p.turn * tick);
           p.vx = _p4.x * p.speed;
           p.vy = _p4.y * p.speed;
           p.vz = _p4.z * p.speed;
         }
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.z += p.vz * dt;
+        p.x += p.vx * tick;
+        p.y += p.vy * tick;
+        p.z += p.vz * tick;
         if (p.cat === CAT.BOMB || p.cat === CAT.CLUSTER_BOMB) {
-          p.fall += p.def.num('Projectile_Bomb_Fall_Accel_Rate', 0) * LOGIC_FPS * LOGIC_FPS * dt;
-          p.z -= p.fall * dt;
+          p.fall += p.def.num('Projectile_Bomb_Fall_Accel_Rate', 0) * LOGIC_FPS * LOGIC_FPS * tick;
+          p.z -= p.fall * tick;
         }
         p.flown += step;
       }
-      if (keep) {
+      // The terminal spline point bounds this segment, not the collision test.
+      if (swept ? tick > 0 : keep) {
         const struck = this.shotStrike(p.team, x0, y0, z0, p.x, p.y, p.z, step);
         if (struck >= 0) {
           this.shotStruck(p, struck, x0, y0, z0);
           keep = false;
         }
       }
-      if (this.shotFliesOn(p, keep)) {
+      if (this.shotFliesOn(p, keep && (!swept || dt < remaining))) {
         this.shotRows[n] = row;
         ps[n++] = p;
       } else {

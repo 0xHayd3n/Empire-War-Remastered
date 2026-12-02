@@ -1,11 +1,12 @@
 import { itemLibrary } from './settingsitems.js';
+import { hudLayoutSettings } from './settingshudlayout.js';
 import { setViewOption, viewChoices, viewOptions } from './viewpreferences.js';
 import { el, action } from './commandui.js';
 import { insignia } from './portraitclass.js';
 import { roles, symbols } from './tacticalsymbols.js';
 import { badgeGlyph } from './portraitbadge.js';
 import { categories, group, select, check, stepped, percent } from './settingsfields.js';
-import { layoutModes, layoutFields, layoutFieldKeys, widgetLabels, readLayout, saveLayoutField } from './interfacelayout.js';
+import { layoutModes, layoutChoices, layoutFieldKeys, widgetLabels, readLayout, saveLayoutField } from './interfacelayout.js';
 
 export function interfaceSettings(panel, game) {
   const common = group(panel, 'All modes');
@@ -30,6 +31,9 @@ export function interfaceSettings(panel, game) {
       'Frozen edges puts Pause / Play at the top center. Traditional restores the mod’s Galaxy Map pause banner and uses its own pause controls in battle.'
     )
   );
+  select(common, 'Overhead battle badges', [
+    ['remastered', 'Remastered · model portraits'], ['classic', 'Original · authored icons']
+  ], viewOptions.unitBadgeStyle, v => setViewOption('unitBadgeStyle', v));
   const badges = check(common, 'Portrait class symbols', viewOptions.portraitBadges, v => {
     setViewOption('portraitBadges', v);
     badgeStyle.disabled = !v;
@@ -76,6 +80,7 @@ export function interfaceSettings(panel, game) {
       controls = {};
     page.classList.add('us-columns');
     const fields = group(page, `${name} interface`),
+      updateHudEditor = hudLayoutSettings(page, mode, game),
       panels = group(page, 'Panels and artwork');
     if (mode === 'galaxy') {
       const scene = group(page, 'Galactic Conquest map');
@@ -141,10 +146,12 @@ export function interfaceSettings(panel, game) {
     function apply() {
       const shared = layout.presentation === 'shared';
       for (const [key, input] of Object.entries(controls)) if (key !== 'presentation') input.disabled = !shared;
+      updateHudEditor();
       library.update();
     }
     const labels = {
       presentation: 'Presentation',
+      composition: 'Deck layout',
       dock: 'Command dock',
       radar: 'Minimap position',
       strip: 'Selection and production',
@@ -155,12 +162,15 @@ export function interfaceSettings(panel, game) {
       priority: 'Command priority'
     };
     for (const key of layoutFieldKeys(mode)) {
-      const parent = ['presentation', 'dock', 'radar', 'strip', 'spacing'].includes(key) ? fields : panels;
-      controls[key] = select(parent, labels[key], layoutFields[key], layout[key], value => {
+      const parent = ['presentation', 'composition', 'dock', 'radar', 'strip', 'spacing'].includes(key) ? fields : panels;
+      controls[key] = select(parent, labels[key], layoutChoices(mode, key), layout[key], value => {
         layout[key] = value;
         saveLayoutField(mode, key, value);
         const deck = (game.ui?.bar || game.ui)?.commandDeck;
-        if (deck?.mode === mode) deck.apply(layout);
+        if (deck?.mode === mode) {
+          deck.apply(layout);
+          deck.bar.nativeHudLayout?.refresh();
+        }
         apply();
       });
       controls[key].dataset.layoutField = key;
@@ -171,8 +181,9 @@ export function interfaceSettings(panel, game) {
       () => {
         library.reset();
         for (const [key, input] of Object.entries(controls)) {
-          if (input.value === layoutFields[key][0][0]) continue;
-          input.value = layoutFields[key][0][0];
+          const defaultValue = layoutChoices(mode, key)[0][0];
+          if (input.value === defaultValue) continue;
+          input.value = defaultValue;
           input.dispatchEvent(new Event('change', { bubbles: true }));
         }
       },

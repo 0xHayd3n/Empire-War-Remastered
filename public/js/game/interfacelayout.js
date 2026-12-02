@@ -5,7 +5,7 @@ const panelPositions = [
   ['dock', 'Command dock'],
   ['strip', 'Selection strip']
 ];
-export const layoutFields = {
+const layoutFields = {
   presentation: [
     ['original', 'Mod interface'],
     ['shared', 'Universal command deck']
@@ -38,6 +38,14 @@ export const layoutFields = {
   heroes: panelPositions,
   activity: panelPositions,
   reserves: panelPositions,
+  composition: [
+    ['stacked', 'Compact deck'],
+    ['battleline', 'Battle line · tactical map']
+  ],
+  battleTools: [
+    ['dock', 'Command dock'],
+    ['original', 'Original position']
+  ],
   priority: [
     ['map', 'Map controls first'],
     ['mod', 'Mod commands first']
@@ -46,32 +54,45 @@ export const layoutFields = {
 export const widgetLabels = mode => ({
   heroes: 'Hero portraits',
   activity: mode === 'land' ? 'Research and weather' : 'Research sidebar',
-  reserves: 'Reinforcement tray'
+  reserves: 'Reinforcement tray',
+  battleTools: 'Battle tools'
 });
 export function layoutFieldKeys(mode) {
-  return Object.keys(layoutFields).filter(key => (mode === 'galaxy' ? !['activity', 'reserves'].includes(key) : key !== 'priority'));
+  return Object.keys(layoutFields).filter(key =>
+    mode === 'galaxy' ? !['activity', 'reserves', 'battleTools', 'composition'].includes(key) : key !== 'priority'
+  );
 }
+const tacticalFields = {
+  dock: [['bottom', 'Bottom dock'], ...layoutFields.dock],
+  radar: [['dock', 'Bottom left dock'], ...layoutFields.radar],
+  strip: [['adjacent', 'Beside the minimap'], ...layoutFields.strip],
+  heroes: [panelPositions[1], panelPositions[0], panelPositions[2]],
+  activity: [panelPositions[1], panelPositions[0], panelPositions[2]],
+  reserves: [panelPositions[1], panelPositions[0], panelPositions[2]]
+};
+export const layoutChoices = (mode, key) => (mode === 'galaxy' ? null : tacticalFields[key]) ?? layoutFields[key];
 export const layoutKey = mode => `swr-ui-layout-v1-${mode}`;
-const defaultValue = key => layoutFields[key][0][0];
+const defaultValue = (mode, key) => layoutChoices(mode, key)[0][0];
 export function readLayout(mode, storage) {
   const keys = layoutFieldKeys(mode),
-    result = Object.fromEntries(keys.map(key => [key, defaultValue(key)]));
+    result = Object.fromEntries(keys.map(key => [key, defaultValue(mode, key)]));
   try {
     const saved = JSON.parse((storage ?? localStorage).getItem(layoutKey(mode)));
-    for (const key of keys) if (layoutFields[key].some(([value]) => value === saved?.[key])) result[key] = saved[key];
+    for (const key of keys) if (layoutChoices(mode, key).some(([value]) => value === saved?.[key])) result[key] = saved[key];
   } catch {
     /* A blocked or old store uses the authored interface. */
   }
   return result;
 }
 export function saveLayoutField(mode, key, value, storage) {
-  if (!Object.hasOwn(layoutModes, mode) || !layoutFieldKeys(mode).includes(key) || !layoutFields[key].some(([v]) => v === value)) return;
+  if (!Object.hasOwn(layoutModes, mode) || !layoutFieldKeys(mode).includes(key) || !layoutChoices(mode, key).some(([v]) => v === value))
+    return;
   try {
     storage ??= localStorage;
     const saved = readLayout(mode, storage);
     saved[key] = value;
     // Keep patches sparse: editing Space's dock must not export unedited defaults.
-    const entries = Object.entries(saved).filter(([k, v]) => defaultValue(k) !== v);
+    const entries = Object.entries(saved).filter(([k, v]) => defaultValue(mode, k) !== v);
     if (entries.length) storage.setItem(layoutKey(mode), JSON.stringify(Object.fromEntries(entries)));
     else storage.removeItem(layoutKey(mode));
   } catch {

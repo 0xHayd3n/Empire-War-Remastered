@@ -47,6 +47,9 @@
 //    absent, stale or unreachable index leaves the mounted icon intact. Gameplay
 //    defaults to `bakeMissing: false`; offline capture and optional live rendering
 //    may bake a miss. `library: 'off'` disables lookups for the capture pass.
+//  - Stills this machine prepared earlier (surface-portrait-prep.js) arrive through
+//    `adoptStills(map)`: they join the same captured-still map under the same model key,
+//    so a prepared still is shown at once and never baked a second time.
 //  - The game's renderer and the global `lighting` uniforms are never touched:
 //    each material is an isolated copy (previewmaterial.js) whose shadow lookups
 //    point at that context's own empty depth map. A bake writes nothing to the
@@ -347,6 +350,21 @@ export class SurfacePortraits {
     if (!url) return false;
     for (const rec of this.records.values()) if (rec.url === url) return true;
     return false;
+  }
+
+  // Stills that were prepared earlier on this machine (surface-portrait-prep.js).
+  // They are held exactly like a captured library answer - keyed by model key, and
+  // `bind` shows one at once and never bakes it again - but they belong to the
+  // caller, so no eviction here revokes them and `dispose()` leaves them alone.
+  adoptStills(stills) {
+    let added = 0;
+    for (const [key, url] of Object.entries(stills && typeof stills === 'object' ? stills : {}))
+      if (key && url && this.stills.get(key) !== url) {
+        this.stills.set(key, url);
+        added++;
+      }
+    if (added) this.applyStills();
+    return added;
   }
 
   publish(key, url) {

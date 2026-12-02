@@ -37,6 +37,26 @@ export function columnTargets(section, members) {
 // Short visibility-graph detour around nearby friendly bodies. Terrain remains
 // the authority at every edge. The graph is capped by the caller's obstacle
 // budget and never changes another unit's orders or collision geometry.
+// Keep a little space during a squad's moving turns. This is not an
+// obstacle in the pathfinder; each member keeps following its own slot.
+export function infantryStride(u, startX, startY, dx, dy) {
+  const a = dx * dx + dy * dy;
+  if (a === 0) return 1;
+  let fraction = 1;
+  for (const o of u.squad.members) {
+    if (o === u || o.dead || o.inside || !o.foot) continue;
+    const x = startX - o.x, y = startY - o.y;
+    const r = (u.hitRadius + o.hitRadius) * 0.6;
+    const b = x * dx + y * dy;
+    if (b >= 0 || Math.abs(x) > r + Math.abs(dx) || Math.abs(y) > r + Math.abs(dy)) continue;
+    const c = x * x + y * y - r * r;
+    if (c <= 0) continue; // Already overlapping: leave the existing avoidance in charge.
+    const disc = b * b - a * c;
+    if (disc > 0) fraction = Math.min(fraction, c / (-b + Math.sqrt(disc)));
+  }
+  return fraction;
+}
+
 export function crowdDetour(from, goal, bodies, clear) {
   function free(a, b) {
     const dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;

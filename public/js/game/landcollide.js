@@ -1517,6 +1517,36 @@ function decide(W, c, bodies, T) {
   } else classifyMS(W, c, bodies, T);
 }
 
+// Keep the verified vehicle lane intact. Foot units yield locally without
+// changing their company route or introducing a hard vehicle stop.
+export function yieldToVehicleLanes(W, dt) {
+  const vehicles = W.units.filter(u => !u.dead && !u.inside && u.vehicleLane && u.vehicleLane.goal === u.path.at(-1));
+  if (!vehicles.length) return;
+  for (const u of W.units) {
+    if (!u.foot || u.dead || u.inside || u.flight || u.rope || u.rooted || u.direct || u.remote || u.pilot ||
+        u.scriptHidden || u.scriptZ !== undefined || u.stunUntil > W.time || !u.path.length) continue;
+    let closest, slack = 0;
+    for (const v of vehicles) {
+      if (!W.ally(u.side, v.side)) continue;
+      const miss = u.hitRadius + v.hitRadius - Math.hypot(u.x - v.x, u.y - v.y);
+      if (miss > slack) { slack = miss; closest = v; }
+    }
+    if (!closest) continue;
+    const v = closest, d = Math.hypot(u.x - v.x, u.y - v.y);
+    const heading = d > 1e-5 ? Math.atan2(u.y - v.y, u.x - v.x) : v.heading + Math.PI / 2;
+    const step = Math.min(slack, u.speed * dt * 2);
+    for (const turn of [0, Math.PI / 4, -Math.PI / 4]) {
+      const x = u.x + Math.cos(heading + turn) * step, y = u.y + Math.sin(heading + turn) * step;
+      if (!W.clear(u.x, u.y, x, y, u.need)) continue;
+      u.x = x;
+      u.y = y;
+      u.z = W.groundZ(x, y) + u.lift + u.hoverZ;
+      u.holder.position.set(x, y, u.z);
+      break;
+    }
+  }
+}
+
 export function tickCollisions(W) {
   readConstants();
   const T = db.constants.num('MovingVsMovingLookAheadTime', 1.5),

@@ -1,13 +1,13 @@
 // Bake the approved vector silhouettes, not external or mounted game art. Requires
-// playwright-core + Chrome, and Python with numpy, scipy and Pillow. Run from repo root.
-const { chromium } = require('playwright-core');
+// playwright-core + Brave, and Python with numpy, scipy and Pillow. Run from repo root.
+const { launchBrave } = require('./brave-browser.cjs');
 const { spawnSync } = require('node:child_process');
 const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 (async () => {
   const { pictures } = await import('../public/js/game/rolepictograms.js');
   const keys = Object.keys(pictures).sort(), tile = 256, cols = 8;
-  const browser = await chromium.launch({channel:'chrome'});
+  const browser = await launchBrave();
   try {
     const page = await browser.newPage();
     const encoded = await page.evaluate(({pictures,keys,tile,cols})=>{

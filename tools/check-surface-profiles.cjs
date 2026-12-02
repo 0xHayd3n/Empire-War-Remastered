@@ -2,7 +2,7 @@
 // surface definitions against that mount's own map list, then build, render and dispose one real
 // surface field. Counts only: no private XML, artwork or saved games leave the browser.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:8590/',
   pause = ms => new Promise(done => setTimeout(done, ms)),
@@ -251,7 +251,7 @@ const battlefield = async (body, want) => {
 };
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(240000);

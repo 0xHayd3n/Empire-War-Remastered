@@ -1,6 +1,6 @@
 // A disposable mounted Kuat Instant Battle. No installed files or personal drafts are modified.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 (async () => {
@@ -8,7 +8,7 @@ const { useCheckout } = require('./use-checkout-universal.cjs');
     move = process.argv.includes('--move'), missing = process.argv.includes('--missing-art');
   const id = stock ? 'stock' : '1976399102';
   const map = stock ? '_MP_SPACE_KUAT.TED' : '_MOD_SPACE_KUAT_OCEANFOREST_01_LOW_SHIPYARD_RING_AN.ted';
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(25000);
@@ -93,13 +93,47 @@ const { useCheckout } = require('./use-checkout-universal.cjs');
         const g = c.getContext('2d'); g.drawImage(image, 0, 0);
         return g.getImageData(0, 0, c.width, c.height).data.some((n,i) => i % 4 === 3 && n > 50);
       }
-      const selection = ui.bar.slots.filter(s => s.item?.unit).map(s => s.el.querySelector('.ic'));
+      const { portraitClass } = await import('/js/game/portraitclass.js');
+      const { SpaceOverview } = await import('/js/game/space-command-view.js');
+      const slots = ui.bar.slots.filter(s => s.item?.unit);
+      const selection = slots.map(s => s.el.querySelector('.ic'));
+      const badges = slots.filter(s => portraitClass(s.item.unit.type)).map(s => {
+        const icon = s.el.querySelector('.ic');
+        const stamp = icon.querySelector('.portrait-insignia');
+        const box = stamp?.getBoundingClientRect();
+        return icon.dataset.portraitClass === portraitClass(s.item.unit.type) && box?.width > 0 && box?.height > 0 &&
+          getComputedStyle(stamp).backgroundImage.startsWith('url(');
+      });
+      const wings = fleet.filter(s => s.isSquad && s.fighters.length);
+      const squad = wings.find(s => s._iconFrame === ui.overlayFrame) || wings[0];
+      if (!squad) throw Error('Expected a visible friendly squadron');
+      // Reproduce a visible squadron that has flown away from its old idle cell.
+      const old = { mode:squad.mode, about:squad.about, direct:squad.direct };
+      const centre = ui.boxCentre(squad, {});
+      Object.assign(v.rig, { x:centre.x, y:centre.y, shake:0 });
+      v.rig.apply(0);
+      Object.assign(squad, { mode:'idle', about:{ x:centre.x + 700, y:centre.y - 500, cell:true }, direct:null });
+      ui.drawOverlay(v.ctx);
+      const expected = v.project(centre.x, centre.y, centre.z, {});
+      const trackError = Math.hypot(squad._iconX - expected.x, squad._iconY - (expected.y - .048 * v.height));
+      const tracked = squad._iconFrame === ui.overlayFrame;
+      Object.assign(squad, old);
+      const overview = Object.create(SpaceOverview.prototype);
+      Object.assign(overview, { active:true, groups:new Map() });
+      const testCanvas = document.createElement('canvas');
+      testCanvas.width = testCanvas.height = 60;
+      const ctx = testCanvas.getContext('2d');
+      let overviewBadge = 0;
+      const draw = ctx.drawImage.bind(ctx);
+      ctx.drawImage = (...args) => { overviewBadge++; draw(...args); };
+      overview.paint(ctx, fleet.find(s => portraitClass(s.type)), 30, 30, false, false);
       const heroes = [...document.querySelectorAll('.heroslot .face')];
       const radar = ui.radar.iconCanvas;
       const receipt = {
         edition: (await import('/js/edition.js')).edition(), mounted: (await (await import('/js/content.js')).loadContent()).mods.map(x => x.workshop),
         map: game.setup.mapFile, mode: game.setup.type, fiber: v.renderer.isFiberRenderer === true, mirror: !!game.mirror,
         armies:game.setup.instant.armies, fleet: fleet.length, selection: await Promise.all(selection.map(art)), heroes: await Promise.all(heroes.map(art)),
+        badges, trackError, tracked, overviewBadge,
         markers: fleet.filter(e => e._iconFrame === ui.overlayFrame && e._iconSize > 0).length,
         radar: radar.getContext('2d').getImageData(0,0,radar.width,radar.height).data.some((n,i)=>i % 4 === 3 && n > 50),
         retreat: !!game.retreat
@@ -107,6 +141,7 @@ const { useCheckout } = require('./use-checkout-universal.cjs');
       window.fleetCheck = { fleet, x, y };
       return receipt;
     }, missing);
+    if (process.env.KUAT_SHOT) await page.screenshot({ path:process.env.KUAT_SHOT });
     const { armies: mountedArmies, ...hudReport } = hud;
     console.log('HUD:', { ...hudReport, armySizes: mountedArmies.map(a => a.length) });
     assert.equal(hud.retreat, false, 'Instant Battle does not have campaign fleet retreat');
@@ -119,6 +154,9 @@ const { useCheckout } = require('./use-checkout-universal.cjs');
     assert(hud.selection.length && hud.selection.every(Boolean), 'Selected units must have actual portrait pixels');
     assert(hud.heroes.length && hud.heroes.every(Boolean), 'Hero slots must have actual portrait pixels');
     assert(hud.markers > 0 && hud.radar, 'Ship markers and minimap contacts must draw');
+    assert(hud.badges.length && hud.badges.every(Boolean), 'Paint the correct mounted class next to each known portrait');
+    assert(hud.tracked && hud.trackError < 2, 'The drawn squadron icon follows the live fighter group, not its idle cell');
+    assert.equal(hud.overviewBadge, 1, 'Overview markers paint the same class stamp');
     if (!move) { assert.deepEqual(errors, []); return; }
     const orders = await f.evaluate(() => {
       const { fleet, x, y } = window.fleetCheck;

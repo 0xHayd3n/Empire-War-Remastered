@@ -1,11 +1,11 @@
 // Use a mounted AT-ST, its skinned materials and the live land pass. Freeze the unit, sun,
 // sky and camera. With diffuse ground bounce off, ONLY a specular ground receiver can
 // carry a change of the ground swatch onto the model. No private assets are exported.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 (async () => {
   const gl = process.env.LOOK_BACKEND === 'webgl',
-    b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+    b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 900, height: 540 } }),
       bad = [];

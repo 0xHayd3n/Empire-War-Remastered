@@ -1,13 +1,13 @@
 // Mounted Kuat skirmish: verify occupied production slots contain actual pixels.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 (async () => {
   const stock = process.argv.includes('--stock'), missing = process.argv.includes('--missing-art'), native = process.argv.includes('--native');
   const id = stock ? 'stock' : '1976399102';
   const map = stock ? '_MP_SPACE_KUAT.TED' : '_MOD_SPACE_KUAT_OCEANFOREST_01_LOW_SHIPYARD_RING_AN.ted';
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
     const errors = [];

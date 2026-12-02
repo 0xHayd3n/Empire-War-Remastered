@@ -1,8 +1,8 @@
 // Enter through mounted Universal. Use the real damage and death paths with stock assets.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1024, height: 700 }, reducedMotion: 'reduce' }),
       errors = [];

@@ -1,11 +1,11 @@
 // Seed the *visible* roster first, then verify the same planet in a brand-new
 // campaign window. PNGs remain in the private local library, never the checkout.
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright-core');
+const { launchBrave }=require('./brave-browser.cjs');
 (async()=>{
  const base=process.env.BASE_URL || 'http://127.0.0.1:8590/',mod=process.argv.includes('--coruscant');
  const {surfaceStillStore}=await import('./surface-still-store.mjs'),{stillKey}=await import('../public/js/game/surface-still-key.js');
- const store=surfaceStillStore(), b=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+ const store=surfaceStillStore(), b=await launchBrave({args:['--enable-unsafe-swiftshader']});
  async function visit(read){const page=await b.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
  try{
   await page.goto(base);const ui=page.frameLocator('#game');const live=()=>page.frames().find(f=>f.parentFrame()===page.mainFrame());

@@ -36,7 +36,7 @@ async function server() {
 }
 
 async function check() {
-  const { chromium } = require('playwright-core');
+  const { launchBrave } = require('./brave-browser.cjs');
   const { buildPack } = await import('./universal-library.mjs');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eaw-exchange-')),
     steam = path.join(tmp, 'steam'),
@@ -138,7 +138,7 @@ async function check() {
     assert(catalog.mods.every(m => !m.nativeId && !m.baseId));
     assert(!JSON.stringify(catalog).includes(JSON.stringify(tmp).slice(1, -1)));
     assert.equal(catalog.mods.find(m => m.id === ids[0]).ready, true, JSON.stringify(catalog.mods.find(m => m.id === ids[0])));
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const ctx = await browser.newContext({ viewport: { width: 1360, height: 850 }, serviceWorkers: 'block' }),
       page = await ctx.newPage();
     page.setDefaultTimeout(9000);

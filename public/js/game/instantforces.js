@@ -45,6 +45,29 @@ export function instantForces(catalog, current, native) {
   };
 }
 
+// A localized display name isn't a unique company identity. Only expand
+// ambiguous names, using the donor's authored variant identifier.
+export function companyOptions(roster) {
+  const first = 'Default companies';
+  const normalized = label => label.trim().toLowerCase();
+  const counts = new Map([[normalized(first), 1]]);
+  for (const { label } of roster) {
+    const key = normalized(label);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const rows = [[first, '']];
+  const used = new Set([normalized(first)]);
+  for (const { label, name, sourceUnit } of roster) {
+    const id = sourceUnit || name;
+    const title = counts.get(normalized(label)) > 1 ? `${label} — ${id.replace(/_+/g, ' ')}` : label;
+    let unique = title;
+    for (let i = 2; used.has(normalized(unique)); i++) unique = `${title} (${i})`;
+    used.add(normalized(unique));
+    rows.push([unique, name]);
+  }
+  return rows;
+}
+
 // Moving a battle between local origins sends quantities rather than thousands of repeated names.
 export function packArmy(army) {
   const runs = [];

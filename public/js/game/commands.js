@@ -228,9 +228,11 @@ export function execute(world, player, cmd) {
     }
     case 'withdraw':
       return world.retreat?.requestPartial(player, ids(own())) ? { ok: true } : { why: 'Cannot withdraw that group' };
-    case 'retreat':
-      world.retreat?.request(player);
-      return {};
+    case 'retreat': {
+      const retreat = world.retreat;
+      const code = retreat?.request(player);
+      return code ? { why: retreat.refusalText(code) } : {};
+    }
     case 'left':
       player.left = true;
       return {};

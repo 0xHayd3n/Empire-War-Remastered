@@ -356,7 +356,10 @@ export async function advancedOptions(st, matchOnly = false, offerCoop = false) 
   const popText = () => dlg.setText('IDC_POP_CAP_VALUE', st.popCap ? st.popCap.toLocaleString() : T('TEXT_DEFAULT', 'Default'));
   const like = dlg.def.controls.find(c => c.id === 'IDC_ALLOW_HEROES');
   const fog = dlg.ctl('IDC_ALLOW_HEROES').cloneNode(true);
+  // Reuse the appearance, not the disabled state of the stock control.
   fog.classList.remove('off', 'on');
+  fog.removeAttribute('aria-disabled');
+  delete fog.dataset.id;
   fog.style.left = like.x + 300 + 'px';
   fog.style.width = '220px';
   fog.lastChild.textContent = 'Fog of War';

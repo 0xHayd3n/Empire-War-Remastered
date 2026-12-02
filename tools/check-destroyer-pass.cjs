@@ -1,5 +1,5 @@
 // Mounted player-facing check. Outputs stay in TEMP; the optional private reference input is never a game asset.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path'),
@@ -8,7 +8,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl', edges=process.env.LOOK_EDGES===
   out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), 'destroyer-pass'), gl ? 'webgl' : 'webgpu');
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       bad = [];

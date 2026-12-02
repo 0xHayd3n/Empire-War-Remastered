@@ -107,6 +107,10 @@ export class FleetStances {
     }
     const active = new Set(units.map(stanceOf));
     const status = active.size === 1 ? [...active][0] : 'Mixed orders';
+    for (const button of this.buttons) {
+      const pressed = String(button.textContent === status);
+      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
+    }
     const text = `Active: ${status}${this.buttons[1].disabled && this.buttons[2].disabled ? ' · Escort and screen need a flagship and eligible ships.' : ''}`;
     if (this.line.textContent !== text) this.line.textContent = text;
   }

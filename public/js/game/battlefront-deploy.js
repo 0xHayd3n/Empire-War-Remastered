@@ -11,7 +11,7 @@ import { fitSpawnDisc, projectDisc, DISC_EDGE } from './deploy-disc.js';
 export const bfPanel = `<div class="bf-screen" role="region" aria-label="Deployment">
   <div class="sh-cards" role="group" aria-label="Choose a unit"></div>
   <div class="bf-model" role="img"></div>
-  <div class="bf-spawn"><div class="bf-count"></div><button type="button" class="sh-go bf-go">Spawn</button><div class="sh-status" role="status"></div></div>
+  <div class="bf-spawn"><div class="bf-count"></div><button type="button" class="sh-go bf-go">Spawn</button><button type="button" class="sh-ai bf-go bf-ai" hidden>Send In as AI</button><div class="sh-status" role="status"></div></div>
   <div class="bf-objective"></div>
   <div class="bf-map"><svg aria-hidden="true" class="bf-north" viewBox="0 0 28 24"><path fill="#fff" d="M14 0 27 22 18 17 14 24 10 17 1 22Z"/><path fill="#aeb0b1" d="M14 0v24l4-7 9 5Z"/></svg><canvas class="sh-map" width="520" height="520" tabindex="0" aria-label="Battle map. Click a friendly unit to spectate. Click a friendly post or use the arrow keys to select a spawn point."></canvas></div>
   <button class="bf-post" type="button" aria-label="Cycle spawn point"><i aria-hidden="true"></i><span>Command Post</span></button>

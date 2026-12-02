@@ -44,9 +44,12 @@ export async function prepareDetachments(setup, { restoring = !!setup.restore } 
   labels = [...next.text.keys()];
   installed = key;
 }
-const launchMedia = ['SFXEvent_Fire'];
+const unitMedia = [
+  'SFXEvent_Fire', 'SFXEvent_Select', 'SFXEvent_Move', 'SFXEvent_Attack', 'SFXEvent_Die',
+  'SFXEvent_Engine_Idle_Loop', 'SFXEvent_Engine_Moving_Loop'
+];
 const shotMedia = [
-  ...launchMedia, 'Land_Model_Name', 'Space_Model_Name', 'Projectile_Custom_Render', 'Projectile_Length', 'Projectile_Width',
+  'SFXEvent_Fire', 'Land_Model_Name', 'Space_Model_Name', 'Projectile_Custom_Render', 'Projectile_Length', 'Projectile_Width',
   'Projectile_Texture_Slot', 'Projectile_Laser_Color', 'Projectile_Object_Creation_Particle', 'Projectile_Object_Detonation_Particle',
   'Projectile_Ground_Detonation_Particle', 'Projectile_Lifetime_Detonation_Particle', 'Projectile_SFXEvent_Detonate',
   'Projectile_SFXEvent_Detonate_Reduced_By_Armor'
@@ -100,7 +103,7 @@ function install(k, next, instant, localMedia) {
     }
     if (localMedia) {
       const original = db[bucket].get(name.toUpperCase());
-      for (const field of /^Projectile$/i.test(def.tag) ? shotMedia : launchMedia)
+      for (const field of /^Projectile$/i.test(def.tag) ? shotMedia : unitMedia)
         if (original?.has(field)) set(t, field, original.str(field));
     }
     t.sourceUnit = name;
@@ -122,6 +125,12 @@ function install(k, next, instant, localMedia) {
       );
     } else t = next.types.get(productName(k, r).toUpperCase());
     t.sourceUnit = r.name;
+    if (domain === 'land' && localMedia) {
+      // This is an alias for a unit from the active pack. Its original landing
+      // transport and animations already belong to this VFS and can be shared.
+      const transport = db.types.get(r.name.toUpperCase())?.list('Company_Transport_Unit')[0];
+      if (transport && db.type(transport)) set(t, 'Company_Transport_Unit', transport);
+    }
     setDonorPortraitClass(t, r.portraitClass);
     set(t, 'Affiliation', side);
     set(t, 'Tactical_Build_Cost_Multiplayer', productCost(r));

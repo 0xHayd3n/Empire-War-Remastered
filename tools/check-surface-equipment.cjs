@@ -1,8 +1,8 @@
 // The renderer must draw the mounted member's own equipment, not just a posed pair of hands.
 const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
-const {chromium}=require('playwright-core'),{mounted}=require('./check-portrait-waist-studio.cjs');
+const { launchBrave }=require('./brave-browser.cjs'),{mounted}=require('./check-portrait-waist-studio.cjs');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+ const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});
  try{const page=await browser.newPage();await page.goto('http://127.0.0.1:8590/');
  for(const id of process.argv.slice(2).length?process.argv.slice(2):['1976399102','1125571106','3387971722']){
  const frame=await mounted(page,id);

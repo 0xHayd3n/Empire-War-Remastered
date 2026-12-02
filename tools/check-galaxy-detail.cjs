@@ -1,8 +1,8 @@
 // Exercise the normal mounted Galactic Conquest draw, including its clipped scene layers.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome' });
+  const b = await launchBrave();
   try {
     const p = await b.newPage(),
       f = p.frameLocator('#game'),

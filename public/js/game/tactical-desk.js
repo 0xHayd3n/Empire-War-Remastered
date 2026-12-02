@@ -1,4 +1,5 @@
 import { readiness } from './group-abilities.js';
+import { mountQuickTools } from './battleline-quick-tools.js';
 import { knownObjectives, jumpToObjective } from './tactical-map-layers.js';
 
 export const movePoint = o => !!o && (o.kind === 'move' || o.kind === 'attackmove') && Number.isFinite(o.x) && Number.isFinite(o.y);
@@ -74,6 +75,7 @@ export class TacticalDesk {
     const body = tag('div', '', this.node);
     this.body = body;
     const label = tag('label', 'Narrow selection ', body);
+    this.roleLabel = label;
     this.role = tag('select', '', label);
     this.role.setAttribute('aria-label', 'Selection filter');
     const filter = button(
@@ -118,6 +120,7 @@ export class TacticalDesk {
       this.showRange.type = 'checkbox';
       range.append(' Weapon range overlay');
       const pace = tag('label', 'Next move at ', body);
+      this.paceLabel = pace;
       this.pace = tag('select', '', pace);
       this.pace.setAttribute('aria-label', 'Formation pace');
       for (const [i, key] of paceOptions.entries())
@@ -126,6 +129,7 @@ export class TacticalDesk {
       tag('summary', 'Edit queued waypoints', this.route);
       this.routeList = tag('ol', '', this.route);
       const watches = tag('details', '', body);
+      this.watches = watches;
       tag('summary', 'Ability watchlist', watches);
       this.abilityPick = tag('select', '', watches);
       this.abilityPick.setAttribute('aria-label', 'Ability to watch');
@@ -141,6 +145,8 @@ export class TacticalDesk {
     }
     this.layers = { objectives: true, orders: false, contacts: false, zones: false };
     const map = tag('details', '', body);
+    this.mapLayers = map;
+    this.layerToggles = [];
     tag('summary', 'Minimap layers', map);
     for (const [key, label] of [
       ['objectives', 'Objectives'],
@@ -153,6 +159,7 @@ export class TacticalDesk {
         b = tag('input', '', line);
       b.type = 'checkbox';
       b.checked = this.layers[key];
+      this.layerToggles.push({ key: `layer-${key}`, label, toggle: b });
       line.append(' ' + label);
       b.onchange = () => {
         this.layers[key] = b.checked;
@@ -166,6 +173,39 @@ export class TacticalDesk {
       if (e.key !== 'Escape') e.stopPropagation();
     };
   }
+  setQuickRail(rail, map, utility, corner, waypointHost = utility) {
+    if ((rail === this.quickRail && waypointHost === this.waypointHost) || (!rail && !this.quickRail)) return;
+    this.waypointHost = waypointHost;
+    this.quick?.restore();
+    this.quick = null;
+    this.quickRail = rail;
+    if (!rail) {
+      this.node.removeAttribute('data-quick-mounted');
+      return;
+    }
+    const entries = [
+      {
+        key: 'camera',
+        label: 'Battle camera',
+        dest: corner,
+        flyout: corner,
+        nodes: [this.camera],
+        action: {
+          label: 'Cinematic view',
+          run: () => {
+            if (this.live()) this.ui.game.cine?.toggle();
+          }
+        }
+      },
+      ...this.layerToggles.map(entry => ({ ...entry, dest: map })),
+      { key: 'objectives', label: 'Jump to objective', nodes: [this.objectiveList], dest: map, flyout: map }
+    ];
+    if (this.land) entries.push({ key: 'foliage', label: 'Clear foliage in front of selection', toggle: this.canopy, dest: map });
+    else entries.push({ key: 'waypoints', label: 'Edit queued waypoints', nodes: [this.routeList], dest: waypointHost });
+    this.node.setAttribute('data-quick-mounted', '');
+    this.quick = mountQuickTools(rail, entries, () => this.update());
+    this.update();
+  }
   rig() {
     return this.land ? this.ui.game.view : this.ui.r.rig;
   }
@@ -175,9 +215,17 @@ export class TacticalDesk {
   units() {
     return this.ui.selection.filter(u => !u.dead && !u.isPad && this.own(u));
   }
-  live() {
+  live(preview = false) {
     const g = this.ui.game;
-    return !g.controlsLocked && !g.over && !g.menus?.open && !g.cine?.on && !this.ui.direct && !this.ui.track?.on && !this.ui.placing;
+    return (
+      !g.controlsLocked &&
+      !g.over &&
+      (preview || !g.menus?.open) &&
+      !g.cine?.on &&
+      !this.ui.direct &&
+      !this.ui.track?.on &&
+      !this.ui.placing
+    );
   }
   paceValue() {
     return this.pace?.value || 'default';
@@ -217,17 +265,23 @@ export class TacticalDesk {
     this.pins.push(pin);
   }
   update() {
-    this.node.hidden = !this.live();
-    if (!this.land)
+    this.node.hidden = !this.live(!!this.ui.bar?.nativeHudLayout?.editing);
+    this.quick?.show(this.live());
+    if (!this.land && !this.quick)
       for (const p of this.pins) {
         const r = this.own(p.unit) ? readiness(p.unit, p.kind, this.ui.world.time) : null;
         stable(p.state, `${nice(p.unit)} · ${p.label}: ${r || 'unavailable'} `);
         if (r === 'ready' && p.previous === 'cooling' && this.live()) this.ui.game.message(`${nice(p.unit)} · ${p.label} ready`);
         p.previous = r;
       }
-    if (!this.node.open || this.node.hidden) return;
-    const units = this.units(),
-      roles = [...new Set(units.flatMap(u => filterRoles(u)))].sort();
+    if (this.node.hidden || (this.quick ? !this.quick.isOpen() : !this.node.open)) return;
+    const units = this.units();
+    if (!this.quick) this.updateSelectionTools(units);
+    this.updateObjectives();
+    if (!this.land) this.updateSpaceTools(units);
+  }
+  updateSelectionTools(units) {
+    const roles = [...new Set(units.flatMap(u => filterRoles(u)))].sort();
     const key = roles.join('|');
     if (key !== this.rolesKey) {
       this.rolesKey = key;
@@ -245,9 +299,13 @@ export class TacticalDesk {
         ? `Move: ${valid} eligible · ${units.length - valid} skipped${host ? ` · Board: ${boardable} eligible · ${units.length - boardable} skipped` : ''}`
         : 'Select your own units to preview a move.'
     );
-    this.updateObjectives();
-    if (this.land) return;
+  }
+  updateSpaceTools(units) {
     const user = units.length === 1 ? units[0] : null;
+    if (!this.quick) this.updateWatchlist(user);
+    if (this.quick ? this.quick.isOpen('waypoints') : this.route.open) this.updateWaypoints(user);
+  }
+  updateWatchlist(user) {
     const picks = user?.abilities || [];
     const id = `${user?.id ?? '-'}:${picks.map(s => s.def.kind).join('|')}`;
     if (id !== this.watchId) {
@@ -255,24 +313,33 @@ export class TacticalDesk {
       this.abilityPick.replaceChildren(...picks.map(s => new Option(s.def.label, s.def.kind)));
     }
     this.abilityPin.disabled = !picks.length || this.pins.length >= 6;
-    if (this.route.open) {
-      const q = user?.queue || [],
-        sig = `${user?.id}:${q.map(o => [o.kind, o.x, o.y].join(':')).join('|')}`;
-      if (sig !== this.routeKey) {
-        this.routeKey = sig;
-        this.routeList.replaceChildren();
-        q.slice(0, 12).forEach((o, i) => {
-          if (!movePoint(o)) return;
-          const l = tag('li', `Waypoint ${i + 1} `, this.routeList);
-          button('Relocate', () => this.waypointEdit(user, o, i, false), l);
-          button('Remove', () => this.waypointEdit(user, o, i, true), l);
-        });
-        if (!this.routeList.childElementCount) tag('li', 'Select one moving unit with queued waypoints.', this.routeList);
-      }
+  }
+  updateWaypoints(user) {
+    const q = user?.queue || [],
+      sig = `${user?.id}:${q.map(o => [o.kind, o.x, o.y].join(':')).join('|')}`;
+    if (sig === this.routeKey) return;
+    this.routeKey = sig;
+    const active = this.routeList.ownerDocument.activeElement;
+    const row = this.routeList.contains(active) ? active.closest('li') : null;
+    const rowIndex = row ? Array.from(this.routeList.children).indexOf(row) : -1;
+    const actionIndex = row ? Array.from(row.children).indexOf(active) : -1;
+    this.routeList.replaceChildren();
+    q.slice(0, 12).forEach((o, i) => {
+      if (!movePoint(o)) return;
+      const l = tag('li', `Waypoint ${i + 1} `, this.routeList);
+      button('Relocate', () => this.waypointEdit(user, o, i, false), l);
+      button('Remove', () => this.waypointEdit(user, o, i, true), l);
+    });
+    if (!this.routeList.childElementCount) tag('li', 'Select one moving unit with queued waypoints.', this.routeList);
+    if (actionIndex >= 0) {
+      // Keep the same action at the removed row's slot, or the previous row when it was last.
+      const next = this.routeList.children[Math.min(rowIndex, this.routeList.childElementCount - 1)];
+      const fallback = this.quick ? this.routeList.parentElement : this.route.firstElementChild;
+      (next?.children[actionIndex] || fallback).focus();
     }
   }
   updateObjectives() {
-    if (!this.objectives.open) return;
+    if (!(this.quick ? this.quick.isOpen('objectives') : this.objectives.open)) return;
     const known = knownObjectives(this.ui, this.land),
       sig = known.map(p => p.id).join('|');
     if (this.objectiveKey === sig) return;
@@ -311,7 +378,7 @@ export class TacticalDesk {
     if (!known.length) tag('p', 'No known objective locations on this field.', this.objectiveList);
   }
   draw(g, r) {
-    if (!this.showRange?.checked || !this.live()) return;
+    if (this.quick || !this.showRange?.checked || !this.live()) return;
     const [u] = this.units();
     if (!u) return;
     const lead = u.isSquad ? u.fighters[0] : u;

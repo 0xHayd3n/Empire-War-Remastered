@@ -2,6 +2,7 @@
 // them all (on the job threads when the battle has them) and writes the results back. The packing and the
 // kernel are the same with and without job threads, so a battle plays out the same either way.
 import { F, O, MoveScene, moveFighter, flyRow } from './fighterflight.js';
+import { steerFighterPass } from './fighter-pass.js';
 import { MOVE_CAP, MOVE_HEAD, readMoveHead, sharedMoveScene } from './scanjobs.js';
 
 const grown = (array, Type, size) => (array && array.length >= size ? array : new Type(Math.max(size, array ? array.length * 2 : 1024)));
@@ -28,6 +29,15 @@ export class FighterMoves {
     r.turnFactor = turnFactor;
     r.loopAllowed = loopAllowed ? 1 : 0;
     r.leader = leader ? 1 : 0;
+    const w = this.world, s = unit.squad;
+    if (w.battlePhysicsRule >= 7 && !s?.direct && !unit.direct) {
+      const target = s?.target;
+      if (target && !target.dead && !target.isSquad && !target.isFighter && s.aim &&
+          (s.mode === 'combat' || s.mode === 'move' && s.chase && s.goal === s.chase)) {
+        steerFighterPass(w, unit, target, s.aim, r.want, r);
+        r.want = Math.max(r.want, unit.minSpeed * unit.mods.speed * unit.bonus.speed * w.pursuit(unit));
+      } else if (!target && s?.mode === 'idle' && !s.order.target) steerFighterPass(w, unit, null, null, r.want, r);
+    }
     this.fighters.push(unit);
   }
 

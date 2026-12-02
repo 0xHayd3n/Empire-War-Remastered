@@ -1,10 +1,10 @@
 // Mounted-player acceptance: no simulated Settings page or seeded preference.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core'),
+  { launchBrave } = require('./brave-browser.cjs'),
   { join } = require('node:path'),
   { tmpdir } = require('node:os');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome' });
+  const b = await launchBrave();
   try {
     const p = await b.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' });
     p.setDefaultTimeout(18000);

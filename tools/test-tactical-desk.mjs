@@ -2,12 +2,18 @@ import assert from 'node:assert/strict';
 import { canIssueMove, editQueuedMove, filterRoles, paceFractions } from '../public/js/game/tactical-desk.js';
 import { knownObjectives, jumpToObjective } from '../public/js/game/tactical-map-layers.js';
 import { canopyWindowShader } from '../public/js/canopy-view.js';
+import { movePaceAt, movePaceText, stationaryMove } from '../public/js/game/space-move-pace.js';
 
 const native = [0.9, 0.8];
 assert.equal(paceFractions([20, 80], 'default', native), native);
 assert.deepEqual(paceFractions([20, 80], 'slowest', native), [1, 0.25]);
 assert.deepEqual(paceFractions([20, 80], '50%', native), [0.5, 0.125]);
 assert.deepEqual(paceFractions([20, 80], 'free', native), [1, 1]);
+assert.deepEqual([0, 999, 1000, 1999, 2000].map(movePaceAt), ['default', 'default', '75%', '75%', '50%']);
+assert.equal(movePaceText(movePaceAt(1000)), '75% of slowest ship');
+assert.deepEqual(paceFractions([20, 80], movePaceAt(1250), native), [0.75, 0.1875]);
+assert.equal(stationaryMove({ x: 10, y: 10 }, 13, 14), true);
+assert.equal(stationaryMove({ x: 10, y: 10 }, 14, 14), false);
 assert.deepEqual(filterRoles({ isStation: true, sizeClass: 'CAPITAL' }), []);
 assert.deepEqual(filterRoles({ isSquad: true, isBomber: true, healthFrac: 0.4 }), ['Bombers', 'Damaged']);
 assert.equal(canIssueMove({ isMobile: true, members: [{ inside: true }] }, true), false);

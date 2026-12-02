@@ -7,7 +7,7 @@ const { mkdtempSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { imageStats, listen, readBattle, settle, verifyOrbital, waitOrbital } = require('./check-fiber-mod-orbits.cjs');
 
 async function main() {
@@ -43,7 +43,7 @@ async function main() {
   const summary = { route: 'isolated Universal playset server', inventory, cases: selected.map(c => ({ ...c, status: 'NOT RUN' })) };
   const save = () => writeFileSync(join(out, 'report.json'), JSON.stringify(summary, null, 2) + '\n');
   save();
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const row of summary.cases) {
       let server, context, stage = 'preflight';

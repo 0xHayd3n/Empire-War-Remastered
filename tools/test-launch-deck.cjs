@@ -1,8 +1,8 @@
-// Mounted Home only. Fresh Chrome contexts isolate OPFS and localStorage from player data.
+// Mounted Home only. Fresh Brave contexts isolate OPFS and localStorage from player data.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 (async () => {
   const port = Number(process.env.SWR_LAUNCH_DECK_PORT || 8780),
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core');
       server.once('error', reject);
       server.once('exit', code => reject(Error(`Universal exited: ${code}`)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const empty = 'No Galactic Conquest checkpoint yet.', errors = [];
     async function open(width, height, preview, reducedMotion = 'no-preference') {
       const page = await browser.newPage({ viewport: { width, height }, reducedMotion, hasTouch: width < 500 });

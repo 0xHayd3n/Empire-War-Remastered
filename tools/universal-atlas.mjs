@@ -237,9 +237,10 @@ export function atlasStore({ home, library, eras }) {
     const rev = id === 'stock' ? 'stock' : JSON.parse(fs.readFileSync(path.join(home, 'profiles', id + '.json'))).revision;
     // Only the two reviewed selector revisions gained maps. Warm profiles can
     // add rules and campaign eligibility without re-baking planetary art.
+    // -2 renames rows whose authored CAMPAIGN_HEADER text this pack never shipped.
     const schema =
       id === '1125571106' && rev === thrawnRevision
-        ? 'thrawn-custom-opening-1:'
+        ? 'thrawn-custom-opening-2:'
         : id === '1976399102' && rev === fallCustomRevision
           ? 'fall-custom-layouts-1:'
           : 'planet-portraits-2:';

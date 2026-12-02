@@ -1,7 +1,7 @@
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
-import { openDialog, loadDialogs } from './dialogs.js';
+import { openDialog, loadDialogs, trapTab } from './dialogs.js';
 import { toMainMenu, loadSaved } from './transit.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
 import { particleCap, setParticleCap } from '../particles.js';
@@ -12,7 +12,7 @@ import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultipl
 import { inApp } from '../platform.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
-import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
+import { readReplayFile, replayContentWarning, startReplay, REPLAY_EXT } from './replay.js';
 import { replayComparePanel } from './replay-compare.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
@@ -122,6 +122,8 @@ export class Menus {
     this.listening = false;
     this.wasPaused = false;
     this.pauseHeld = false;
+    this.returnFocus = null;
+    this.untrap = null;
     this.ready = loadDialogs()
       .then(d => !!(d && d.dialogs.has('IDD_GAME_OPTIONS_DIALOG')))
       .catch(() => false);
@@ -131,12 +133,31 @@ export class Menus {
     return this.stack.length > 0;
   }
 
+  // The menu owns the keyboard while it is up: focus goes to its first action and comes back to whatever opened it.
+  hold(dlg) {
+    this.untrap?.();
+    this.untrap = dlg.trapTab?.() || (dlg.veil ? trapTab(dlg.veil) : null);
+    dlg.focus?.();
+  }
+
+  restoreFocus() {
+    const origin = this.returnFocus;
+    this.returnFocus = null;
+    if (origin?.isConnected && origin.getClientRects().length) origin.focus({ preventScroll: true });
+  }
+
   async push(id, opts) {
+    const origin = document.activeElement;
     const dlg = await openDialog(id, { ...NATIVE, ...opts });
     if (!dlg) return null;
     const below = this.stack[this.stack.length - 1];
-    if (below) below.veil.style.display = 'none';
+    if (below) {
+      below.veil.style.display = 'none';
+      // The page underneath gets its own action back when this one closes, not always its first one.
+      below.returnFocus = origin;
+    } else if (origin && !this.returnFocus) this.returnFocus = origin;
     this.stack.push(dlg);
+    this.hold(dlg);
     return dlg;
   }
 
@@ -144,24 +165,52 @@ export class Menus {
     const dlg = await openDialog(id, { ...NATIVE, ...opts });
     if (!dlg) return null;
     const old = this.stack.pop();
-    if (old) old.close();
+    this.untrap?.();
+    this.untrap = null;
+    if (old) {
+      dlg.returnFocus = old.returnFocus;
+      old.close();
+    }
     this.stack.push(dlg);
+    this.hold(dlg);
     return dlg;
   }
 
   pop() {
     const dlg = this.stack.pop();
+    this.untrap?.();
+    this.untrap = null;
     if (dlg) dlg.close();
     const below = this.stack[this.stack.length - 1];
     if (below) {
       below.veil.style.display = '';
-      below.focus?.();
-    } else this.releasePause();
+      this.untrap = below.trapTab?.() || (below.veil ? trapTab(below.veil) : null);
+      const back = below.returnFocus;
+      below.returnFocus = null;
+      if (back?.isConnected && below.veil.contains(back)) back.focus({ preventScroll: true });
+      else below.focus?.();
+    } else {
+      this.releasePause();
+      this.restoreFocus();
+    }
   }
 
   closeAll() {
+    this.untrap?.();
+    this.untrap = null;
     while (this.stack.length) this.stack.pop().close();
     this.releasePause();
+    this.restoreFocus();
+  }
+
+  holdPause(wasPaused = this.game.paused) {
+    if (this.pauseHeld) return;
+    const g = this.game;
+    this.wasPaused = wasPaused;
+    this.pauseHeld = true;
+    if (g.pauseGalactic) g.pauseGalactic(true);
+    else if (!g.lock) g.paused = true;
+    g.setUIPause?.('menu', true);
   }
 
   releasePause() {
@@ -173,6 +222,7 @@ export class Menus {
   }
 
   async toggle() {
+    if (this.openingRetreat) return false;
     if (this.open) {
       this.pop();
       return true;
@@ -186,11 +236,7 @@ export class Menus {
       wasPaused = g.paused,
       dlg = await this.push('IDD_GAME_OPTIONS_DIALOG');
     if (!dlg) return false;
-    this.wasPaused = wasPaused;
-    this.pauseHeld = true;
-    if (g.pauseGalactic) g.pauseGalactic(true);
-    else if (!g.lock) g.paused = true;
-    g.setUIPause?.('menu', true);
+    this.holdPause(wasPaused);
     dlg.enable('IDC_SAVE_GAME', !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic));
     const rehost = g.setup.net?.rehost;
     dlg.enable('IDC_LOAD_GAME', !g.setup.net || !!rehost);
@@ -246,13 +292,9 @@ export class Menus {
   }
 
   async playReplay(replay) {
-    const differences = contentDifferences(replay.content, await loadContent());
-    if (!differences.length) {
-      startReplay(replay);
-      return;
-    }
-    const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
-    this.choose(`This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`, () => startReplay(replay));
+    const warning = await replayContentWarning(replay);
+    if (warning) return this.choose(warning, () => startReplay(replay));
+    return startReplay(replay);
   }
 
   async choose(text, yes) {
@@ -590,6 +632,13 @@ export class Menus {
       dlg = await this.push('IDD_SAVE_GAME_DIALOG');
     if (!dlg) return;
     const name = dlg.edit('IDC_SAVE_GAME_NAME_EDIT');
+    // Native edit fields stop propagation so RTS shortcuts cannot run while
+    // typing. Keep the save dialog's own Escape action reachable there.
+    name.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || e.isComposing || this.stack.at(-1) !== dlg) return;
+      e.preventDefault();
+      if (!e.repeat) this.pop();
+    });
     name.value = '';
     name.maxLength = 63;
     let list;
@@ -648,8 +697,10 @@ export class Menus {
       if (s) downloadSave(s);
     });
     await refresh();
-    name.focus();
-    name.select();
+    if (this.stack.at(-1) === dlg) {
+      name.focus();
+      name.select();
+    }
   }
 
   async loadChecked(id, load = loadSaved, accept) {
@@ -732,9 +783,11 @@ export class Menus {
       const below = this.stack.at(-1);
       const { settingsPage } = await import('./universalsettings.js');
       if (!below?.veil.isConnected || this.stack.at(-1) !== below) return;
+      below.returnFocus = document.activeElement;
       const page = settingsPage(this.game, () => this.pop());
       below.veil.style.display = 'none';
       this.stack.push(page);
+      this.hold(page);
       return;
     }
     const def = (await loadDialogs())?.dialogs.get('IDD_IN_GAME_OPTIONS_DIALOG');

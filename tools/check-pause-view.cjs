@@ -1,11 +1,11 @@
 // Launch through the mounted window with the authored HUD and fresh player preferences.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   { join } = require('node:path'),
   { existsSync, readFileSync } = require('node:fs'),
   { tmpdir } = require('node:os');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const mode = process.argv[2] || 'galaxy',
       galaxy = mode === 'galaxy',

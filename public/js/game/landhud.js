@@ -23,6 +23,7 @@ import { CELL } from './terrain.js';
 import { contactSymbol } from './radarcontacts.js';
 import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { Radar } from './radar.js';
+import { chartTerrain, chartPoint, chartView, diamondRadar, radarFractions, radarPlane } from './battleline-map.js';
 import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
 import { PICKS_UNIT, SILENT, bribeCost } from './landabilities.js';
@@ -176,6 +177,7 @@ export class LandUI {
     const w = (this.world = game.world),
       me = (this.me = game.me);
     this.selection = [];
+    this.groups = new Map();
     this.seeAll = false;
     this.hover = null;
     this.armed = null;
@@ -264,6 +266,7 @@ export class LandUI {
     this.view = view;
     const host = {
       land: true,
+      portraitPrep: game.portraitPrep,
       world: view,
       human: this.player,
       audio: game.audio,
@@ -280,7 +283,9 @@ export class LandUI {
       toggleMenu: () => game.toggleMenu(),
       setSpeed: s => game.setSpeed(s),
       canRetreat: () => game.canRetreat(),
+      teamPingAvailable: () => game.teamPingAvailable(),
       beaconReady: () => game.beaconReady(),
+      retreatWarning: () => game.retreatWarning(),
       retreatClicked: () => game.retreatClicked(),
       message: (text, cls) => game.say(text, cls),
       cine: { toggle: () => game.cine && game.cine.toggle() },
@@ -312,6 +317,7 @@ export class LandUI {
       });
       $('hud').append(this.tacticalUtility);
       if (localTactical(game)) this.tacticalDesk = new TacticalDesk(this, $('hud'), { land: true });
+      this.bar.commandDeck.setBattleTools([label, this.tacticalUtility, this.tacticalDesk?.node]);
     }
     if (w.tacticalDoctrine) {
       this.doctrine = document.createElement('details');
@@ -370,6 +376,7 @@ export class LandUI {
     this.pbCharge = this.bar.place(Object.assign(document.createElement('div'), { className: 'hbar' }), 'pb_switch_recharge');
     this.pbCharge.innerHTML = '<i></i>';
     this.bar.root.appendChild(this.pbCharge);
+    if (this.bar.rect('pb_switch')) this.bar.commandDeck.attachOrbital(this.pb, this.pbCharge);
     {
       const back = this.bar.tex('pb_switch_recharge', 'Bar_Texture_Name'),
         fill = this.bar.tex('pb_switch_recharge', 'Bar_Overlay_Name');
@@ -381,11 +388,18 @@ export class LandUI {
     this.bar.covers = [{ node: this.pb, build: true }];
     const mm = $('minimap');
     const mapTwice = new DoubleClick();
-    const at = e => minimapPoint(mm.getBoundingClientRect(), e.clientX, e.clientY, game.map.playMin, game.map.playMax);
+    const at = e => {
+      const rect = mm.getBoundingClientRect(), lo = game.map.playMin, hi = game.map.playMax;
+      if (!diamondRadar(mm)) return minimapPoint(rect, e.clientX, e.clientY, lo, hi);
+      const sx = hi[0] - lo[0], sy = hi[1] - lo[1];
+      const p = radarFractions(rect, e.clientX, e.clientY, sx, sy, true);
+      return p && { x: lo[0] + p[0] * sx, y: hi[1] - p[1] * sy };
+    };
     const look = e => {
       if (game.controlsLocked) return;
-      game.following = null;
       const p = at(e);
+      if (!p) return;
+      game.following = null;
       game.view.x = p.x;
       game.view.y = p.y;
     };
@@ -397,6 +411,7 @@ export class LandUI {
         e.preventDefault();
         e.stopPropagation();
         const p = at(e);
+        if (!p) return;
         game.mapOrder?.(p.x, p.y, e.ctrlKey ? 'attackmove' : '', e.button === 2 && !e.ctrlKey && mapTwice.hit(e.clientX, e.clientY));
       } else if (e.button === 0) look(e);
     }, options);
@@ -446,6 +461,30 @@ export class LandUI {
   movers() {
     return this.mine().filter(s => s.isMobile && !s.native && !inside(s));
   }
+  controlGroup(n, assign) {
+    const eligible = q => !q.dead && q.side === this.me && q.selectable !== false &&
+      !q.arriving && !q.craft && !q.native && q.members?.some(u => !u.dead && !u.inside);
+    if (assign) {
+      this.groups.set(n, this.selection.filter(eligible));
+      this.game.message(`Group ${n} set`);
+      return;
+    }
+    const members = (this.groups.get(n) || []).filter(eligible);
+    if (!members.length) return;
+    const same = members.length === this.selection.length && members.every(q => this.selection.includes(q));
+    this.select(members);
+    if (prefs.groupCenter === 'always' || (prefs.groupCenter === 'selected' && same)) {
+      let x = 0, y = 0;
+      for (const q of members) {
+        const u = q.members.find(u => !u.dead && !u.inside);
+        x += u.x;
+        y += u.y;
+      }
+      this.game.following = null;
+      this.game.view.x = x / members.length;
+      this.game.view.y = y / members.length;
+    }
+  }
   builder() {
     return this.mine().find(s => s.isPad || (s.structure && !s.craft) || this.padOf(s)) || null;
   }
@@ -468,6 +507,13 @@ export class LandUI {
     this.armed = mode;
     this.placing = null;
     this.aiming = null;
+  }
+  cancelPlacing() {
+    if (!this.placing) return;
+    this.placing = this.placeList = null;
+    this.dragPlace = false;
+    this.placeTurn = this.placePerm = 0;
+    this.hudTimer = 0;
   }
   startPlacing(type, dragging = false) {
     this.dragPlace = !!dragging;
@@ -680,21 +726,24 @@ export class LandUI {
     }
     this.bar.refresh();
     this.tacticalDesk?.update();
+    const hideTools = g.over || (g.menus.open && !this.bar.nativeHudLayout?.editing) || !!g.cine?.on;
     if (this.tacticalUtility) {
-      this.tacticalUtility.hidden = g.over || g.menus.open || g.cine?.on;
+      this.tacticalUtility.hidden = hideTools;
       const w = this.world;
       const label = w.pickup ? 'Cancel pickup' : 'Plan transport pickup';
       if (this.pickupButton.textContent !== label) this.pickupButton.textContent = label;
       this.pickupButton.disabled = !w.pickup && !pickupPair(g, sel);
       const aim = g.firePreviewAim ? 'Clear aim point' : 'Mark aim point';
       if (this.firePreviewButton.textContent !== aim) this.firePreviewButton.textContent = aim;
+      if (this.firePreviewButton.dataset.utilityTile && this.firePreviewButton.title !== aim) this.firePreviewButton.title = aim;
+      if (this.pickupButton.dataset.utilityTile && this.pickupButton.title !== label) this.pickupButton.title = label;
     }
-    if (this.doctrine) this.doctrine.hidden = g.over || g.menus.open || !!g.cine?.on;
+    if (this.doctrine) this.doctrine.hidden = hideTools;
     if (this.repairButton) {
       const used = this.world.fieldRepairSpent;
       this.repairButton.textContent = used ? 'Field repair used' : 'Field repair · 1 charge';
       this.repairButton.disabled = used || !engineerTarget(this.world, this.me, sel);
-      this.repairButton.hidden = g.over || g.menus.open || g.cine?.on;
+      this.repairButton.hidden = hideTools;
     }
     if (this.world.beacons) {
       const w = this.world;
@@ -707,7 +756,7 @@ export class LandUI {
     this.fogDirty = true;
   }
 
-  radarGround() {
+  radarGround(chart = false) {
     const w = this.world,
       t = this.game.terrain,
       n = t.size,
@@ -738,7 +787,8 @@ export class LandUI {
         const i = (n - 1 - y) * n + x,
           o = (y * n + x) * 4,
           L = t.layers[t.layerIndex[i]];
-        const c = L && L.texture ? of(w.kind[i]) : [0, 0, 0];
+        const terrain = L && L.texture ? of(w.kind[i]) : null;
+        const c = terrain ? (chart ? chartTerrain(terrain) : terrain) : [0, 0, 0];
         d[o] = c[0];
         d[o + 1] = c[1];
         d[o + 2] = c[2];
@@ -802,31 +852,43 @@ export class LandUI {
     // The radar is a separate canvas. Keep up on 60 Hz (or slower) displays
     // without repainting the terrain, contacts and fog on every high-refresh frame.
     const cv = $('minimap'), due = this.radarDue, interval = 1000 / 60;
-    const resized = this.radarWidth !== cv.width || this.radarHeight !== cv.height;
+    // Only the turned chart needs a backing store matching the playable aspect.
+    // Restore the original raster when a player switches back to either fallback deck.
+    const turned = diamondRadar(cv), game = this.game, lo = game.map.playMin, hi = game.map.playMax;
+    const spanX = hi[0] - lo[0], spanY = hi[1] - lo[1];
+    const resized = this.radarWidth !== cv.width || this.radarHeight !== cv.height || turned !== this.radarTurned;
+    this.radarTurned = turned;
     if (!resized && due !== undefined && now + 1 < due) return;
     this.radarDue = (resized || due === undefined || now - due >= interval ? now : due) + interval;
+    let plane;
+    if (turned) {
+      this.originalRadarSize ||= [cv.width, cv.height];
+      plane = radarPlane(cv.getBoundingClientRect(), spanX, spanY, true);
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.round(plane.width * dpr), height = Math.round(plane.height * dpr);
+      if (width > 0 && height > 0) {
+        if (cv.width !== width) cv.width = width;
+        if (cv.height !== height) cv.height = height;
+      }
+    } else if (this.originalRadarSize) {
+      [cv.width, cv.height] = this.originalRadarSize;
+      this.originalRadarSize = null;
+    }
     this.radarWidth = cv.width;
     this.radarHeight = cv.height;
-    const g = cv.getContext('2d'),
-      w = this.world,
-      W = cv.width,
-      H = cv.height,
-      me = this.me,
-      game = this.game;
-    this.ground ||= this.radarGround();
+    const g = cv.getContext('2d'), w = this.world, W = cv.width, H = cv.height, me = this.me;
+    const pixelScale = W / (plane?.width || cv.clientWidth || W);
+    const chart = cv.parentElement.hasAttribute('data-battle-line');
+    const ground = chart ? (this.chartGround ||= this.radarGround(true)) : (this.ground ||= this.radarGround());
     const R = (this.radar ||= new Radar()),
       S = R.settings;
     const side = (game.terrain.size - 1) * CELL,
-      lo = game.map.playMin,
-      hi = game.map.playMax,
-      spanX = hi[0] - lo[0],
-      spanY = hi[1] - lo[1],
       X = x => ((x - lo[0]) / spanX) * W,
       Y = y => (1 - (y - lo[1]) / spanY) * H;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
     g.imageSmoothingEnabled = true;
-    g.drawImage(this.ground, lo[0] / CELL, (side - hi[1]) / CELL, spanX / CELL, spanY / CELL, 0, 0, W, H);
+    g.drawImage(ground, lo[0] / CELL, (side - hi[1]) / CELL, spanX / CELL, spanY / CELL, 0, 0, W, H);
     {
       if (this.fogDirty || this.fogShown === undefined) {
         this.fogDirty = false;
@@ -836,17 +898,21 @@ export class LandUI {
         F = 2 * CELL;
       if (fog && !this.seeAll) g.drawImage(fog, lo[0] / F, fog.height - 1 - hi[1] / F, spanX / F, spanY / F, 0, 0, W, H);
     }
-    if (prefs.radarGrid && R.landBackdrop) g.drawImage(R.grid(W, H, R.landBackdrop), 0, 0);
+    if (prefs.radarGrid && R.landBackdrop) {
+      g.globalAlpha = chart ? 0.28 : 1;
+      g.drawImage(R.grid(W, H, R.landBackdrop), 0, 0);
+      g.globalAlpha = 1;
+    }
     const tone = s => {
       const c = s >= 0 && w.colors?.[s];
       return c ? R.tone([Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]) : R.tone([127, 149, 171]);
     };
     const radar = this.seeAll || this.radarOn(me),
       done = new Set();
-    const symbolRadius = 3 * prefs.radarScale * (W / (cv.clientWidth || W));
+    const symbolRadius = 3 * prefs.radarScale * pixelScale;
     const draw = (t, x, y, heading, s, native = false) => {
       const c = tone(s);
-      if (useContactShapes()) {
+      if (chart || useContactShapes()) {
         const neutral = s == null || s < 0 || (s === w.wild && !native);
         contactSymbol(g, X(x), Y(y), symbolRadius, !neutral && w.ally(s, me), neutral, c.rgb);
         return;
@@ -888,7 +954,13 @@ export class LandUI {
     if (S)
       for (const p of w.points) {
         const t = p.type && R.of(p.type);
-        if (t && t.show) draw(t, p.x, p.y, 0, p.side);
+        if (!t?.show) continue;
+        // The native radar may show a point through fog. Do not add live capture
+        // information there; retain its usual contact and visibility rules.
+        if (chart && (this.seeAll || !w.viewFogged(p.x, p.y))) {
+          const r = 5.5 * prefs.radarScale * pixelScale;
+          chartPoint(g, X(p.x), Y(p.y), r, tone(p.side).rgb, p.reinforce ? 'reinforce' : 'capture', p.taker !== -1 && p.progress > 0);
+        } else draw(t, p.x, p.y, 0, p.side);
       }
     if (S && w.beacons)
       R.drawBeacons(
@@ -903,11 +975,21 @@ export class LandUI {
     if (S) R.drawEvents(g, X, Y, W, H, w.time);
     if (this.tacticalDesk?.layers.objectives !== false) R.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
     drawTacticalLayers(g, X, Y, this, true);
-    if (!prefs.radarView) return;
-    const v = game.view,
-      r = Math.max(8, ((v.dist * 0.55) / spanX) * W);
-    g.strokeStyle = '#fff';
-    g.lineWidth = 1.5 * prefs.radarLine;
-    g.strokeRect(X(v.x) - r, Y(v.y) - r * 0.75, r * 2, r * 1.5);
+    if (prefs.radarView) {
+      const v = game.view,
+        r = Math.max(8, ((v.dist * 0.55) / spanX) * W);
+      chartView(g, ctx => {
+        if (!turned) return ctx.rect(X(v.x) - r, Y(v.y) - r * 0.75, r * 2, r * 1.5);
+        const yaw = game.viewYaw(), fx = -Math.cos(yaw), fy = -Math.sin(yaw), size = r * spanX / W;
+        let i = 0;
+        for (const [side, fore] of [[-1, 0.75], [1, 0.75], [1, -0.75], [-1, -0.75]]) {
+          const x = X(v.x + (fy * side + fx * fore) * size);
+          const y = Y(v.y + (-fx * side + fy * fore) * size);
+          if (i++) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+        }
+        ctx.closePath();
+      }, 1.5 * prefs.radarLine, chart);
+    }
   }
 }

@@ -1,6 +1,6 @@
 // Select a mounted environment/scenario, let its clock reach each real phase, then freeze
 // only for matched off/on draws. No phase edits or substitutions for the weather emitter.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path'),
@@ -18,7 +18,7 @@ const places = {
 };
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const world of (process.env.LOOK_WORLDS || Object.keys(places).join(',')).split(',')) {
       const [link, env, phases] = places[world],

@@ -1,6 +1,7 @@
 import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { contactSymbol } from './radarcontacts.js';
 import { drawTacticalLayers } from './tactical-map-layers.js';
+import { chartPoint, chartView, diamondRadar, radarPlane } from './battleline-map.js';
 import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { loadTextureCanvas } from '../dds.js';
@@ -452,7 +453,7 @@ export class Radar {
     return layer;
   }
 
-  drawIcons(g, w, player, X, Y, W, H, dpr, radar, sel, bit) {
+  drawIcons(g, w, player, X, Y, W, H, dpr, radar, sel, bit, chart = false) {
     // A friendly ship can already be on screen during the visible part of
     // its arrival. Keep enemy jumps off radar until they are complete.
     const hiddenArrival = u => u.hyper && (!u.hyper.shown || u.player.team !== player.team);
@@ -490,7 +491,11 @@ export class Radar {
         g.globalAlpha = hit ? 0.5 : 1;
         const x = X(u.x),
           y = Y(u.y);
-        if (useContactShapes()) {
+        if (chart && (u.isStation || u.capture)) {
+          chartPoint(g, x, y, 5 * dpr * prefs.radarScale, c.rgb, u.capture ? 'capture' : 'station');
+          continue;
+        }
+        if (chart || useContactShapes()) {
           contactSymbol(g, x, y, 3 * dpr * prefs.radarScale, owner?.team === player.team, !owner, c.rgb);
           continue;
         }
@@ -542,7 +547,7 @@ export class Radar {
         g.globalAlpha = 1;
         const x = X(cx / n),
           y = Y(cy / n);
-        if (useContactShapes()) {
+        if (chart || useContactShapes()) {
           contactSymbol(g, x, y, 3 * dpr * prefs.radarScale, own, q.player.id < 0, c.rgb);
           continue;
         }
@@ -571,9 +576,9 @@ export class Radar {
       player = ui.player,
       r = ui.r,
       S = this.settings;
-    const box = cv.getBoundingClientRect(),
+    const box = radarPlane(cv.getBoundingClientRect(), w.max.x - w.min.x, w.max.y - w.min.y, diamondRadar(cv)),
       dpr = window.devicePixelRatio || 1;
-    // Size the backing store from the content box (the rect includes the border), so drawing never grows the canvas.
+    // Use the content dimensions before rotation (the original variants may have a border).
     const cw = Math.round(((box.width * cv.clientWidth) / cv.offsetWidth) * dpr),
       ch = Math.round(((box.height * cv.clientHeight) / cv.offsetHeight) * dpr);
     if (cw > 0 && ch > 0 && (cv.width !== cw || cv.height !== ch)) {
@@ -592,12 +597,17 @@ export class Radar {
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, W, H);
     if (!S) return;
-    g.fillStyle = css(S.base);
+    const chart = cv.parentElement?.hasAttribute('data-battle-line');
+    g.fillStyle = chart ? '#26333e' : css(S.base);
     g.fillRect(0, 0, W, H);
     const fog = r.fog;
     if (w.fog && fog && fog.mesh.visible) g.drawImage(this.fogCanvas(fog, S.fow), 0, 0, W, H);
     if (w.radarFields?.length) g.drawImage(this.fieldLayer(w, W, H, X, Y, sx, sy, S), 0, 0, W, H);
-    if (prefs.radarGrid && this.backdrop) g.drawImage(this.grid(W, H), 0, 0);
+    if (prefs.radarGrid && this.backdrop) {
+      g.globalAlpha = chart ? 0.3 : 1;
+      g.drawImage(this.grid(W, H), 0, 0);
+      g.globalAlpha = 1;
+    }
     const bit = player.bit,
       radar = this.seeAll || this.radarOn(w, player),
       sel = this.selColor && this.tone(this.selColor);
@@ -606,13 +616,13 @@ export class Radar {
     const layer = this.iconLayer(W, H),
       key = this.iconKey;
     const selection = sel ? ui.selection : null;
-    if (key.shapes !== useContactShapes() || key.scale !== prefs.radarScale || key.time !== w.time || key.w !== W || key.h !== H || key.player !== player || key.radar !== radar || key.selection !== selection || key.selected !== (selection ? selection.length : 0) || key.fog !== (w.fog && !this.seeAll)) {
-      Object.assign(key, { shapes: useContactShapes(), scale: prefs.radarScale, time: w.time, w: W, h: H, player, radar, selection, selected: selection ? selection.length : 0, fog: w.fog && !this.seeAll });
+    if (key.chart !== chart || key.shapes !== useContactShapes() || key.scale !== prefs.radarScale || key.time !== w.time || key.w !== W || key.h !== H || key.player !== player || key.radar !== radar || key.selection !== selection || key.selected !== (selection ? selection.length : 0) || key.fog !== (w.fog && !this.seeAll)) {
+      Object.assign(key, { chart, shapes: useContactShapes(), scale: prefs.radarScale, time: w.time, w: W, h: H, player, radar, selection, selected: selection ? selection.length : 0, fog: w.fog && !this.seeAll });
       const lg = layer.getContext('2d');
       lg.setTransform(1, 0, 0, 1, 0, 0);
       lg.globalAlpha = 1;
       lg.clearRect(0, 0, W, H);
-      this.drawIcons(lg, w, player, X, Y, W, H, dpr, radar, sel, bit);
+      this.drawIcons(lg, w, player, X, Y, W, H, dpr, radar, sel, bit, chart);
     }
     g.drawImage(layer, 0, 0);
     g.globalAlpha = 1;
@@ -636,14 +646,12 @@ export class Radar {
       [r.width, r.height],
       [0, r.height]
     ].map(([px, py]) => r.pickGround(px, py, {}));
-    g.strokeStyle = 'rgba(255,255,255,0.8)';
-    g.lineWidth = Math.max(1, dpr) * prefs.radarLine;
-    if (corners.every(Boolean)) {
-      g.beginPath();
-      corners.forEach((p, i) => (i ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y))));
-      g.closePath();
-      g.stroke();
-    } else g.strokeRect(X(r.rig.x) - 12 * dpr, Y(r.rig.y) - 9 * dpr, 24 * dpr, 18 * dpr);
+    chartView(g, ctx => {
+      if (corners.every(Boolean)) {
+        corners.forEach((p, i) => (i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y))));
+        ctx.closePath();
+      } else ctx.rect(X(r.rig.x) - 12 * dpr, Y(r.rig.y) - 9 * dpr, 24 * dpr, 18 * dpr);
+    }, Math.max(1, dpr) * prefs.radarLine, chart, 'rgba(255,255,255,0.8)');
   }
 }
 

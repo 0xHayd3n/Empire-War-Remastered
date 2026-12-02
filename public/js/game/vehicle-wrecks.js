@@ -8,6 +8,12 @@ import { WreckMovers } from './wreck-push.js';
 
 const STEP = 1 / 60,
   LIFETIME = 12,
+  // A persistent wreck is solved for about five seconds, then its final visual
+  // pose is baked and the native bodies go back. A piece that is still genuinely
+  // falling keeps its body until it comes to rest, or until LIFETIME at the latest.
+  BAKE_AGE = 5,
+  BAKE_SPEED = 2,
+  BAKE_SPIN = 2,
   MAX_WRECKS = 8,
   MAX_PARTS = 6,
   // Once a wreck settles it is a render-only pose. The archive is bounded by
@@ -24,6 +30,9 @@ export { loadWreckPhysics } from './rapier-runtime.js';
 
 // Read-only view of the archive bounds for the mounted acceptance check.
 export const VEHICLE_WRECK_LIMITS = Object.freeze({
+  BAKE_AGE,
+  BAKE_SPEED,
+  BAKE_SPIN,
   MAX_PARKED,
   MAX_PARKED_PARTS,
   MAX_AWAKE,
@@ -31,6 +40,16 @@ export const VEHICLE_WRECK_LIMITS = Object.freeze({
   WAKE_LIFE,
   MAX_PARTS
 });
+
+// A sleeping body is at rest; so is one that has slowed to a crawl at its contact
+// without ever being allowed to sleep. Anything faster is still travelling or
+// falling, and freezing it here would bake a pose that is visibly in midair.
+function bodyAtRest(body) {
+  if (body.isSleeping()) return true;
+  const v = body.linvel(),
+    w = body.angvel();
+  return Math.hypot(v.x, v.y, v.z) <= BAKE_SPEED && Math.hypot(w.x, w.y, w.z) <= BAKE_SPIN;
+}
 
 // Keep the visible authored hull, turret, tracks, etc. together by mesh group.
 // Snapshot the transforms (and any skin palette), not the shared model assets.
@@ -328,6 +347,14 @@ export class VehicleWrecks {
     return wreck.pieces.length > 0 && wreck.pieces.every(({ body }) => body.isSleeping());
   }
 
+  piecesAtRest(wreck) {
+    return wreck.pieces.length > 0 && wreck.pieces.every(({ body }) => bodyAtRest(body));
+  }
+
+  dollAtRest(d) {
+    return d.nodes.every(s => bodyAtRest(s.body));
+  }
+
   // The old timer (or an early all-sleep settle) releases the native bodies but
   // keeps the exact solved meshes, pose and paint. Nothing is swapped for the
   // authored death model: these are the same renderables the player saw fall.
@@ -528,7 +555,11 @@ export class VehicleWrecks {
     if (!keep && this.settled.length) for (const old of this.settled.splice(0)) this.clearSettled(old);
     for (const old of this.settled) old.root.visible = !this.fogged(old.x, old.y);
     // Archived pieces follow the same fog rule as every other render-only corpse.
-    for (const rec of this.parked) for (const p of rec.pieces) p.root.visible = !this.fogged(p.x, p.y);
+    for (const rec of this.parked) for (const p of rec.pieces) {
+      // Awake pieces remain in the archive; p.x/y still describe their last
+      // settled pose. Use the displayed pose even on a zero-dt fog refresh.
+      p.root.visible = !this.fogged(p.root.position.x, p.root.position.y);
+    }
     if (units && dt > 0) this.wakeNear(dt, units);
     else if (!(dt>0) && !this.wasPaused) this.movers.reset();
     this.wasPaused=!(dt>0);
@@ -552,15 +583,22 @@ export class VehicleWrecks {
       }
       // Draw this step's solved pose before any parking decision freezes it.
       this.syncPieces(wreck);
-      if ((wreck.age += dt) >= LIFETIME) {
+      const age = (wreck.age += dt);
+      if (age >= LIFETIME) {
         if (wreck.doll) {
           if (keep) this.park(wreck);
           else this.remove(wreck);
         } else this.parkVehicle(wreck);
         continue;
       }
-      if (keep && wreck.doll && wreck.doll.asleep && wreck.age > 2.5) this.park(wreck);
-      else if (!wreck.doll && wreck.age > 2.5 && this.piecesAsleep(wreck)) this.parkVehicle(wreck);
+      // The bake deadline is the same for every casualty: solve it, then keep the
+      // exact settled pose and stop paying for its bodies. Reuses the existing
+      // archive adapters, so the drawn wreck, its paint and any authored obstacle
+      // clone are untouched.
+      const bake = age >= BAKE_AGE;
+      if (wreck.doll) {
+        if (keep && age > 2.5 && (wreck.doll.asleep || (bake && this.dollAtRest(wreck.doll)))) this.park(wreck);
+      } else if (age > 2.5 && (this.piecesAsleep(wreck) || (bake && this.piecesAtRest(wreck)))) this.parkVehicle(wreck);
     }
     this.stepAwake(dt);
   }

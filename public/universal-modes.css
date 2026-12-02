@@ -89,3 +89,11 @@
 .era-panel footer {
   margin-top: 18px;
 }
+.era-archive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.era-replay-status:empty {
+  display: none;
+}

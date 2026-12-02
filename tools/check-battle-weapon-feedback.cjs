@@ -1,11 +1,11 @@
 // Mounted Universal regression: an attack order must produce damage, visible fire and decoded weapon audio.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 const { fleetSpec, stageFleet } = require('./webgpu-fleet-engagement.cjs');
 
 async function main() {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 960, height: 640 }, serviceWorkers: 'block' });
     await useCheckout(page, { fiber: true });

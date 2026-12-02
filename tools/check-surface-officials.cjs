@@ -1,7 +1,7 @@
 // Actual mounted roster bindings, not redistributed mod art. An admin's native
 // command icon remains the fallback; only the no-model roster picture is cut.
-const assert=require('node:assert/strict'),{chromium}=require('playwright-core'),{mounted}=require('./check-portrait-waist-studio.cjs');
-(async()=>{const b=await chromium.launch({channel:'chrome'});try{
+const assert=require('node:assert/strict'),{ launchBrave }=require('./brave-browser.cjs'),{mounted}=require('./check-portrait-waist-studio.cjs');
+(async()=>{const b=await launchBrave();try{
  const p=await b.newPage();await p.goto('http://127.0.0.1:8590/');const f=await mounted(p,'1976399102');
  const result=await f.evaluate(async()=>{
   const {db}=await import('/js/gamedata.js'),{SurfaceConstruction}=await import('/js/game/surface-construction.js'),{surfaceSubject}=await import('/js/game/surface-models.js'),{typeIcon}=await import('/js/game/nativepanel.js'),{iconUrl,iconAtlas,loadIcons}=await import('/js/icons.js');if(!iconAtlas())await loadIcons();

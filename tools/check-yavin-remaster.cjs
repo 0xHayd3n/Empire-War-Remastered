@@ -1,5 +1,5 @@
 // Mounted FoC Yavin; freeze only for the A/B/rollback, never hide the HUD or stage troops.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { PNG } = require('pngjs'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -94,7 +94,7 @@ async function selftest(){
   let b, body;
   try {
     trace?.begin('host');
-    b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+    b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
     const p = await b.newPage({ viewport: { width: 1440, height: 810 } });
     p.setDefaultTimeout(70000);
     const errors = [];

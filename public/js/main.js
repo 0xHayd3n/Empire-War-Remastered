@@ -18,6 +18,7 @@ import { warnSlowGpu } from './gpucheck.js';
 import './touch.js';
 import * as THREE from 'three';
 import { prepareDetachments } from './game/skirmishdetachments.js';
+import { prepareBattlePortraits } from './game/tactical-portrait.js';
 import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switchLanguage } from './gamedata.js';
 import { findFiles, fetchText, fromInstall, pendingFiles } from './vfs.js';
 import { gfx, storeGfx, pixelRatio, frameCap, menuFrameCap, FrameGate } from './gfx.js';
@@ -124,7 +125,7 @@ import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
 import { placeCampaignBattle, campaignIntro } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
-import { openRetreatDialog } from './game/tacticalautoresolve.js';
+import { checkRetreat, openRetreatDialog } from './game/tacticalautoresolve.js';
 import { tacticalSpeed } from './game/galacticspeed.js';
 import { showRetreatLine } from './game/retreat.js';
 import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignCheck, campaignVictoryStep, tacticalCredits } from './game/spacecampaign.js';
@@ -761,6 +762,10 @@ class Game {
       loadBlobMaterials().catch(() => null), loadPrioritySets().catch(e => console.warn('targeting priorities not loaded', e)),
       loadGameFonts(), loadDialogs().catch(() => null)
     ]);
+    if (!this.setup.benchmark && !this.setup.attract && !this.setup.net) {
+      progress('Preparing unit portraits', .95);
+      await prepareBattlePortraits(this);
+    }
     this.losses = new Map();
     this.renderer.setSelectionArt(human.faction);
     this.cine = new Cinematic(this);
@@ -975,6 +980,7 @@ class Game {
     this.fightingRetreat?.destroy();
     this.stationSupportHud?.dispose();
     this.ui?.destroy();
+    this.portraitPrep?.dispose();
     this.convoy?.destroy();
     this.screenDrill?.destroy();
     this.holdout?.destroy();
@@ -1626,9 +1632,10 @@ class Game {
       else if (kind === 'died') this.noteDeath(d.entity);
       return;
     }
-    if (kind === 'reinforcementReady' && d.player === me)
-      this.message(`${db.t(d.type.str('Text_ID')) || d.type.name} ready — drag it from Reinforcements onto the map`, 'good');
-    else if (kind === 'built' && d.player === me && !d.replaced && d.entity?.isStructure) this.message(`${d.entity.name} ready`, 'good');
+    if (kind === 'reinforcementReady' && d.player === me) {
+      this.ui?.bar?.noteProductionReady(d.type);
+      this.message(`${db.t(d.type.str('Text_ID')) || d.type.name} ready — call it in from Reinforcements`, 'good');
+    } else if (kind === 'built' && d.player === me && !d.replaced && d.entity?.isStructure) this.message(`${d.entity.name} ready`, 'good');
     else if (kind === 'upgrade' && d.player === me) this.message(`${db.t(d.type.str('Text_ID'))} complete`, 'good');
     else if (kind === 'overrun' && me && d.team === me.team) this.audio.play(me.faction?.str('SFXEvent_HUD_Tactical_Victory_Near'));
     else if (kind === 'stationLevelLost' && me) {
@@ -1681,15 +1688,18 @@ class Game {
     if (this.mirror) {
       const retreat = () => this.command({ c: 'retreat' });
       if (this.retreatingHere || !this.setup.campaign.autoResolve?.allowed) retreat();
-      else openRetreatDialog({ retreat, autoResolve: () => this.autoResolveNow() });
+      else openRetreatDialog(this, { retreat, autoResolve: () => this.autoResolveNow() });
       return;
     }
     if (this.retreat.active?.player === this.human) {
       this.retreat.cancel();
       return;
     }
-    const retreat = () => this.retreat.request(this.human);
-    if (this.setup.campaign.autoResolve?.allowed) openRetreatDialog({ retreat, autoResolve: () => this.autoResolveNow() });
+    if (!checkRetreat(this, this.retreat, this.human)) return;
+    const retreat = () => {
+      if (this.canRetreat() && checkRetreat(this, this.retreat, this.human)) this.retreat.request(this.human);
+    };
+    if (this.setup.campaign.autoResolve?.allowed) openRetreatDialog(this, { retreat, autoResolve: () => this.autoResolveNow() });
     else retreat();
   }
   spaceRetreat(cb) {
@@ -1765,12 +1775,7 @@ class Game {
       this.command({ c: 'autoresolve' });
       return;
     }
-    const code = this.retreat.canRetreat(this.human);
-    if (code) {
-      const sfx = this.retreat.refusal(this.human, code);
-      if (sfx) this.audio.play(sfx);
-      return;
-    }
+    if (!checkRetreat(this, this.retreat, this.human)) return;
     if (this.paused) this.togglePause();
     autoResolveBattle(this, this.human);
   }
@@ -1895,6 +1900,9 @@ class Game {
     }
     this.ui?.refresh?.();
   }
+  storyObjectivesChanged(objectives) {
+    if (this.tacticalStory) this.tacticalStory.objectiveView = objectives;
+  }
   storyGoalsChanged(goals) {
     const view = this.tacticalStory;
     if (!view) return;
@@ -2003,8 +2011,8 @@ class Game {
     return showSummary(this, won, this.human.team);
   }
 
-  message(text, cls, color, life) {
-    battleMessage($('messages'), text, cls, color, life);
+  message(text, cls, color, life, speaker) {
+    battleMessage($('messages'), text, cls, color, life, speaker);
   }
 
   resumeModeMusic() {
@@ -2122,6 +2130,7 @@ class Game {
 
   commandResult(cmd, r) {
     if (r.why) {
+      if (cmd.c === 'retreat' || cmd.c === 'autoresolve') this.message(r.why, 'bad');
       if (cmd.c === 'build' || cmd.c === 'ability' || cmd.c === 'reinforce' || cmd.c === 'special' || cmd.c === 'withdraw') {
         const hand = this.ui?.placing;
         if (cmd.c === 'reinforce' && hand && this.ui.commandFeedback) this.ui.commandFeedback.reject('drop', r.why, { x: hand.x, y: hand.y });
@@ -2132,10 +2141,17 @@ class Game {
     }
   }
 
+  beaconAvailable() {
+    return !!this.lock && !!beaconType(this.human?.faction);
+  }
+
+  teamPingAvailable() {
+    return !!this.setup.net && this.beaconAvailable();
+  }
+
   beaconReady() {
-    const me = this.human,
-      w = this.world;
-    return !!this.lock && !!me && !!beaconType(me.faction) && (!w.beacons || w.beacons.ready(me, w.time));
+    const w = this.world;
+    return this.beaconAvailable() && (!w.beacons || w.beacons.ready(this.human, w.time));
   }
 
   async openChat() {
@@ -3158,15 +3174,20 @@ async function boot() {
   }
   {
     const box = $('optAllUnitIcons');
-    let on = false;
+    let saved;
     try {
-      on = localStorage.getItem('swr-alluniticons') === '1';
+      saved = localStorage.getItem('swr-alluniticons');
     } catch {}
-    box.checked = on;
-    window.showAllUnitIcons = on;
-    box.parentElement.title = 'Every unit carries its icon over it, not only squadrons and heroes.';
+    const sync = () => {
+      box.checked = (window.game?.landBattle ? window.showAllLandUnitIcons : window.showAllUnitIcons);
+    };
+    window.showAllUnitIcons = saved === '1';
+    window.showAllLandUnitIcons = saved !== '0';
+    sync();
+    box.addEventListener('focus', sync);
+    box.parentElement.title = 'Every visible unit or group carries its icon, not only heroes and space squadrons.';
     box.onchange = () => {
-      window.showAllUnitIcons = box.checked;
+      window.showAllUnitIcons = window.showAllLandUnitIcons = box.checked;
       try {
         localStorage.setItem('swr-alluniticons', box.checked ? '1' : '0');
       } catch {}

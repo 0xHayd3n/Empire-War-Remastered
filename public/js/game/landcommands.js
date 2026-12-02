@@ -55,7 +55,10 @@ export function executeLand(game, side, cmd) {
         q.pending = null;
         q.busy = false;
         q.march = q.post = q.leash = null;
-        if (mode !== 'waypoint') q.legs = null;
+        if (mode !== 'waypoint') {
+          q.legs = null;
+          q.arrivalFacing = null;
+        }
         if (!attack && g && mode === 'attack' && q.members.some(u => u.needsDeploy && u.weapon)) {
           w.bombard(q, g.x, g.y);
           continue;
@@ -88,7 +91,8 @@ export function executeLand(game, side, cmd) {
         q.march = q.post = q.leash = null;
         q.legs = null;
         q.foe = null;
-        w.order(q, num(x), num(y), num(cmd.h));
+        const face = num(cmd.h);
+        q.arrivalFacing = w.order(q, num(x), num(y), face) ? face : null;
         if (mode === 'attackmove') q.march = { x: num(x), y: num(y) };
         went.push(q);
       }
@@ -96,7 +100,10 @@ export function executeLand(game, side, cmd) {
       return {};
     }
     case 'stop':
-      for (const q of movers()) w.stop(q);
+      for (const q of movers()) {
+        q.arrivalFacing = null;
+        w.stop(q);
+      }
       return {};
     case 'garrison': {
       const host = squad(cmd.t)?.members[0];

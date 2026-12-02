@@ -1,5 +1,5 @@
 // Two native Thrawn factions. Don't touch the mod flags: wait for the real queue and native Options handler.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core'),
       });
       host.once('exit', () => no(Error('Test port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (const faction of ['Empire', 'Greater_Maldrood']) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } }),
         errors = [];

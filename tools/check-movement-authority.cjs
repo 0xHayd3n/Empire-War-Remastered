@@ -49,32 +49,13 @@
  * a "BLOCKER:" message naming what is missing; no scenario is faked.
  */
 const assert = require('node:assert/strict');
-const path = require('node:path');
+const { launchBrave } = require('./brave-browser.cjs');
 
 const BASE = process.env.EW_BASE || 'http://127.0.0.1:8590/';
-const REPO = path.resolve(__dirname, '..');
 const PAGE_TIMEOUT = 190000;
 
-function playwright() {
-  const tries = [process.env.EW_PW, 'playwright-core', path.join(REPO, 'node_modules', 'playwright-core')];
-  for (const t of tries) {
-    if (!t) continue;
-    try {
-      return require(t);
-    } catch {}
-  }
-  throw new Error('playwright-core not found; set EW_PW to its directory');
-}
-const { chromium } = playwright();
-
 async function launch() {
-  const opts = { args: ['--enable-unsafe-swiftshader'], protocolTimeout: 600000 };
-  let browser;
-  try {
-    browser = await chromium.launch({ ...opts, channel: 'chrome' });
-  } catch {
-    browser = await chromium.launch(opts);
-  }
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'], protocolTimeout: 600000 });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));

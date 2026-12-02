@@ -388,6 +388,7 @@ input[type='range'] {
   text-align: center;
   pointer-events: none;
 }
+#messages .deck-comms-speaker { display: none; }
 #messages div {
   margin: calc(var(--unit) * 2) 0;
   padding: calc(var(--unit) * 3) calc(var(--unit) * 10);
@@ -2317,6 +2318,14 @@ body.attract #buildTag {
   background: var(--off);
   filter: none;
 }
+/* Keyboard focus only: the engine's own windows gave a mouse user no frame, but a keyboard player needs the target. */
+.dlg-btn:focus-visible,
+.dlg-radio:focus-visible,
+.dlg-check:focus-visible,
+.dlg-native-row:focus-visible {
+  outline: 2px solid #ffe1a2;
+  outline-offset: -2px;
+}
 .dlg-slider .dlg-tab {
   cursor: pointer;
 }
@@ -2723,10 +2732,6 @@ body.attract #buildTag {
 }
 .galactic-story-summary.modal {
   background: none;
-}
-.galactic-story-summary .dlg-btn,
-.galactic-story-summary .dlg-radio {
-  outline: none;
 }
 .script-shell[hidden],
 .script-button[hidden] {

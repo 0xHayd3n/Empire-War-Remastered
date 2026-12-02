@@ -422,10 +422,12 @@ export class SpaceMirror {
   applyProps(m) {
     const w = this.world,
       player = id => (id < 0 ? w.neutral : w.players.find(p => p.id === id) || w.neutral),
-      order = o =>
-        o
-          ? { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target: o[3] >= 0 ? this.byW.get(o[3]) || null : null }
-          : { kind: 'idle' };
+      order = o => {
+        if (!o) return { kind: 'idle' };
+        const target = o[3] >= 0 ? this.byW.get(o[3]) || null : null;
+        const hp = target?.hardpoints?.[o[4]];
+        return { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target, ...(hp ? { hp } : {}) };
+      };
     for (const [wid, v] of m.props || []) {
       const e = this.byW.get(wid);
       if (!e || e.dead) continue;

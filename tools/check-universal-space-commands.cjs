@@ -1,6 +1,6 @@
 // Exercise accepted orders on live mounted populations; no game or mod XML is edited.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const host = process.env.BASE_URL || 'http://127.0.0.1:8590/';
 let stockStats;
 const cases = {
@@ -414,7 +414,7 @@ async function check(browser, key, received = null) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const keys = process.argv.slice(2).filter(arg => arg !== '--checkout');
     for (const key of keys.length ? keys : Object.keys(cases)) {

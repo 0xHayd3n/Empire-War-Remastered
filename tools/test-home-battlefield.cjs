@@ -1,12 +1,12 @@
 // Mounted Universal, fresh browser contexts. Exercise setup and Back, never Start.
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 (async () => {
   const base = process.env.SWR_BATTLEFIELD_HOME_URL || 'http://127.0.0.1:8590/',
     shots = process.env.SWR_BATTLEFIELD_HOME_SHOTS,
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
   const errors = [];
   const capture = (page, name) => shots && page.screenshot({ path: path.join(shots, `battlefield-home-${name}.png`), animations: 'disabled' });
   try {

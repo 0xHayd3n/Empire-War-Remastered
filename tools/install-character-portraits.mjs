@@ -6,11 +6,11 @@ import {createRequire} from 'node:module';
 import {surfaceStillStore} from './surface-still-store.mjs';
 import {stillKey} from '../public/js/game/surface-still-key.js';
 import {characterKey,characterScope,HD_SIZE} from '../public/js/game/character-portrait-library.js';
-const require=createRequire(import.meta.url),{chromium}=require('playwright-core'),{mounted}=require('./check-portrait-waist-studio.cjs');
+const require=createRequire(import.meta.url),{ launchBrave }=require('./brave-browser.cjs'),{mounted}=require('./check-portrait-waist-studio.cjs');
 const args=process.argv.slice(2),get=(k,d)=>args.includes(k)?args[args.indexOf(k)+1]:d;
 const base=get('--base','http://127.0.0.1:8590/'),dir=path.resolve(get('--images','.')),store=surfaceStillStore(),results=[];
 if(!args.includes('--images'))throw Error('Use --images <private folder of prepared 768px PNGs>. Optional: --base and --json.');
-const b=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+const b=await launchBrave({args:['--enable-unsafe-swiftshader']});
 try {
   const page=await b.newPage();await page.goto(base);const stock=await mounted(page,'stock');
   const ids=await stock.evaluate(async()=>(await(await fetch('/api/universal/atlas?language=0')).json()).profiles.map(p=>p.id));

@@ -1,5 +1,5 @@
 // Mounted rAF FPS and actual main scene submissions. REF_DIR is the unmodified JS snapshot.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -115,7 +115,7 @@ async function route(_, { map, frames }) {
   return { views, gpu: !!g.gpuOn, canvas: [R.domElement.width, R.domElement.height], pivot: [cx, cy], units: g.world.units.length };
 }
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (let pair = 0; pair < pairs; pair++)
       for (const map of maps)

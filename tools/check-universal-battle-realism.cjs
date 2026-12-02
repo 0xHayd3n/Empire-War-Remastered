@@ -1,10 +1,10 @@
 // Mounted Universal only. Isolated player storage; public report contains no game files.
-const {chromium} = require('playwright-core'), assert = require('node:assert/strict'), path=require('node:path'), fs=require('node:fs');
+const { launchBrave } = require('./brave-browser.cjs'), assert = require('node:assert/strict'), path=require('node:path'), fs=require('node:fs');
 const land = process.env.LOOK_DOMAIN === 'land', gl = process.env.LOOK_BACKEND === 'webgl';
 const out=path.join(process.env.LOOK_SHOTS || require('node:os').tmpdir()+'/universal-battle-realism',land?'land':'space',gl?'webgl':'webgpu');
 (async()=>{
   fs.mkdirSync(out,{recursive:true});
-  const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const p=await browser.newPage({viewport:{width:1120,height:680}, reducedMotion:'reduce'}), bad=[];
     p.setDefaultTimeout(85000);

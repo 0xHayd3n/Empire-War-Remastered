@@ -1,5 +1,5 @@
 // Real title and selector, disposable origins. No persistent game saves.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core'),
       });
       host.once('exit', () => no(Error('port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (const opening of ['learner', 'progressive', 'static']) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       page.setDefaultTimeout(120000);

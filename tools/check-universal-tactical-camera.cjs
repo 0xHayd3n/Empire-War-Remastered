@@ -1,8 +1,8 @@
 // Exercise the mounted Settings and their input, renderer and mixer consumers in one solo Instant Battle.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }),
       errors = [];

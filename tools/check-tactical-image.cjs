@@ -3,7 +3,7 @@
 // (the land scene's incident-light path). Real #game frame, isolated browser profile and a
 // frozen battle camera. Every capture is written to the system TEMP directory; nothing here
 // writes the archive, stores a preference or changes a map.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   path = require('node:path'),
   os = require('node:os'),
@@ -17,7 +17,7 @@ const land = process.env.LOOK_DOMAIN !== 'space',
   // terrain; that is reported, not hidden, and space keeps a tight budget.
   resetBudget = land ? 900 : 60;
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] }),
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] }),
     out = path.join(os.tmpdir(), 'universal-tactical-image', domain, gl ? 'webgl' : 'webgpu');
   fs.mkdirSync(out, { recursive: true });
   try {

@@ -1,4 +1,4 @@
-// Portable stock solo performance probe. Use headed Chrome on the machine being
+// Portable stock solo performance probe. Use headed Brave on the machine being
 // measured, with Universal mounted. Timings are not a hardware certification.
 // npm run bench:ground-battle -- --out=ground-perf.json [--contrast]
 // --render-profile=1 separates CPU and GPU work; optionally --gpu-timing=1 or --shot=<file>.
@@ -12,7 +12,7 @@ const { createHash } = require('node:crypto');
 const { requestTimestampQueries, measureBattle } = require('./webgpu-frame-timing.cjs');
 const { installGroundAttribution } = require('./ground-render-attribution.cjs');
 const { installParticleProfile } = require('./particle-profile.cjs');
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const os = require('node:os'),
   fs = require('node:fs'),
   path = require('node:path');
@@ -58,7 +58,7 @@ const summary = values => {
 };
 async function measure(rate) {
   // Each launch creates its own temporary browser profile, discarded on close.
-  const b = await chromium.launch({ channel: arg('channel', 'chrome'), headless });
+  const b = await launchBrave({ headless });
   try {
     const ctx = await b.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, ...(checkoutTrial || particleProfile ? { serviceWorkers: 'block' } : {}) });
     const p = await ctx.newPage(),

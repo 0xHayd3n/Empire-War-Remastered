@@ -1,9 +1,9 @@
 // Check actual in-game paint, not just the color input. Start in the Universal
 // window for both cases; the optional Awakening story remounts its own profile.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const mode of ['story', 'instant']) {
       const page = await browser.newPage({ reducedMotion: 'reduce' });

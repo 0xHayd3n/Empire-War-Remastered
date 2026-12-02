@@ -1,9 +1,9 @@
-// Run against the mounted Universal window. A fresh Chrome context keeps the player's preferences untouched.
+// Run against the mounted Universal window. A fresh Brave context keeps the player's preferences untouched.
 const assert = require('node:assert/strict');
 const {topic,stepTo}=require('./gameplay-test-fields.cjs');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     const errors = [];

@@ -1,10 +1,10 @@
 // Launch through the mounted Universal host in an isolated profile, then exercise the running match rules.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const shuttles = process.argv.includes('--shuttles');
 const { checkObjectives } = require('./check-battlefront-objectives.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }),
       errors = [];

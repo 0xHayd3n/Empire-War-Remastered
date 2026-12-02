@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 const domain = process.env.LOOK_DOMAIN || 'land',
   look = process.env.LOOK_PASS || 'atmosphere',
@@ -22,7 +22,7 @@ const space = domain === 'space',
   out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), 'universal-battle-' + look), domain, backend);
 
 async function run() {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
     const errors = [];

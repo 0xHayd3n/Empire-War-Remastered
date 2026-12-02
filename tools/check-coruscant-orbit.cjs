@@ -1,8 +1,8 @@
 // Real cold approach, with the mounted Fall of the Republic campaign's own camera and roster.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser = await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const page = await browser.newPage({viewport:{width:1600,height:900}}), errors=[];
     page.on('pageerror', e=>errors.push(e.message));

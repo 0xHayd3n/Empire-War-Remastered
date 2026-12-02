@@ -3,14 +3,14 @@
 const assert = require('node:assert/strict'),
   { mkdirSync } = require('node:fs'),
   { join } = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const mod = process.argv.includes('--thrawn'),
     gl = process.argv.includes('--webgl'),
     uhd = process.argv.includes('--4k');
   const width = uhd ? 3840 : 1440,
     height = uhd ? 2160 : 900;
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' }),
       errors = [];

@@ -19,8 +19,11 @@ import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlaye
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
-import { paintPortraitBadge } from './portraitbadge.js';
+import { fallbackPortrait, paintPortraitBadge } from './portraitbadge.js';
+import { BattleUnitBadges, remasteredUnitBadges, unitBadgeTop, battleLineMarkers } from './battle-unit-badge.js';
+import { tacticalBearing, tacticalViewYaw } from './battleline-map.js';
 import { prepareDetachments } from './skirmishdetachments.js';
+import { prepareBattlePortraits } from './tactical-portrait.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { mapSourceDigest, loadMap, startEnvironment } from '../ted.js';
@@ -36,7 +39,7 @@ import { loadModel, lighting, blastLights, setBattleSurface, setPlanetEnvironmen
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { openFiberRenderer } from '../gpu/renderer-stack.js';
 import { loadALO } from '../alo.js';
-import { iconUrl, iconCanvasRect, iconAtlas } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, visibleIconRect } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { VehicleWrecks } from './vehicle-wrecks.js';
@@ -57,7 +60,7 @@ import { ShooterNet } from './shooternet.js';
 import { noteMapShot } from './defense-marks.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { Menus } from './menus.js';
-import { loadHudAssets } from './hud.js';
+import { iconNameFor, loadHudAssets } from './hud.js';
 import { LandUI, sidePlayersOf } from './landhud.js';
 import { SelectionRings, loadBlobMaterials } from './render.js';
 import { shownAbility, abilityIconName } from './ui.js';
@@ -66,9 +69,9 @@ import { landBarWidth } from './healthbars.js';
 import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
 import { openRetryDialog } from './retrydialog.js';
-import { openRetreatDialog, resolveTactical, landRosters } from './tacticalautoresolve.js';
-import { tacticalSpeed } from './galacticspeed.js';
-import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention } from './retreat.js';
+import { checkRetreat, openRetreatDialog, resolveTactical, landRosters } from './tacticalautoresolve.js';
+import { FAST_FORWARD, tacticalSpeed } from './galacticspeed.js';
+import { RetreatCoordinator, showRetreatLine, hasRetreatPrevention, evacuationWarning } from './retreat.js';
 import { aiAbilities } from './landabilities.js';
 import { commandArmy } from './landai.js';
 import { LandGoals } from './landgoals.js';
@@ -194,7 +197,7 @@ import { ticker } from '../net.js';
 import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen } from './loadscreen.js';
-import { pressed, held, bothButtonsRotate, keysOf, keyName, mouseBind, scrollScale } from './keybinds.js';
+import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, mouseBind, scrollScale } from './keybinds.js';
 import { battleMessage } from './battlemessages.js';
 import { viewOptions as prefs, tacticalWheel, landZoomStep, showUnitVitals } from './viewpreferences.js';
 import { edgeCursor, panAxis } from './edge-scroll.js';
@@ -340,14 +343,15 @@ function groundLeafDepth(material, remaster) {
   return any ? slots : null;
 }
 
-function readyDrawsOnly(R) {
+function readyDrawsOnly(R, mustDraw) {
   if (!R.extensions.get('KHR_parallel_shader_compile')) return;
   const props = R.properties,
     direct = R.renderBufferDirect.bind(R),
     building = new WeakSet();
   R.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
-    // Unlike a streaming model, a post quad cannot be skipped: subsequent passes would read an empty target.
-    if (material.vertexShader === postVertex) return direct(camera, scene, geometry, material, object, group);
+    // The terrain and post passes must paint the frame even if a shader
+    // still reports pending. Let WebGL handle first use for these draws.
+    if (material.vertexShader === postVertex || mustDraw(object)) return direct(camera, scene, geometry, material, object, group);
     const prog = props.get(material).currentProgram;
     if (prog) {
       if (prog.isReady()) return direct(camera, scene, geometry, material, object, group);
@@ -416,6 +420,7 @@ export class LandGame {
 
   dispose() {
     this.pauseView?.close();
+    this.portraitPrep?.dispose();
     clearSkyAtlas();
     this.world?.weaponCasts?.dispose();
     this.closeShadow?.dispose();
@@ -500,8 +505,8 @@ export class LandGame {
     if (parent) tutorialFx(this).highlight(d.unit, d.on, { parent, kind: d.small ? 'Object_Highlight_Small' : 'Object_Highlight', z: d.z || 0 });
   }
 
-  message(text, cls, color, life) {
-    this.say(text, cls, color, life);
+  message(text, cls, color, life, speaker) {
+    this.say(text, cls, color, life, speaker);
   }
   togglePause(manual = true) {
     toggleTacticalPause(this,manual);
@@ -642,9 +647,17 @@ export class LandGame {
     if (fs) fs();
     return true;
   }
+  beaconAvailable() {
+    return !!this.lock && !!beaconType(db.faction(this.factions[this.me]));
+  }
+
+  teamPingAvailable() {
+    return !!this.setup.net && this.beaconAvailable();
+  }
+
   beaconReady() {
     const w = this.world;
-    return !!this.lock && !!beaconType(db.faction(this.factions[this.me])) && (!w.beacons || w.beacons.ready(this.me, w.time));
+    return this.beaconAvailable() && (!w.beacons || w.beacons.ready(this.me, w.time));
   }
 
   beaconPlaced(b) {
@@ -841,11 +854,11 @@ export class LandGame {
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
     const onThread = q.has('worker') && mirrorSupported();
     const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) :
-      (await openFiberRenderer(glOpts)) || new THREE.WebGLRenderer(glOpts));
+      (await openFiberRenderer({ ...glOpts, antialias: false })) || new THREE.WebGLRenderer(glOpts));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources, blastLights);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
-    readyDrawsOnly(renderer);
+    readyDrawsOnly(renderer, object => !!this.ground && (object === this.ground || object.parent === this.ground));
     renderer.setPixelRatio(pixelRatio());
     $('view').appendChild(renderer.domElement);
     gammaOn(renderer.domElement);
@@ -1219,6 +1232,7 @@ export class LandGame {
       );
     world.onReady = (side, type) => {
       if (side !== this.me) return;
+      if (!isUpgrade(type)) this.ui?.bar?.noteProductionReady(type);
       this.say(isUpgrade(type) ? `${nameOf(type)} complete` : `${nameOf(type)} ready - call it in from Reinforcements`, 'good');
       if (!this.audio.play(type.str('SFXEvent_Build_Complete')))
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
@@ -1457,6 +1471,11 @@ export class LandGame {
     } else {
       const assets = await hud;
       if (!assets) throw new Error('the command bar art is missing');
+      if (!setup.benchmark && !setup.attract && !setup.net && !setup.shooterNet) {
+        P('Preparing unit portraits', .96);
+        await prepareBattlePortraits(this);
+        if (this.life.signal.aborted) return;
+      }
       this.ui = new LandUI(this, assets);
       if (this.warSpec) this.warGame = new GroundWarGame(this, this.warSpec, $('hud'), home);
       if (setup.captureExtract && extractApplies(setup, document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock')) {
@@ -1605,6 +1624,18 @@ export class LandGame {
     }
     await this.audio.useAudioMode?.('Land');
     this.audio.heightAt = (x, y) => heightAt(this.terrain, x, y);
+    const cues = [];
+    for (const u of world.units) {
+      if (u.dead || u.side < 0) continue;
+      for (const weapon of [u.weapon, ...(u.guns || [])]) if (weapon?.proj)
+        cues.push(projectileImpactCue(weapon.proj), weaponFireSound(u.type, weapon));
+      if (u.side === this.me) for (const key of ['Select', 'Attack', 'Move']) cues.push(u.type.str(`SFXEvent_${key}`));
+    }
+    if (cues.some(Boolean) && this.audio.ctx) {
+      P('Preparing battle sounds', 0.97);
+      await this.audio.warmEvents(cues, { signal: this.life.signal });
+      if (this.life.signal.aborted) return;
+    }
     await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts });
     if (this.savedScripts) {
       try {
@@ -1655,7 +1686,7 @@ export class LandGame {
     await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
     if (setup.instant) this.say('Instant Battle — eliminate the opposing ground force.');
     else if (!setup.campaign)
-      this.say('Take reinforcement points with infantry, build from your command centre, destroy the enemy command centre');
+      this.say('Take reinforcement points with infantry, build your own command center, destroy the enemy command center.');
   }
 
   landSnapshot(name, { version, build }) {
@@ -2335,8 +2366,8 @@ export class LandGame {
     $('view').appendChild(bars);
   }
 
-  say(text,cls,color,life) {
-    battleMessage($('messages'),text,cls,color,life);
+  say(text,cls,color,life,speaker) {
+    battleMessage($('messages'),text,cls,color,life,speaker);
   }
 
   tacticalCredits() {
@@ -2362,12 +2393,16 @@ export class LandGame {
     this.view.y = p.y;
   }
 
+  viewYaw() {
+    return tacticalViewYaw(this.view.yaw, tacticalBearing(this.ui?.bar?.root, this));
+  }
+
   touchView(dx, dy, turn) {
     if (this.controlsLocked || this.cine.on || this.menus.open) return;
-    const v = this.view,
+    const v = this.view, yaw = this.viewYaw(),
       k = (v.dist * 1.1) / innerHeight,
-      fx = -Math.cos(v.yaw),
-      fy = -Math.sin(v.yaw),
+      fx = -Math.cos(yaw),
+      fy = -Math.sin(yaw),
       f = dy * k,
       r = -dx * k;
     v.x += fx * f + fy * r;
@@ -2798,6 +2833,7 @@ export class LandGame {
     this.edgeCursor = edgeCursor(el, this.life.signal);
     const addEventListener = (ev, fn, opts) => this.listen(ev, this.setup.attract && ev !== 'resize' ? () => {} : fn, opts);
     addEventListener('keydown', e => {
+      if (e.defaultPrevented) return;
       if (
         e.code === 'Escape' &&
         (this.controlsLocked || this.tacticalCinematics?.on || this.tacticalMovies?.active) &&
@@ -2807,6 +2843,13 @@ export class LandGame {
         return;
       }
       if (this.controlsLocked) return;
+      if (this.menus.open || this.menus.openingRetreat) {
+        if (this.menus.open && e.code === 'Escape' && !e.repeat) {
+          e.preventDefault();
+          this.toggleMenu();
+        }
+        return;
+      }
       if (e.code === 'F2' && !this.setup.attract) {
         e.preventDefault();
         this.toggleBenchmark();
@@ -2883,17 +2926,30 @@ export class LandGame {
       }
       if (e.code === 'Escape') {
         if (ui.placing || ui.armed) {
-          ui.placing = ui.armed = ui.aiming = null;
+          ui.cancelPlacing();
+          ui.armed = ui.aiming = null;
         } else this.toggleMenu();
         return;
       }
-      if (this.menus.open) return;
+      if (e.target?.closest?.('input,select,textarea,[contenteditable="true"]')) return;
       if (this.lock && pressed(e, 'INITIATE_CHAT')) {
         e.preventDefault();
         this.openChat();
         return;
       }
       if (pressed(e, 'PAUSE')) this.togglePause();
+      const faster = pressed(e, 'SPEED_UP');
+      if (faster || pressed(e, 'SPEED_DOWN')) {
+        e.preventDefault();
+        this.setSpeed(faster ? FAST_FORWARD : 1);
+        return;
+      }
+      const group = groupKey(e);
+      if (group) {
+        e.preventDefault();
+        if (!e.repeat) ui.controlGroup(group.n, group.assign);
+        return;
+      }
       const order = [
         ['ATTACK', 'attack'],
         ['ATTACK_MOVE', 'attackmove'],
@@ -3074,13 +3130,11 @@ export class LandGame {
       if (why) {
         this.say(why, 'bad');
         this.audio.play('GUI_Bad_Sound');
-        ui.placing = null;
-        this.hudTimer = 0;
+        ui.cancelPlacing();
         return;
       }
       list.forEach((t, i) => this.command({ c: 'reinforce', type: t.name, x: at[i].x, y: at[i].y, h: this.placeFace || 0 }));
-      ui.placing = null;
-      this.hudTimer = 0;
+      ui.cancelPlacing();
     };
     el.addEventListener('mousedown', e => {
       if (this.setup.attract) return;
@@ -3223,7 +3277,8 @@ export class LandGame {
           if (ui.armed !== 'attackmove') ui.armed = null;
           this.hudTimer = 0;
         } else if (ui.placing || ui.armed) {
-          ui.placing = ui.armed = ui.aiming = null;
+          ui.cancelPlacing();
+          ui.armed = ui.aiming = null;
           this.hudTimer = 0;
         } else if (dragged && this.moveDragOn && this.moveAt) {
           const A = this.moveAt;
@@ -3253,6 +3308,7 @@ export class LandGame {
       q =>
         q.side === this.me &&
         q.members.length &&
+        !q.arriving &&
         !q.structure &&
         !q.native &&
         !q.craft &&
@@ -3319,17 +3375,35 @@ export class LandGame {
     return d / half;
   }
 
-  // Whether the screen point is still on a member of this squad: its hero icon, or the member itself.
+  markerAt(sx, sy) {
+    const hits = this.iconHits;
+    let best = null, distance = Infinity;
+    // Match the center the player points at. At equal distance prefer the
+    // topmost marker, which was drawn last.
+    for (let i = (hits?.length || 0) - 1; i >= 0; i--) {
+      const { x, y, r, u } = hits[i];
+      if (!u || u.dead || u.seen === false || u.scriptHidden || u.netHidden) continue;
+      const dx = sx - x, dy = sy - y;
+      if (Math.abs(dx) > r || Math.abs(dy) > r) continue;
+      const d = dx * dx + dy * dy;
+      if (d < distance) { best = u; distance = d; }
+    }
+    return best;
+  }
+
+  // Whether the screen point is still on a member of this squad: its icon, or the member itself.
   squadUnder(squad, sx, sy) {
     if (!squad || squad.dead) return false;
-    for (const h of this.iconHits || []) if (h.u?.squad === squad && Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return true;
+    const marker = this.markerAt(sx, sy);
+    if (marker) return marker.squad === squad;
     for (const u of squad.members || [])
       if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
     return false;
   }
 
   unitAt(sx, sy) {
-    for (const h of this.iconHits || []) if (Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return h.u;
+    const marker = this.markerAt(sx, sy);
+    if (marker) return marker;
     const p = this.proj || (this.proj = new THREE.Vector3()),
       W = innerWidth,
       H = innerHeight;
@@ -3645,8 +3719,9 @@ export class LandGame {
       dt = this.warming || this.paused || this.defensePlan || this.over || this.tacticalMovies?.pausesMode ? 0 : real * this.speed;
     if (!this.menus.open && !this.controlsLocked) {
       const sp = v.dist * 1.1 * real * scrollScale() * prefs.pan * (k.has('ShiftLeft') || k.has('ShiftRight') ? 2.6 : 1),
-        fx = -Math.cos(v.yaw),
-        fy = -Math.sin(v.yaw);
+        yaw = this.viewYaw(),
+        fx = -Math.cos(yaw),
+        fy = -Math.sin(yaw);
       const steer = !!this.direct && this.steerDirect();
       const free = !steer && (!this.shooter || this.shooter.state === 'command') && !this.setup.attract && !this.warming && !this.over &&
         !this.down && !this.turnDrag && !this.moveDragOn && !this.chase?.on && !this.track?.on && !this.cine?.on &&
@@ -3771,8 +3846,9 @@ export class LandGame {
       cam = this.camera;
     if (this.cine && this.cine.on) this.cine.frame(real);
     else {
-      const cx = v.x + Math.cos(v.yaw) * cp * v.dist,
-        cy = v.y + Math.sin(v.yaw) * cp * v.dist;
+      const yaw = this.viewYaw(),
+        cx = v.x + Math.cos(yaw) * cp * v.dist,
+        cy = v.y + Math.sin(yaw) * cp * v.dist;
       cam.position.set(cx, cy, Math.max(z + Math.sin(v.pitch) * v.dist, heightAt(this.terrain, cx, cy) + 8));
       cam.lookAt(v.x, v.y, z);
       if (this.chase && this.chase.active) this.chase.frame(cam, v.x, v.y, z, (x, y) => heightAt(this.terrain, x, y) + 3);
@@ -4597,9 +4673,11 @@ export class LandGame {
 
   extraPost(R, atmosphere = false, linearLand = false, steadyBattle = false, sunContact = false) {
     const cinematic = extraFxOn(), look = battlePrefs(gfx, atmosphere);
-    if (!sunContact && !linearLand && !steadyBattle && !atmosphere && !cinematic && gfx.battleRealism !== 'on' && !(look.lensStreaks > 0) && !(look.contactShade > 0) && !imagePostNeeded(gfx)) {
+    const fiberAA = R.isFiberRenderer && gfx.aa !== false;
+    if (!fiberAA && !sunContact && !linearLand && !steadyBattle && !atmosphere && !cinematic && gfx.battleRealism !== 'on' && !(look.lensStreaks > 0) && !(look.contactShade > 0) && !imagePostNeeded(gfx)) {
       const P = this.extraFx;
-      if (P?.targets && (P.targets.upInput || P.targets.resolved || P.incident || P.contactSun)) P.resize(P.w, P.h);
+      if (P?.targets && (P.targets.upInput || P.targets.resolved || P.incident || P.contactSun || R.isFiberRenderer && P.targets.scene.samples > 0))
+        P.resize(P.w, P.h);
       if (P) {
         P.linearLand = P.incident = P.steadyBattle = false;
         P.contactSun = null;
@@ -4825,6 +4903,10 @@ export class LandGame {
   canRetreat() {
     return !!this.invasionBook && !this.setup.linkedTactical && !this.spectator && !this.over && this.tacticalWinner === undefined;
   }
+  retreatWarning() {
+    if (!this.canRetreat() || this.landRetreat?.active?.player === this.me) return '';
+    return evacuationWarning(this.landRetreat, this.me);
+  }
   retreatClicked() {
     if (!this.canRetreat()) return;
     if (this.lock) {
@@ -4836,8 +4918,14 @@ export class LandGame {
       retreat.cancel();
       return;
     }
-    const go = () => retreat.request(this.me);
-    if (this.setup.campaign.autoResolve?.allowed) openRetreatDialog({ retreat: go, autoResolve: () => this.autoResolveNow() });
+    if (!checkRetreat(this, retreat, this.me)) return;
+    const go = () => {
+      if (!this.canRetreat() || !checkRetreat(this, retreat, this.me)) return;
+      const warning = this.ui?.bar?.root?.hasAttribute('data-battle-line') && this.retreatWarning();
+      if (warning) this.message(warning, 'bad');
+      retreat.request(this.me);
+    };
+    if (this.setup.campaign.autoResolve?.allowed) openRetreatDialog(this, { retreat: go, autoResolve: () => this.autoResolveNow() });
     else go();
   }
   makeRetreat() {
@@ -4910,13 +4998,8 @@ export class LandGame {
     const w = this.world,
       cb = this.setup.campaign;
     if (!this.canRetreat()) return;
-    const retreat = (this.landRetreat ||= this.makeRetreat()),
-      code = retreat.canRetreat(this.me);
-    if (code) {
-      const sfx = retreat.refusal(this.me, code);
-      if (sfx) this.audio.play(sfx);
-      return;
-    }
+    const retreat = (this.landRetreat ||= this.makeRetreat());
+    if (!checkRetreat(this, retreat, this.me)) return;
     if (this.paused) this.togglePause();
     const book = this.invasionBook,
       sides = [cb.attacker.side, cb.defender.side],
@@ -5606,6 +5689,9 @@ export class LandGame {
         g.fillRect(left, y + 4, wd * shield, 2);
       }
     };
+    // The drawn badge owns the vitals for its subject; units without an
+    // on-screen badge still get the existing standalone health display.
+    const badges = this.drawHeroIcons(g, at);
     const teamBars = new Set();
     for (const u of w.units) {
       if (u.dead || u.seen === false || u.inside) continue;
@@ -5619,10 +5705,11 @@ export class LandGame {
         const s = at(tm.x, tm.y, tm.z + tm.top * 2.2 + 8);
         if (!s) continue;
         const wd = 44;
-        if (show) vitals(s[0], s[1], wd, f, u.side);
+        const badge = badges.get(u.squad) || (u.squad.members.length === 1 ? badges.get(u) : null);
+        if (show && !badge?.vitals) vitals(s[0], s[1], wd, f, u.side);
         if (native) {
           surfaceMark(u.squad.members.find(m => !m.dead && m.surfaceIcon)?.surfaceIcon, s[0], s[1], show ? wd * prefs.barWidth : wd);
-          abilityMark(u.squad, s[0], s[1]);
+          abilityMark(u.squad, badge?.x ?? s[0], badge?.abilityY ?? s[1]);
         }
         continue;
       }
@@ -5634,14 +5721,14 @@ export class LandGame {
       if (!s) continue;
       if (pips) this.garrisonPips(g, u, s[0], s[1] - 2);
       const wd = landBarWidth(u);
-      if (show) vitals(s[0], s[1], wd, Math.max(0, u.health / u.maxHealth), u.side,
+      const badge = badges.get(u) || badges.get(u.squad);
+      if (show && !badge?.vitals) vitals(s[0], s[1], wd, Math.max(0, u.health / u.maxHealth), u.side,
         u.maxShield && prefs.barShields ? Math.max(0, u.shield / u.maxShield) : null);
       if (native) {
         surfaceMark(u.surfaceIcon, s[0], s[1], show ? wd * prefs.barWidth : wd);
-        if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, s[0], s[1]);
+        if (u.squad.members.find(m => !m.dead && !m.inside) === u) abilityMark(u.squad, badge?.x ?? s[0], badge?.abilityY ?? s[1]);
       }
     }
-    this.drawHeroIcons(g, at);
     const universalLand = (this.universalCommandCues ??= !!document.querySelector('meta[name="swr-universal"], meta[name="swr-universal-playset"]'));
     if (universalLand && prefs.landCommandCues && !this.setup.net && !this.setup.campaign && !this.setup.instant && !this.setup.attract &&
       !this.setup.spectate && !this.shooter && !this.direct && !this.track?.on && !this.controlsLocked) {
@@ -5738,29 +5825,34 @@ export class LandGame {
       hits = (this.iconHits ||= []),
       atlas = iconAtlas();
     hits.length = 0;
-    if (!atlas) return;
+    const shown = (this.shownUnitBadges ||= new Map());
+    shown.clear();
+    const modern = remasteredUnitBadges();
+    // The Battle line deck opts into the square class marker; the Compact deck
+    // and the original Mod interface keep the portrait badge.
+    const line = modern && battleLineMarkers(this.ui?.bar);
+    const badges = modern ? (this.unitBadges ||= new BattleUnitBadges(this.portraitPrep, true)) : null;
     const size = Math.max(22, Math.round(28 * Math.min(innerHeight / 768, innerWidth / 1024))),
       step = size + 2;
     const heroes = (this.heroTypes ||= new Map());
     const heroOf = u => {
       let r = heroes.get(u.type);
       if (r === undefined) {
-        const t = u.type,
-          name = t && (t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero')) && t.str('Icon_Name');
-        heroes.set(t, (r = (name && iconCanvasRect(name)) || null));
+        const t = u.type;
+        heroes.set(t, (r = !!t && (t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'))));
       }
       return r;
     };
     const groups = (this.iconGroups ||= new Map());
     groups.clear();
-    const all = !!globalThis.showAllUnitIcons,
+    const all = globalThis.showAllLandUnitIcons !== false && !this.shooter,
       icons = (this.unitIconRects ||= new Map()),
       done = (this.iconSquads ||= new Set());
     const iconOf = t => {
       let r = icons.get(t);
       if (r === undefined) {
-        const name = t && t.str('Icon_Name');
-        icons.set(t, (r = (name && iconCanvasRect(name)) || null));
+        const name = t && iconNameFor(t);
+        icons.set(t, (r = (atlas && name && visibleIconRect(name)) || null));
       }
       return r;
     };
@@ -5771,26 +5863,19 @@ export class LandGame {
       list.push(e);
     };
     for (const u of w.units) {
-      if (u.dead || u.seen === false) continue;
-      const rect = heroOf(u);
-      if (rect) {
-        add(u.inside && !u.inside.away ? u.inside : u.squad && u.squad.members.length > 1 ? u.squad : u, { u, rect });
+      if (u.dead || u.seen === false || u.scriptHidden || u.netHidden || u.cinematicTransport) continue;
+      if (!w.ally(u.side, me) && w.viewFogged(u.x, u.y)) continue;
+      if (heroOf(u)) {
+        add(u.inside && !u.inside.away ? u.inside : u.squad && u.squad.members.length > 1 ? u.squad : u, { u, rect: iconOf(u.type) });
         continue;
       }
       const q = u.squad;
-      if (!all || u.structure || u.inside || !q || done.has(q)) continue;
+      if (!all || u.side < 0 || u.structure || u.inside || !q || done.has(q)) continue;
       done.add(q);
       if (q.spot || q.members.some(heroOf)) continue;
       const own = iconOf(q.type) || iconOf(u.type);
-      if (!own) continue;
-      let hp = 0,
-        max = 0;
-      for (const m of q.members)
-        if (!m.dead) {
-          hp += m.health;
-          max += m.maxHealth;
-        }
-      add(q.members.length > 1 ? q : u, { u, type: iconOf(q.type) ? q.type : u.type, rect: own, f: max ? hp / max : 0 });
+      const grouped = q.members.length > 1;
+      add(grouped ? q : u, { u, type: q.type || u.type, rect: own, aggregate: grouped });
     }
     for (const [host, list] of groups) {
       let x = 0,
@@ -5800,7 +5885,7 @@ export class LandGame {
         top = 0;
       if (host.members) {
         for (const m of host.members)
-          if (!m.dead && !m.inside) {
+          if (!m.dead && !m.inside && m.seen !== false && !m.scriptHidden && !m.netHidden) {
             x += m.x;
             y += m.y;
             z += m.z;
@@ -5818,35 +5903,55 @@ export class LandGame {
         top = host.aimZ || 0;
       }
       const s = at(x, y, z + top * 2.2 + 4);
-      if (!s) continue;
-      list.forEach(({ u, type = u.type, rect, f: hp }, i) => {
+      if (!s || s[0] < -size || s[0] > innerWidth + size || s[1] < -size || s[1] > innerHeight + size * 2) continue;
+      list.forEach(({ u, type = u.type, rect, aggregate }, i) => {
         const cx = s[0] - ((list.length - 1) * step) / 2 + i * step,
           cy = s[1] - size / 2 - 8;
         const selected = !!u.squad?.selected && u.side === me,
-          enemy = !w.ally(u.side, me);
-        const col = selected ? '#ffd421' : enemy ? '#ff4d3d' : '#35e04a',
-          ix = Math.round(cx - size / 2),
-          iy = Math.round(cy - size / 2);
-        g.fillStyle = 'rgba(4,10,20,0.55)';
-        g.fillRect(ix, iy, size, size);
-        g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, ix, iy, size, size);
-        paintPortraitBadge(g, type, ix, iy, size);
-        g.strokeStyle = col;
-        g.lineWidth = selected ? 2.5 : 1.75;
-        g.beginPath();
-        g.roundRect(ix - 0.5, iy - 0.5, size + 1, size + 1, 3.5);
-        g.stroke();
-        const f = Math.max(0, Math.min(1, hp ?? u.health / u.maxHealth));
-        const focused = u.squad?.selected || this.ui.hover === u.squad || (host.squad && this.ui.hover === host.squad);
-        if (showUnitVitals(true, focused, f < 1 || u.shield < u.maxShield)) {
-          const width = Math.min(size * prefs.barWidth, list.length > 1 ? step - 2 : Infinity), left = ix + (size - width) / 2;
-          g.fillStyle = 'rgba(0,0,0,.7)';
-          g.fillRect(left - 1, iy + size + 2, width + 2, 5);
-          g.fillStyle = enemy ? '#e04535' : f > 0.5 ? '#35e04a' : f > 0.25 ? '#e0c435' : '#e04535';
-          g.fillRect(left, iy + size + 3, width * f, 3);
+          enemy = !w.ally(u.side, me),
+          focus = u.squad?.selected || this.ui.hover === u.squad || (host.squad && this.ui.hover === host.squad);
+        const health = Math.max(0, Math.min(1, aggregate ? u.squad.healthFrac : u.health / u.maxHealth));
+        const subject = aggregate ? u.squad : u;
+        const maxShield = subject.maxShield;
+        const shield = maxShield > 0 ? Math.max(0, subject.shield / maxShield) : null;
+        const width = Math.min(size * prefs.barWidth, list.length > 1 ? step - 2 : Infinity);
+        let painted;
+        if (modern) {
+          const color = w.colors[u.side];
+          painted = badges.paint(g, {
+            type, body: u.type, faction: u.side >= 0 ? db.faction(w.factions[u.side]) : null,
+            x: cx, y: cy, size, color: color ? `#${color.getHexString()}` : '#a7b8c9',
+            selected, focus, atlas, rect, health, shield, width, compact: line
+          });
+        } else {
+          const ix = Math.round(cx - size / 2), iy = Math.round(cy - size / 2);
+          g.fillStyle = 'rgba(4,10,20,0.55)';
+          g.fillRect(ix, iy, size, size);
+          if (rect) g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, ix, iy, size, size);
+          else g.drawImage(fallbackPortrait(type), ix, iy, size, size);
+          paintPortraitBadge(g, type, ix, iy, size);
+          g.strokeStyle = selected ? '#ffd421' : enemy ? '#ff4d3d' : '#35e04a';
+          g.lineWidth = selected ? 2.5 : 1.75;
+          g.beginPath();
+          g.roundRect(ix - 0.5, iy - 0.5, size + 1, size + 1, 3.5);
+          g.stroke();
+          painted = showUnitVitals(true, focus, health < 1 || (shield != null && shield < 1));
+          if (painted) {
+            const left = ix + (size - width) / 2, barY = iy + size + 3, shields = shield != null && prefs.barShields;
+            g.fillStyle = 'rgba(0,0,0,.7)';
+            g.fillRect(left - 1, barY - 1, width + 2, shields ? 8 : 5);
+            g.fillStyle = enemy ? '#e04535' : health > 0.5 ? '#35e04a' : health > 0.25 ? '#e0c435' : '#e04535';
+            g.fillRect(left, barY, width * health, 3);
+            if (shields) {
+              g.fillStyle = '#4aa8ff';
+              g.fillRect(left, barY + 4, width * shield, 2);
+            }
+          }
         }
+        if (!u.inside) shown.set(subject, { vitals: painted, x: cx, abilityY: modern ? unitBadgeTop(cy, size, line) : s[1] });
         hits.push({ x: cx, y: cy, r: size / 2 + 2, u: u.inside && !u.inside.away ? u.inside : u });
       });
     }
+    return shown;
   }
 }

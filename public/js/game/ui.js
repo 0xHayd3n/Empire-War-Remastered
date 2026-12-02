@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { reserveCards, reserveSignature, wireReserveCard } from './reservecards.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import {mountElementGeometry} from './elementgeometry.js';
+import { NativeHudLayout } from './nativehudlayout.js';
 import { getModelData, buildModel } from '../model.js';
 import { BeaconView } from './beacons.js';
 import { iconUrl, iconCanvasRect, visibleIconRect, iconAtlas, iconOpaque } from '../icons.js';
@@ -36,6 +37,7 @@ import { recoveryCarrier } from './tactical-support.js';
 import { priorities } from './hardpoint-priority.js';
 import { ReserveBudget } from './reserve-budget.js';
 import { TacticalDesk, localTactical } from './tactical-desk.js';
+import { movePaceAt, movePaceText, stationaryMove } from './space-move-pace.js';
 import { towingPair, carrier, interceptor, damageControlTarget, zoneRadius } from './space-doctrine.js';
 import { SpaceOrders } from './space-orders.js';
 import { SpaceCommandFeedback, SpaceFleetPanel } from './space-fleet-commands.js';
@@ -50,6 +52,8 @@ const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<':
 const $ = id => document.getElementById(id);
 const fmtTime = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 import { fallbackPortrait, markPortrait, paintPortraitBadge } from './portraitbadge.js';
+import { BattleUnitBadges, battleLineMarkers, remasteredUnitBadges, unitBadgeTop } from './battle-unit-badge.js';
+import { diamondRadar, radarFractions, tacticalBearing } from './battleline-map.js';
 
 const NO_ARCS = [];
 const TURN_DRAG = 0.005;
@@ -200,7 +204,6 @@ function typeName(type) {
 const ICON_LIFT = 0.048;
 // How far from a dogfight cell's centre a squadron's fighters may be for its icon to take its place there: twice the
 // distance the battle holds dogfighting fighters within (DOG_NEAR in sim.js, a squared distance).
-const DOGFIGHT_PLACE_REACH = 2 * Math.sqrt(80000);
 
 const autoRetarget = st => !!st && st.auto && st.active && !st.def.toggle && st.def.duration > 0 && st.def.target !== 'none';
 
@@ -243,9 +246,25 @@ export class UI {
     this.reinSig = null;
     this.syncCommandAids();
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
-    if(!this.bar)this.releaseElementLayout=mountElementGeometry('space');
+    this.r.rig.tacticalBearing = () => tacticalBearing(this.bar?.root, game);
+    this.dockBattleTools();
+    if (!this.bar) {
+      this.releaseElementLayout = mountElementGeometry('space');
+      this.nativeHudLayout = new NativeHudLayout(null, 'space');
+    }
     document.body.classList.toggle('original-hud', !!this.bar);
     this.bind();
+  }
+
+  dockBattleTools() {
+    this.bar?.commandDeck.setTacticalPlan(this.tacticalPlan);
+    this.bar?.commandDeck.setStances(this.fleetStances?.node);
+    this.bar?.commandDeck.setBattleTools([
+      this.spaceProduction?.node,
+      this.hardpointPriority?.parentElement,
+      ...(this.fireControls || []),
+      this.tacticalDesk?.node
+    ]);
   }
 
   syncCommandAids() {
@@ -279,6 +298,7 @@ export class UI {
         this.hardpointPriority = choice;
       }
       this.supportButtons = [];
+      this.fireControls = [];
       const add = (c, label, ready, status = () => label) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -300,6 +320,7 @@ export class UI {
           button.textContent = text;
           button.onclick = () => this.game.command({ c: 'hold-fire', u: ids(this.mine()), on });
           this.showcase.node.append(button);
+          this.fireControls.push(button);
           this.supportButtons.push({ button, ready: list => list.some(u => u.isSquad || u.hasWeapons), status: () => text });
         }
       }
@@ -332,7 +353,13 @@ export class UI {
         () => !this.world.decoy ? 'Drop sensor decoy' : this.world.decoy.until > this.world.time ? 'Decoy transmitting' : 'Decoy expired');
       if (!this.game.setup.replay && !this.game.setup.net) this.tacticalPlan = new TacticalPlan(this.game, this.showcase.node);
       if (localTactical(this.game)) this.tacticalDesk = new TacticalDesk(this, this.showcase.node);
+      this.dockBattleTools();
     } else {
+      // Restore children before the feature owner removes its stack.
+      this.bar?.commandDeck.setTacticalPlan(null);
+      this.bar?.commandDeck.setStances(null);
+      this.bar?.commandDeck.setBattleTools([]);
+      this.fireControls = null;
       if (this.groupTargeting) this.arm(null);
       this.abilityGroup = this.tacticalPlan = this.supportButtons = this.hardpointPriority = this.reserveBudget = this.tacticalDesk = null;
       this.showcase.destroy();
@@ -365,9 +392,13 @@ export class UI {
     );
     on(window, 'keydown', e => this.keyDown(e));
     on(window, 'keyup', e => this.keys.delete(e.code));
-    on(window, 'blur', () => this.keys.clear());
+    on(window, 'blur', () => {
+      this.keys.clear();
+      this.cancelPaceHold(true);
+    });
     on(dom, 'mouseleave', () => {
       this.mouse.inside = false;
+      this.cancelPaceHold(true);
     });
     on(dom, 'mouseenter', e => {
       this.mouse.inside = true;
@@ -383,12 +414,18 @@ export class UI {
   }
 
   destroy() {
+    this.cancelPaceHold(true);
+    this.paceHint?.remove();
+    this.bar?.commandDeck.setTacticalPlan(null);
+    this.bar?.commandDeck.setStances(null);
+    this.bar?.commandDeck.setBattleTools([]);
     this.showcase?.destroy();
     for (const off of this.handlers) off();
     this.endTrack();
     this.track?.destroy();
     this.r.chase?.destroy();
     this.r.chase = null;
+    this.nativeHudLayout?.destroy();
     this.releaseElementLayout?.();
     if (this.bar) this.bar.destroy();
     this.game.superweaponHUD?.destroy();
@@ -512,11 +549,16 @@ export class UI {
         this.arm(null);
         return;
       }
+      this.cancelPaceHold();
       this.pendingCommand = { x: m.x, y: m.y, ctrl: e.ctrlKey, shift: e.shiftKey || e.altKey, fast: prefs.hazardShortcut && this.rightTwice.hit(m.x, m.y) };
       this.ctrlTurn = e.ctrlKey && !e.shiftKey && !e.altKey ? { x: m.x, y: m.y } : null;
       const movers = this.mine().filter(s => !s.dead && (s.isSquad || s.isMobile)),
         g = this.r.pickGround(m.x, m.y),
         h = this.pick(m.x, m.y);
+      if (this.paceHoldEnabled() && movers.length && g && !h && !this.contextShipAt(m.x, m.y) &&
+          !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && !this.pendingCommand.fast) {
+        this.pendingCommand.paceStart = performance.now();
+      }
       if (globalThis.lineMove !== false && movers.length > 1 && g && !(h && h.player.id >= 0 && h.player.team !== this.player.team))
         this.moveDrag = { sx: m.x, sy: m.y, a: { x: g.x, y: g.y }, movers, on: false, perm: 0, ghosts: [] };
       else if (movers.length === 1 && !movers[0].isSquad && g) {
@@ -530,6 +572,8 @@ export class UI {
   }
 
   mouseMove(e) {
+    if (this.pendingCommand?.paceStart != null && (!stationaryMove(this.pendingCommand, e.clientX, e.clientY) || !(e.buttons & 2)))
+      this.cancelPaceHold();
     if (this.game.controlsLocked) return;
     const m = this.mouse;
     if (this.r.chase?.on) {
@@ -579,6 +623,11 @@ export class UI {
   }
 
   mouseUp(e) {
+    if (e.button === 2 && this.pendingCommand?.paceStart != null) {
+      if (!this.paceHoldEnabled()) this.cancelPaceHold(true);
+      else if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || !stationaryMove(this.pendingCommand, e.clientX, e.clientY)) this.cancelPaceHold();
+    }
+    if (e.button === 2 && this.paceHint) this.paceHint.hidden = true;
     if (this.game.controlsLocked) return;
     if (this.direct && e.button === 0) {
       this.fireHeld = false;
@@ -604,7 +653,8 @@ export class UI {
     if (e.button === 2 && this.pendingCommand) {
       const p = this.pendingCommand;
       this.pendingCommand = null;
-      this.commandAt(p.x, p.y, p.ctrl, p.shift, p.fast);
+      const pace = p.paceStart == null ? undefined : movePaceAt(performance.now() - p.paceStart);
+      this.commandAt(p.x, p.y, p.ctrl, p.shift, p.fast, pace);
       return;
     }
     if (e.button === 0 && this.placing && this.placing.press) {
@@ -650,8 +700,17 @@ export class UI {
   }
 
   keyDown(e) {
-    if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.defaultPrevented) return;
     const game = this.game;
+    // An open menu owns keyboard input, including cinematic and HUD shortcuts.
+    if (game.menus?.open) {
+      if (e.code === 'Escape' && !e.repeat) {
+        e.preventDefault();
+        game.toggleMenu();
+      }
+      return;
+    }
+    if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
     if (
       e.code === 'Escape' &&
       (game.controlsLocked || game.tacticalCinematics?.on || game.tacticalMovies?.active) &&
@@ -715,17 +774,14 @@ export class UI {
       this.releaseDirect();
       return;
     }
-    if (game.menus && game.menus.open) {
-      if (e.code === 'Escape') game.toggleMenu();
-      return;
-    }
     if (game.lock && pressed(e, 'INITIATE_CHAT')) {
       e.preventDefault();
       game.openChat();
       return;
     }
     if (e.code === 'Escape') {
-      if (this.armed) this.arm(null);
+      if (this.pendingCommand?.paceStart != null) this.cancelPaceHold(true);
+      else if (this.armed) this.arm(null);
       else if (this.selection.length) this.select([]);
       else game.toggleMenu();
       return;
@@ -1374,60 +1430,6 @@ export class UI {
     return out;
   }
 
-  // How many logic frames of battle time went by since the overlay was last drawn (a fraction at a high frame rate,
-  // none while the battle is paused). The battle time is the one being shown: the mirror's display clock when the
-  // battle runs on its own thread.
-  logicFramesSince() {
-    const mirror = this.game.mirror,
-      shown = mirror && mirror.clock !== undefined ? mirror.clock : this.world.time,
-      before = this.overlayBattleTime;
-    this.overlayBattleTime = shown;
-    return before === undefined ? 0 : Math.max(0, Math.min(6, (shown - before) * 30));
-  }
-
-  layoutDogfights() {
-    const w = this.world,
-      want = (this.dfWant ||= new Map());
-    want.clear();
-    const g = w.dogs;
-    if (!g) return;
-    const P = (30 * this.r.height) / 768,
-      c = (this._dfc ||= {}),
-      m = (this._dfm ||= { x: 0, y: 0 }),
-      me = this.player;
-    for (const [key, l] of g.cells) {
-      const n = l.length;
-      if (!n) continue;
-      w.dogCentre(key, m);
-      this.r.project(m.x, m.y, l[0].type.num('Layer_Z_Adjust', 0), c);
-      if (c.behind) continue;
-      const cols = Math.ceil(Math.sqrt(n)),
-        x0 = c.x - (Math.min(n, cols) * P) / 2;
-      let x = x0,
-        y = c.y,
-        k = 0;
-      for (const s of l) {
-        if (s.dead || s.player !== me || !s.fighters.length) continue;
-        // A squadron keeps its place in the cell's rows, but its icon only sits there while its fighters are at the
-        // dogfight (ours). One that is still flying in, or was called back to the ship it guards, keeps its icon over
-        // its fighters; before, the icon stayed at the dogfight far from the squadron until the fight was dropped.
-        const middle = this.boxCentre(s, (this._bc ||= {})),
-          z = middle.z,
-          atDogfight = (middle.x - m.x) ** 2 + (middle.y - m.y) ** 2 <= DOGFIGHT_PLACE_REACH ** 2,
-          q = atDogfight ? this.r.pickGround(x, y + ICON_LIFT * this.r.height, {}, z) : null;
-        if (q) {
-          q.z = z;
-          want.set(s, q);
-        }
-        x += P;
-        if (++k % cols === 0) {
-          x = x0;
-          y += P;
-        }
-      }
-    }
-  }
-
   boxCentre(s, out) {
     let x0 = Infinity,
       y0 = Infinity,
@@ -1457,83 +1459,9 @@ export class UI {
   }
 
   iconAt(s) {
-    if (!s.isSquad) return s;
-    const m = (this.icons ||= new WeakMap()),
-      f = this.overlayFrame,
-      parked = !s.direct && s.mode === 'idle' && s.about && s.about.cell;
-    let p = m.get(s);
-    if (!p) {
-      const c = this.boxCentre(s, {});
-      if (parked) {
-        c.x = s.about.x;
-        c.y = s.about.y;
-        c.z = s.type.num('Layer_Z_Adjust', 0);
-      }
-      m.set(s, (p = { x: c.x, y: c.y, z: c.z, tx: c.x, ty: c.y, tz: c.z, v: 0, f, docked: false }));
-      return p;
-    }
-    if (p.f === f) return p;
-    const stale = f - p.f > 1;
-    p.f = f;
-    if (s.hyper || stale) {
-      const c = this.boxCentre(s, (this._bc ||= {}));
-      p.x = p.tx = c.x;
-      p.y = p.ty = c.y;
-      p.z = p.tz = c.z;
-      p.v = 0;
-      return p;
-    }
-    // An icon is docked at its place in one dogfight cell: when the squadron takes another cell it glides there
-    // with its fighters instead of jumping to the new place.
-    if (!(s.mode === 'combat' && s.target && s.target.isSquad) || p.dockedCell !== s.dogKey) p.docked = false;
-    const slot = this.dfWant && this.dfWant.get(s);
-    if (slot) {
-      p.tx = slot.x;
-      p.ty = slot.y;
-      p.tz = slot.z;
-      if (p.docked) {
-        p.x = slot.x;
-        p.y = slot.y;
-        p.z = slot.z;
-        return p;
-      }
-    } else if (!parked) {
-      const c = this.boxCentre(s, (this._bc ||= {}));
-      p.tx = c.x;
-      p.ty = c.y;
-      p.tz = c.z;
-    }
-    const lead = s.fighters[0],
-      a = lead ? lead.type.num('Max_Thrust', 0) : 0;
-    let top = 0;
-    for (const u of s.fighters) if (u.speed > top) top = u.speed;
-    top /= 30;
-    const dx = p.tx - p.x,
-      dy = p.ty - p.y,
-      dz = p.tz - p.z,
-      d = Math.hypot(dx, dy, dz);
-    // The glide is the engine's, in logic frames: it runs for as much battle time as passed since the last drawn
-    // frame. Run once per drawn frame it went several times too fast at a high frame rate, and the icon flew to a far
-    // dogfight place long before its fighters, and back again when they turned to another target.
-    const frames = this.logicFramesShown || 0;
-    if ((slot || parked) && a > 0 && (p.v * p.v) / (2 * a) >= d) p.v -= a * frames;
-    else p.v += a * frames;
-    p.v = Math.max(0, Math.min(p.v, top));
-    const glide = p.v * frames;
-    if (d < glide || d < 1e-3) {
-      p.x = p.tx;
-      p.y = p.ty;
-      p.z = p.tz;
-      if (slot) {
-        p.docked = true;
-        p.dockedCell = s.dogKey;
-      }
-    } else {
-      p.x += (dx / d) * glide;
-      p.y += (dy / d) * glide;
-      p.z += (dz / d) * glide;
-    }
-    return p;
+    // The renderer already interpolates the presented hulls. A second glide
+    // toward a saved idle or dogfight cell lets the label drift off the unit.
+    return s.isSquad ? this.boxCentre(s, (this._iconAnchor ||= {})) : s;
   }
 
   screenRadius(s, sp) {
@@ -1589,8 +1517,39 @@ export class UI {
     return this.armedUsers ? this.armedUsers.filter(unit => !unit.dead) : this.mine();
   }
 
-  formationPace() {
-    const value = this.tacticalDesk?.paceValue();
+  paceHoldEnabled() {
+    const g = this.game;
+    return this.bar?.root.hasAttribute('data-battle-line') && localTactical(g) && !g.controlsLocked && !g.menus?.open &&
+      !g.cine?.on && !g.tacticalCinematics?.on && !g.tacticalMovies?.active && !g.over && !this.placing && !this.armed &&
+      !this.track?.on && !this.r.chase?.on && !this.direct;
+  }
+  cancelPaceHold(drop = false) {
+    if (this.pendingCommand?.paceStart != null) {
+      if (drop) this.pendingCommand = null;
+      else delete this.pendingCommand.paceStart;
+    }
+    if (this.paceHint) this.paceHint.hidden = true;
+  }
+  updatePaceHold() {
+    const press = this.pendingCommand;
+    if (press?.paceStart == null) return this.cancelPaceHold();
+    if (!this.paceHoldEnabled()) return this.cancelPaceHold(true);
+    if (this.moveDrag?.on || this.turnDrag || this.keys.has('ControlLeft') || this.keys.has('ControlRight') ||
+        this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('AltLeft') || this.keys.has('AltRight'))
+      return this.cancelPaceHold();
+    const elapsed = performance.now() - press.paceStart;
+    if (elapsed < 180) return;
+    const hint = (this.paceHint ||= Object.assign(document.body.appendChild(document.createElement('div')), { className: 'deck-pace-hint' }));
+    const text = movePaceText(movePaceAt(elapsed));
+    if (hint.hidden || hint.textContent !== text) {
+      hint.textContent = text;
+      hint.hidden = false;
+      hint.style.left = Math.max(4, Math.min(innerWidth - hint.offsetWidth - 4, press.x + 14)) + 'px';
+      hint.style.top = Math.max(4, press.y - 29) + 'px';
+    }
+  }
+  formationPace(override) {
+    const value = override ?? (this.bar?.root.hasAttribute('data-battle-line') ? 'default' : this.tacticalDesk?.paceValue());
     return value && value !== 'default' ? { formationPace: value } : {};
   }
 
@@ -1833,12 +1792,14 @@ export class UI {
     this.selSig = '';
   }
 
-  commandAt(x, y, attackMove, waypoint = false, fast = false) {
+  contextShipAt(x, y) {
+    const last = this.hover;
+    return this.systemUnder(last, x, y) || this.pick(x, y) || (last && !last.dead && this.sees(last) && !hiddenInJump(last) ? last : null);
+  }
+  commandAt(x, y, attackMove, waypoint = false, fast = false, pace) {
     const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
     if (!mine.length) return;
-    const last = this.hover;
-    const hit = this.systemUnder(last, x, y) || this.pick(x, y) || (last && !last.dead && this.sees(last) && !hiddenInJump(last) ? last : null);
-    const voice = this.voiceOf(mine);
+    const hit = this.contextShipAt(x, y);
     if (hit && hit.player.team !== this.player.team && hit.player.id >= 0 && !hit.isPad) {
       const hp = this.hardpointAt(hit, x, y);
       const priority = this.hardpointPriority?.value;
@@ -1853,7 +1814,7 @@ export class UI {
     const w = this.world;
     g.x = Math.max(w.min.x, Math.min(w.max.x, g.x));
     g.y = Math.max(w.min.y, Math.min(w.max.y, g.y));
-    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: !!attackMove, waypoint: !!waypoint, fast: !!fast, ...this.formationPace() });
+    this.game.command({ c: 'move', u: ids(mine), x: g.x, y: g.y, attack: !!attackMove, waypoint: !!waypoint, fast: !!fast, ...this.formationPace(hit ? undefined : pace) });
     this.pings.push({ x: g.x, y: g.y, t: 0, color: attackMove ? '#ffb347' : waypoint ? '#7fd4ff' : '#6be675', r: 40 });
     this.radarClick(g.x, g.y, attackMove);
     this.sayMove(mine, g.x, g.y, attackMove);
@@ -1865,14 +1826,12 @@ export class UI {
 
   minimapClick(e) {
     if (this.game.controlsLocked) return;
+    const cv = $('minimap'), w = this.world, sx = w.max.x - w.min.x, sy = w.max.y - w.min.y;
+    const point = radarFractions(cv.getBoundingClientRect(), e.clientX, e.clientY, sx, sy, diamondRadar(cv));
+    if (!point) return;
     if (e.button === 0) this.following = null;
-    const mm = $('minimap'),
-      rect = mm.getBoundingClientRect();
-    const w = this.world;
-    const fx = (e.clientX - rect.left) / rect.width,
-      fy = (e.clientY - rect.top) / rect.height;
-    const x = w.min.x + fx * (w.max.x - w.min.x),
-      y = w.max.y - fy * (w.max.y - w.min.y);
+    const x = w.min.x + point[0] * sx,
+      y = w.max.y - point[1] * sy;
     const armed = (e.button === 0 || e.button === 2) && ['attackmove', 'guard', 'move', 'waypoint'].includes(this.armed) ? this.armed : null;
     if (e.button === 2 || armed) {
       if (e.type === 'mousemove') {
@@ -1882,9 +1841,10 @@ export class UI {
       const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
       if (mine.length) {
         const attack = armed ? armed === 'attackmove' : e.ctrlKey;
+        const waypoint = armed === 'waypoint' || (armed !== 'guard' && e.button === 2 && e.shiftKey);
         if (armed === 'guard') this.game.command({ c: 'guard', u: ids(mine), t: 0, x, y });
-        else this.game.command({ c: 'move', u: ids(mine), x, y, attack: !!attack, waypoint: armed === 'waypoint', fast: e.detail >= 2 && armed !== 'waypoint', ...this.formationPace() });
-        this.pings.push({ x, y, t: 0, color: attack ? '#ffb347' : '#6be675', r: 40 });
+        else this.game.command({ c: 'move', u: ids(mine), x, y, attack: !!attack, waypoint: !!waypoint, fast: e.detail >= 2 && !waypoint, ...this.formationPace() });
+        this.pings.push({ x, y, t: 0, color: attack ? '#ffb347' : waypoint ? '#7fd4ff' : '#6be675', r: 40 });
         this.radarClick(x, y, attack);
         if (armed === 'guard') this.say(this.voiceOf(mine), 'SFXEvent_Guard', 'SFXEvent_Move');
         else this.sayMove(mine, x, y, attack);
@@ -2053,6 +2013,7 @@ export class UI {
     this.commandFeedback?.update(this);
     this.fleetPanel?.update();
     if (this.moveDrag) this.updateMoveDrag();
+    this.updatePaceHold();
     this.spaceFormation?.update(this);
     this.spaceProduction?.update(this, dt);
     this.fleetStances?.update();
@@ -2144,7 +2105,6 @@ export class UI {
       }
     }
     this.spaceOverview?.update(this);
-    this.layoutDogfights();
     const p = {},
       me = this.player;
     const decoy = this.world.decoy;
@@ -2170,8 +2130,8 @@ export class UI {
       grab = gb && gb.blank ? Math.max(16, Math.round(gb.blank.w * gb.scale * unit)) : 0;
     const grabHealth = gb && gb.health ? Math.max(10, Math.round(gb.health.w * gb.healthScale * unit)) : 0;
     this.overlayFrame = (this.overlayFrame || 0) + 1;
-    this.logicFramesShown = this.logicFramesSince();
     const shown = this.world.selectablesInto((this.shown ||= []));
+    const badgeStyle = remasteredUnitBadges(), compactMarkers = badgeStyle && battleLineMarkers(this.bar);
     if (this.contactMemory && (prefs.lastKnownContacts || this.tacticalDesk?.layers.contacts)) {
       this.contactMemory.update(this, shown);
       if (prefs.lastKnownContacts && this.spaceOverview.active) this.contactMemory.draw(g, this);
@@ -2192,8 +2152,9 @@ export class UI {
         s._iconY = p.y;
         continue;
       }
-      const size = grab ? grab : s.isSquad || s.isFighter ? Math.round(iconSize * 0.9) : iconSize;
-      const hasIcon = (unitIcon(s) || !!this.world.flagshipRiders?.has(s)) && this.drawUnitIcon(g, s, p.x, p.y, enemy, size);
+      const size = badgeStyle ? iconSize : grab ? grab : s.isSquad || s.isFighter ? Math.round(iconSize * 0.9) : iconSize;
+      const hasIcon = (unitIcon(s) || !!this.world.flagshipRiders?.has(s)) && this.drawUnitIcon(g, s, p.x, p.y, enemy, size, badgeStyle, owner, compactMarkers);
+      const modernBadge = hasIcon && badgeStyle;
       // the size on screen only matters without an icon, or for the corners drawn around a selected or hovered unit
       const contrast = prefs.combatReadability && s.selected;
       const cornered = contrast || !this.r.rings && (s.selected || s === this.hover);
@@ -2222,14 +2183,15 @@ export class UI {
         const w = overlayBarWidth(s, hasIcon, r, size, grabHealth),
           x = p.x - w / 2,
           y = hasIcon ? p.y + size / 2 + 9 : p.y - r - 9;
-        paintSpaceVitals(g, s, s.selected || s === this.hover, p.x, y, w);
+        if (!modernBadge) paintSpaceVitals(g, s, s.selected || s === this.hover, p.x, y, w);
+        const headerY = modernBadge ? unitBadgeTop(p.y, size, compactMarkers) : p.y - size / 2;
         if (!enemy && s.player.id >= 0) {
           const a = shownAbility(s.abilities),
             name = a && abilityIconName(a.def.kind, a.def.icon),
             rect = name && iconCanvasRect(name);
           if (rect) {
             const z = Math.round(size * 0.8),
-              top = hasIcon ? p.y - size / 2 - z - 3 : y - z - 8;
+              top = hasIcon ? headerY - z - 3 : y - z - 8;
             g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, Math.round(p.x - z / 2), Math.round(top), z, z);
           }
         }
@@ -2250,7 +2212,7 @@ export class UI {
           g.fillRect(x, y + 6, w * (1 - s.construction.left / s.construction.total), 2);
         }
         if (s === this.hover && this.game.setup.net && owner && owner !== me) {
-          const ty = hasIcon ? p.y - size / 2 - 5 : y - 10;
+          const ty = hasIcon ? headerY - 5 : y - 10;
           g.font = 'bold 12px "Segoe UI", sans-serif';
           g.textAlign = 'center';
           const tw = g.measureText(owner.name).width;
@@ -2323,8 +2285,11 @@ export class UI {
     }
     const hv = this.hover;
     const tracked = new Set();
-    for (const s of this.selection)
-      if (!s.isSquad && s.player === me && s.targetHp && s.targetHp.alive && !s.targetHp.unit.dead) tracked.add(s.targetHp);
+    for (const s of this.selection) {
+      if (s.dead || s.player !== me) continue;
+      const hp = s.isSquad ? s.order?.hp : s.targetHp;
+      if (hp?.alive && !hp.unit.dead && this.sees(hp.unit) && !hiddenInJump(hp.unit)) tracked.add(hp);
+    }
     const drawHp = (h, focus, isTracked) => {
       const w = {};
       h.worldPos(w);
@@ -2426,7 +2391,7 @@ export class UI {
       : null);
   }
 
-  drawUnitIcon(g, s, x, y, enemy, size) {
+  drawUnitIcon(g, s, x, y, enemy, size, modern, shown, compact = false) {
     const own = unitIcon(s),
       rect = own ? visibleIconRect((s._iconName ??= iconNameFor(s.type) || '')) : null;
     const ix = Math.round(x - size / 2),
@@ -2437,8 +2402,24 @@ export class UI {
     s._iconFrame = this.overlayFrame;
     const selected = s.selected && !enemy;
     const alpha = (s.isSquad ? s.fighters[0]?.cloaked : s.cloaked) ? 0.4 : s === this.hover || selected ? 1 : 0.9;
-    const shown = s.capture && this.world.shownOwner ? this.world.shownOwner(s) : s.player.id >= 0 ? s.player : null,
-      color = !shown ? '#9aa7b4' : (shown._hex ||= '#' + shown.color.getHexString());
+    const color = shown ? (shown._hex ||= '#' + shown.color.getHexString()) : '#9aa7b4';
+    const riders = this.world.flagshipRiders?.get(s);
+    if (modern) {
+      const badges = (this.unitBadges ||= new BattleUnitBadges(this.game.portraitPrep, false));
+      const atlas = iconAtlas(), focus = s.selected || s === this.hover;
+      const shield = !s.isSquad && s.maxShield > 0 ? (s.shieldBarDown ? 0 : s.shield / s.maxShield) : null;
+      const width = Math.min(size * prefs.barWidth, riders?.length ? size : Infinity);
+      if (own)
+        badges.paint(g, { type: s.type, body: s.fighters?.[0]?.type, faction: shown?.faction, x, y, size, color, selected, focus, alpha, atlas, rect,
+          health: s.healthFrac, shield, width, compact, heroType: s.heroType });
+      riders?.forEach((type, i) => {
+        const name = (type._riderIcon ??= iconNameFor(type) || '');
+        // Riders share the carrier's position, but do not have independent hull vitals here.
+        badges.paint(g, { type, faction: shown?.faction, x: x + (size + 4) * (i + (own ? 1 : 0)), y, size, color, selected, focus, alpha, atlas,
+          rect: name && visibleIconRect(name), health: !own && i === 0 ? s.healthFrac : null, shield, width, compact, heroType: s.type });
+      });
+      return own || !!riders?.length;
+    }
     const mode = selected ? 2 : s === this.hover ? 1 : 0,
       pad = 12;
     const seen = (this.iconSeen ||= new WeakMap()).get(s);
@@ -2468,8 +2449,7 @@ export class UI {
         g.restore();
       }
     }
-    const riders = this.world.flagshipRiders?.get(s),
-      first = own ? 1 : 0;
+    const first = own ? 1 : 0;
     if (riders)
       riders.forEach((t, i) => {
         const name = (t._riderIcon ??= iconNameFor(t) || ''),

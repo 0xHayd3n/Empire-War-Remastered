@@ -1,8 +1,8 @@
 // Start a stock land skirmish from the mounted title. A fresh browser profile keeps player data untouched.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' }),
       errors = [];

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { worker } = require('./test-relay-fixture.cjs');
 const port = +(process.env.SWR_COOP_RELAY_PORT || 9026);
 const relay = `http://127.0.0.1:${port}`;
@@ -15,9 +15,8 @@ const base = process.env.BASE_URL || 'http://127.0.0.1:8590/';
     const readyRelay = await service.ready;
     assert.equal(new URL(readyRelay).port, String(port));
     assert.equal((await fetch(relay)).status, 200);
-    // Disposable test Chrome is explicitly allowed to talk to our loopback-only relay.
-    browser = await chromium.launch({
-      channel: 'chrome',
+    // Disposable test Brave is explicitly allowed to talk to our loopback-only relay.
+    browser = await launchBrave({
       args: ['--enable-unsafe-swiftshader', '--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets']
     });
     const errors = [];
@@ -132,6 +131,17 @@ const base = process.env.BASE_URL || 'http://127.0.0.1:8590/';
     const ready = c =>
       c.frame.waitForFunction(() => window.game?.lock?.started && game.coopHud && !game.warming, null, { timeout: 110000 });
     await Promise.all([ready(host), ready(support)]);
+    if (process.env.COOP_FIBER === '1') {
+      const engines = await Promise.all([host, support].map(({ frame }) => frame.evaluate(() => ({
+        fiber: game.renderer.renderer.isFiberRenderer === true && game.renderer.renderer.fiberFrames > 0,
+        engine: game.renderer.spaceWrecks?.R.version(),
+        rule: game.setup.battlePhysicsRule,
+        network: !!game.setup.net
+      }))));
+      for (const client of engines)
+        assert.deepEqual(client, { fiber: true, engine: '0.17.3', rule: 0, network: true });
+      console.log('PASS both co-op clients draw on Fiber with local Rapier effects and the network physics rules');
+    }
     assert.match(await host.ui.locator('.convoy-run-readout').innerText(), /Fleet commander/);
     assert.match(await support.ui.locator('.convoy-run-readout').innerText(), /Support ·/);
     if (process.env.EW_CHECK_SHARED_PLAN) {

@@ -1,9 +1,9 @@
 // Measure visible pixels on the actual held stage with the same camera and
 // ground plane. Merely reporting a smaller scale parameter is insufficient.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

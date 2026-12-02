@@ -82,7 +82,7 @@ html:not(.no-portrait-badges) .b[data-portrait-class] > .cost {
   text-align: center;
 }
 html:not(.no-portrait-badges) #cmdbar .galactic-build[data-portrait-class] > .portrait-price,
-html:not(.no-portrait-badges) #cmdbar .hqueue:has([data-portrait-class]) > span {
+html:not(.no-portrait-badges) #cmdbar .hqueue:not([data-deck-queue]):has([data-portrait-class]) > span:not(.deck-unit-class) {
   inset: 1px auto auto 50% !important;
   transform: translateX(-50%) !important;
 }

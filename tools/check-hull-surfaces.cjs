@@ -1,5 +1,5 @@
 // The same two poses of one ordinary turn. Local mounted images stay outside the repo.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -12,7 +12,7 @@ const startFleet = require('./mounted-space-roster.cjs'),
 (async () => {
   const out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), 'universal-hull-surfaces'), gl ? 'webgl' : 'webgpu');
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce', serviceWorkers: 'block' }),
       errors = [];

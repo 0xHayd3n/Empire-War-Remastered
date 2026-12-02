@@ -72,6 +72,7 @@ export class SpaceShowcase {
       this.trayTop = top;
       this.node.style.setProperty('--showcase-left', left);
       this.node.style.setProperty('--showcase-top', top);
+      this.node.dispatchEvent(new Event('swr-hud-anchor', { bubbles: true }));
     }
   }
 

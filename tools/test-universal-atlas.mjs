@@ -392,6 +392,11 @@ assert.equal(planetCount(ff, variations, { map: 0 }), '2 planets');
     groups[0].children.map(r => r.title),
     ['Large', 'Small']
   );
+  // Selectors can append an estimate, but the atlas already displays its own count.
+  const authored = ['Full Galaxy Large (172)', 'Full Galaxy Medium (~133)', 'Full Galaxy Small (103)'].map(title => fam(title));
+  const [named] = mapSections({ scenario: false, maps: new Map(authored.map(f => [f, variations])) })[0].rows;
+  assert.equal(named.title, 'Full Galaxy');
+  assert.deepEqual(named.children.map(r => [r.title, r.f.title]), authored.map((f, i) => [['Large', 'Medium', 'Small'][i], f.title]));
   const restored = lists.flatMap(r => r.children || [r]).map(r => r.f);
   assert.equal(restored.length, families.length);
   assert.deepEqual(new Set(restored), new Set(families));

@@ -1,7 +1,7 @@
 // Mounted Universal, installed data. Time the click itself, including any wait on
 // a cold preload; do not start the clock when the board or its sidebar mounts.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const modes = {
   conquest: 'IDC_CUSTOM_CAMPAIGN_BUTTON',
   story: 'IDC_NEW_CAMPAIGN_BUTTON',
@@ -9,7 +9,7 @@ const modes = {
   instant: 'IDC_INSTANT_BATTLE_BUTTON'
 };
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({
       reducedMotion: process.env.MOTION || 'no-preference',

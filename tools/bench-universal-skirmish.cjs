@@ -8,7 +8,7 @@ const { createHash } = require('node:crypto');
 const { requestTimestampQueries, measureFleet } = require('./webgpu-frame-timing.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const pct = (xs, p) => +[...xs].sort((a, b) => a - b)[Math.ceil(xs.length * p) - 1].toFixed(1);
 function battlePin() {
@@ -49,7 +49,7 @@ function battlePin() {
   const shot = process.env.BENCH_SHOT;
   if (engagementMode) assert(domain === 'space' && report && !process.env.PROFILE, 'Fleet engagement needs BENCH_BATTLE=space, BENCH_REPORT and no JS profiler');
   if (shot || timing) assert(engagementMode, 'BENCH_SHOT and BENCH_GPU_TIMING need BENCH_ENGAGEMENT=1');
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
@@ -204,7 +204,7 @@ function battlePin() {
           w = g.world,
           begin = w.time,
           raf = () => new Promise(requestAnimationFrame),
-          gaps = [];
+          gaps = [], frameTrace = [];
         const ctx = g.setup.mode === 'land' && document.getElementById('minimap').getContext('2d'),
           drawImage = ctx && ctx.drawImage;
         let radarPaints = 0;
@@ -217,7 +217,9 @@ function battlePin() {
           while (now - start < 5000) {
             const next = await raf();
             hidden ||= document.hidden;
-            gaps.push(next - now);
+            const gapMs = next - now;
+            gaps.push(gapMs);
+            frameTrace.push({ elapsedMs: next - start, gapMs, simTime: w.time, units: w.units.length });
             now = next;
           }
         } finally {
@@ -233,13 +235,15 @@ function battlePin() {
           units: w.units.length,
           worker: !!g.mirror,
           frames: gaps,
+          frameTrace,
           ...(ctx ? { radarPaints } : {}),
           worstMs: Math.max(...gaps),
           over33ms: gaps.filter(ms => ms > 33.4).length
         };
       });
+      const { frameTrace, ...metrics } = result;
       const battle = {
-        ...result,
+        ...metrics,
         frames: result.frames.length,
         frameP50: pct(result.frames, 0.5),
         frameP95: pct(result.frames, 0.95),
@@ -276,7 +280,8 @@ function battlePin() {
           schema: 'ewr-skirmish-battle-perf/1',
           capturedAt: new Date().toISOString(),
           pin: { ...pin, build, edition, domain, startAfter, origin: new URL(base).origin, chrome: browser.version(), headless: true, profile: !!session },
-          battle
+          battle,
+          frameTrace
         };
         fs.writeFileSync(file, JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
         console.log('Report ' + file);

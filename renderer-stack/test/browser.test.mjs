@@ -1,11 +1,11 @@
 // Browser smoke test for the built Fiber runtime: real WebGL2 renderer, real R3F frame
 // draws, native nested/auxiliary passes, the r169 texture bridge, and teardown.
 // Run with: node renderer-stack/test/browser.test.mjs
-// Skips (exit 0) when system Chrome is unavailable; the mounted check remains the
+// Skips (exit 0) when Brave is unavailable; the mounted check remains the
 // authoritative acceptance test.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { launchBrave } from '../../tools/brave-browser.cjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,8 +14,6 @@ import { buildRendererStack } from '../build.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STACK = path.resolve(HERE, '..');
 const REPO = path.resolve(STACK, '..');
-const requireFromRepo = createRequire(path.join(REPO, 'package.json'));
-const { chromium } = requireFromRepo('playwright-core');
 
 const HARNESS = `<!doctype html>
 <meta charset="utf-8">
@@ -268,9 +266,9 @@ async function main() {
   try {
     await buildRendererStack({ outputDir: buildDir, log: () => {} });
     try {
-      browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+      browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
     } catch (error) {
-      console.log(`SKIP renderer-stack browser smoke: system Chrome unavailable (${error.message.split('\n')[0]})`);
+      console.log(`SKIP renderer-stack browser smoke: Brave unavailable (${error.message.split('\n')[0]})`);
       return;
     }
     const page = await browser.newPage({ viewport: { width: 480, height: 320 } });

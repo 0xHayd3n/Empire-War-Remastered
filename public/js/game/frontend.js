@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { expansion } from '../edition.js';
 import { MenuArtwork } from './menuartwork.js';
 import { Menus } from './menus.js';
 import { titleMenu } from './titlemenu.js';
@@ -243,6 +244,9 @@ export class FrontEnd {
   }
 
   async pickEra(mode, dlg, presentation) {
+    // The Universal conquest atlas catalogs Forces of Corruption campaigns.
+    // Base Empire at War must start with a campaign from its own mounted data.
+    if (mode === 'conquest' && !expansion() && this.universal.current === 'stock') return this.campaign(dlg);
     if (['conquest', 'story', 'skirmish', 'instant'].includes(mode)) {
       const button = dlg.ctl({ conquest:'IDC_CUSTOM_CAMPAIGN_BUTTON', story:'IDC_NEW_CAMPAIGN_BUTTON', skirmish:'IDC_SKIRMISH_GAMES_BUTTON', instant:'IDC_INSTANT_BATTLE_BUTTON' }[mode]);
       await (await this.previews?.ready)?.(mode);

@@ -1,10 +1,10 @@
 // Same visible T2-B mesh pieces after settling, then an allied heavy tank is
 // ordered through them. No impulses, position changes during travel, steering
 // patches, or damage to the mover by this fixture.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ serviceWorkers: 'block' }),
       err = [];

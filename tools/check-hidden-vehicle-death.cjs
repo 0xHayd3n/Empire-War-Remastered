@@ -1,9 +1,9 @@
 // Mounted timing/control fixture: identical T2-B deaths with a finite, different-model
 // clone. Only the detailed non-obstacle must avoid the second Three.js instance.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage(),
       errors = [];

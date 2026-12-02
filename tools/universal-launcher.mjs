@@ -1,8 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import { campaignOrbit } from './workshop-battle-art.mjs';
-import { execFile } from 'node:child_process';
-import path from 'node:path';
+import { openBraveGame } from './open-brave-game.mjs';
 import { titleWorkshop } from './title-workshop.mjs';
 import { atlasStore } from './universal-atlas.mjs';
 import { readLibrary } from './workshop-library.mjs';
@@ -20,22 +19,11 @@ const hostFiles = new Map(
     ['/fonts/aurebesh-af/AurebeshAF-Canon.otf', 'fonts/aurebesh-af/AurebeshAF-Canon.otf', 'font/otf']
   ].map(([route, file, type]) => [route, { url: new URL('../public/' + file, import.meta.url), type }])
 );
-function openWindowsURL(url) {
-  if (process.platform === 'win32')
-    execFile(
-      path.join(process.env.SystemRoot, 'System32', 'rundll32.exe'),
-      ['url.dll,FileProtocolHandler', url],
-      { windowsHide: true },
-      e => {
-        if (e) console.warn('Open the printed game address.');
-      }
-    );
-}
 export async function serveUniversal(
   port,
   openBrowser,
   startGame,
-  { home = libraryHome(), library = readLibrary(), open = openWindowsURL } = {}
+  { home = libraryHome(), library = readLibrary(), open = openBraveGame } = {}
 ) {
   if (!Number.isInteger(port) || port < 1 || port + order.length > 65535)
     throw new Error('Universal needs eight consecutive loopback ports.');

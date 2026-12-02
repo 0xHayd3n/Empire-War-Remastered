@@ -7,7 +7,7 @@
  *   overrides), scene #ground-offensive. Gameplay lives in the play.html frame
  *   inside the mount's #game iframe; play.html is never opened directly and the
  *   classic sibling checkout is never used.
- *   Requires Chrome and playwright-core (NODE_PATH or EW_PW may supply it).
+ *   Requires Brave and playwright-core.
  *
  * WHAT IS EXERCISED
  *   A real solo LandWorld, paused, stepped only by world.update(1/30). A real
@@ -89,14 +89,7 @@ const TICKS_OPEN = 600;   // 20 s sim; a 480 u lane at the measured ~33 u/s need
 const TICKS_PINCH = 700;  // 23 s sim; a 478-523 u obstructed route needs ~16-18 s
 const CROWD = 8;
 
-function playwright() {
-  for (const t of [process.env.EW_PW, 'playwright-core']) {
-    if (!t) continue;
-    try { return require(t); } catch {}
-  }
-  throw new Error('playwright-core not found; set EW_PW to its directory');
-}
-const { chromium } = playwright();
+const { launchBrave } = require('./brave-browser.cjs');
 
 const PASS = {
   acceptance: 'command placement for every selected squad, each ordered within 200 u of the requested point, one live multi-squad group (>=2 members)',
@@ -139,7 +132,7 @@ const brief = T => ({
 });
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: !options.play, args: ['--enable-unsafe-swiftshader'], protocolTimeout: 600000 });
+  const browser = await launchBrave({ headless: !options.play, args: ['--enable-unsafe-swiftshader'], protocolTimeout: 600000 });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -397,6 +390,7 @@ const brief = T => ({
       const m0 = R ? R.motionStops : null, i0 = R ? R.impacts : null;
       const simStart = w.time;
       let offOpen = 0, offKeys = new Set(), pen = { depth: 0, pair: null, tick: -1 }, minOther = Infinity, otherNear = null;
+      const overlapsByClass = {};
       const pin = new Map(units.map(u => [u, { run: 0, max: 0, ticks: 0, since: -1 }]));
       const live = q => !q.dead && q.members.some(u => !u.dead && (u.path.length > 0 || (q.formSpeed ? q.formSpeed.v > 0 : false) || !!q.formMove));
       for (let i = 0; i < cfg.ticks; i++) {
@@ -425,7 +419,14 @@ const brief = T => ({
           const A = track[a].u, B = track[b].u;
           if (A.dead || B.dead) continue;
           const r = (A.hitRadius || 0) + (B.hitRadius || 0), d = Math.hypot(A.x - B.x, A.y - B.y);
-          if (r - d > pen.depth) pen = { depth: +(r - d).toFixed(2), pair: [A.__jam, B.__jam], tick: i, d: +d.toFixed(2), r: +r.toFixed(2) };
+          const pair = A.foot && B.foot ? 'infantry' : A.foot || B.foot ? 'mixed' : 'vehicles';
+          if (r - d <= (overlapsByClass[pair]?.depth ?? 0) && r - d <= pen.depth) continue;
+          const hit = {
+            depth: +(r - d).toFixed(2), pair: [A.__jam, B.__jam], tick: i, d: +d.toFixed(2), r: +r.toFixed(2),
+            bodies: [A, B].map(u => ({ type:u.type.name, member:u.squad.members.indexOf(u), x:u.x, y:u.y, heading:u.heading, speed:u.v, cap:u.ccCap, goal:u.path.at(-1), squadGoal:u.squad.box?.path.at(-1), lane:!!u.vehicleLane }))
+          };
+          if (r - d > (overlapsByClass[pair]?.depth ?? 0)) overlapsByClass[pair] = hit;
+          if (r - d > pen.depth) pen = hit;
         }
         if (i % 15 === 0) for (const t of track) {
           if (t.u.dead) continue;
@@ -489,7 +490,7 @@ const brief = T => ({
           stuckStates: perSquad.filter(p => p.stuckEnd).map(p => ({ id: p.id, path: p.path, mv: p.mv, toSlot: p.finalToSlot, pos: p.lastPos }))
         },
         clipping: { unitTicksOffOpen: offOpen, keys: [...offKeys] },
-        penetration: pen,
+        penetration: pen, overlapsByClass,
         others: { minGap: isFinite(minOther) ? +minOther.toFixed(0) : null, near: otherNear },
         authority: { motionStops: R ? R.motionStops - m0 : null, impacts: R ? R.impacts - i0 : null },
         hurt: J.hurt.filter(h => h.k !== 'other'), hurtOther: J.hurt.filter(h => h.k === 'other').length,

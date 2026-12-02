@@ -432,7 +432,7 @@ export class ScriptUI {
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const edited=rec.b.closest('[data-geometry-edited]');
+      const edited = rec.b.closest('[data-geometry-edited], [data-hud-placed]');
       const box=edited && rec.b.getBoundingClientRect();
       if(box && (!box.width || !box.height))continue;
       const x = box ? mesh.rect.x+(clientX-box.left)/box.width*mesh.rect.w : (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];

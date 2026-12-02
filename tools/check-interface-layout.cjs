@@ -1,14 +1,15 @@
 // Fresh browser storage; uses the mounted game window, not a synthetic HUD.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const mode = process.argv[2] || 'space',
   name = { space: 'Space', land: 'Land', galaxy: 'Galaxy Map' }[mode];
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    if (process.argv.includes('--checkout')) await require('./use-checkout-universal.cjs').useCheckout(page);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(45000);
@@ -164,7 +165,7 @@ const mode = process.argv[2] || 'space',
       assert.equal(await deck.locator('#reinforceWin').count(), 1);
       // A disposable reserve makes the real game's tray and placement handler testable
       // without waiting for AI battles or changing any saved campaign.
-      await frame.evaluate(() => {
+      await frame.evaluate(mode => {
         const b = game.ui.bar,
           p = b.player;
         if (!p.reinforcements.length) {
@@ -172,10 +173,16 @@ const mode = process.argv[2] || 'space',
           if (!type) throw Error('Missing mounted player unit for reserve');
           p.reinforcements.push(type);
         }
+        // A full-cap army legitimately makes every card non-interactive.
+        // Provide room in the disposable fixture; do not bypass the card handler.
+        if (mode === 'land') {
+          const world = game.world;
+          world.popOverride = Math.max(p.popCap, p.pop + Math.max(...p.reinforcements.map(t => world.popOf(t))));
+        }
         b.refresh();
-      });
+      }, mode);
       await deck.locator('[data-component="B_REINFORCEMENT"]').click();
-      const card = deck.locator('#reinforceWin .rslot').first();
+      const card = deck.locator('#reinforceWin .rslot[tabindex="0"]').first();
       assert.equal(Math.round((await card.boundingBox()).width), 56);
       await card.press('Enter');
       assert(await frame.evaluate(() => !!game.ui.placing), 'Docked reserve still arms placement');

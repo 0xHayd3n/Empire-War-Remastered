@@ -1,4 +1,5 @@
 import { viewOptions } from './viewpreferences.js';
+import { tacticalViewYaw } from './battleline-map.js';
 import { spaceBattleLook } from '../battlelook.js';
 import { battlePrefs, hasBattleAtmosphere } from '../battlerealism.js';
 import { CloseSubject } from './close-subject.js';
@@ -278,8 +279,12 @@ export class CameraRig {
       ? this.pitch + ((s.pitchZoomedIn * DEG - this.pitch) * (s.pitchZoomBegin - t)) / s.pitchZoomBegin
       : this.pitch;
   }
+  viewYaw() {
+    return tacticalViewYaw(this.yaw, this.tacticalBearing?.(), -Math.PI / 2 - (this.spec?.yawDefault || 0) * DEG);
+  }
   forward() {
-    return { x: Math.cos(this.yaw + Math.PI), y: Math.sin(this.yaw + Math.PI) };
+    const yaw = this.viewYaw();
+    return { x: -Math.cos(yaw), y: -Math.sin(yaw) };
   }
   pan(right, fwd) {
     const f = this.forward();
@@ -312,9 +317,10 @@ export class CameraRig {
       sy = (Math.random() - 0.5) * this.shake * viewOptions.spaceShake;
       this.shake *= Math.exp(-dt * 5);
     }
+    const yaw = this.viewYaw();
     c.position.set(
-      this.x + Math.cos(this.yaw) * cp * this.dist + sx,
-      this.y + Math.sin(this.yaw) * cp * this.dist + sy,
+      this.x + Math.cos(yaw) * cp * this.dist + sx,
+      this.y + Math.sin(yaw) * cp * this.dist + sy,
       this.z + sp * this.dist
     );
     c.up.set(0, 0, 1);
@@ -642,7 +648,8 @@ const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-p
 export class Renderer {
   static async create(container, spare = null) {
     if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
-    const fiber = await openFiberRenderer(glOptions());
+    // Battle AA is managed by PostFX so the Fiber context need not be recreated.
+    const fiber = await openFiberRenderer({ ...glOptions(), antialias: false });
     return new Renderer(container, fiber ? null : await startGPU(), fiber);
   }
 

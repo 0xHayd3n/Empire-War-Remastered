@@ -1,11 +1,11 @@
 // Read-only optical comparison on the mounted Universal installation. No textures,
 // model bytes or game state are exported. Optional local same-camera contact sheets.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path');
 async function compare() {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage();
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

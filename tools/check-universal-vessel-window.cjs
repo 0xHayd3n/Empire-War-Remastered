@@ -1,6 +1,6 @@
 // Native title -> disposable stock galaxy -> staged tactical encounter -> OPFS
 // tactical reload -> actual retreat/result -> fleet split/galactic reload -> re-entry.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -27,7 +27,7 @@ const { chromium } = require('playwright-core'),
         no(Error('Port unavailable'));
       });
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     page.setDefaultTimeout(90000);
     page.on('pageerror', e => console.error('page', e));

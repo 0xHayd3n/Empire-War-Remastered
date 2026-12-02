@@ -1,10 +1,10 @@
 // Fresh mounted profile. Capture real canvas operations (not a settings/storage round trip).
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const {topic,stepTo}=require('./gameplay-test-fields.cjs');
 const space = process.argv.includes('--space');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }),
       errors = [];

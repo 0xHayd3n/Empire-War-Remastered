@@ -1,6 +1,6 @@
 // Check the all-map default on a real Workshop map; then remove its dome metadata in
 // this isolated QA session to exercise the missing-asset and Original rollback paths.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -11,7 +11,7 @@ const { chromium } = require('playwright-core'),
     gl = process.env.LOOK_BACKEND === 'webgl';
   const out = path.join(os.tmpdir(), 'universal-immersive-weather', 'coverage');
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1152, height: 720 } }),
       errors = [];

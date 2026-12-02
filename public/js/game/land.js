@@ -8,7 +8,7 @@ import { loadModel, buildModel } from '../model.js';
 import { loadALO } from '../alo.js';
 import { loadALA, animName, AnimState, knownAnimations } from '../ala.js';
 import { findFiles } from '../vfs.js';
-import { heightAt, CELL, paveTerrain } from './terrain.js';
+import { heightAt, terrainStrike, CELL, paveTerrain } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 import { surfaceAt, surfaceStatus, surfaceLight, surfaceEffect, NO_SURFACE, SURFACE_KEY } from './landsurface.js';
 import { CombatMods, MOD, combatBonus, LAND, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
@@ -16,7 +16,7 @@ import { animKinds } from './animkinds.js';
 import { tacticalCost, padCost, tacticalRules } from './tacticalrules.js';
 import { postTransitionSeconds } from './battlefrontrules.js';
 import { LandPaths } from './landpath.js';
-import { trafficSections, columnTargets, crowdDetour } from './land-formation-traffic.js';
+import { trafficSections, columnTargets, crowdDetour, infantryStride } from './land-formation-traffic.js';
 import { POSE_MARGIN } from './landinstances.js';
 import { cachedPose, settlePose } from './posecache.js';
 import { tickCraterGait, clearCraterGait } from './crater-gait.js';
@@ -32,7 +32,7 @@ import { diminishedHit, normalDamage } from './diminishing.js';
 import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
 import { fireNum, startingWeapon, thrownReach, fixedMuzzle } from './weaponswap.js';
-import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from './landcollide.js';
+import { tickCollisions, resetCollideIds, collisionClass, terrainRound, yieldToVehicleLanes } from './landcollide.js';
 import { isSpawner } from './landgarrison.js';
 import { LandShotRows } from './land-shot-rows.js';
 import { collisionOf, collisionBoxOf, projectileHullOf, meshHit, shapeOf } from './collmesh.js';
@@ -47,6 +47,8 @@ import {
   rocketPath,
   boomerangPath,
   pathAt as shotPathAt,
+  PROJECTILE_SWEEP_RULE,
+  remainingFlight,
   sweep,
   leadTurning
 } from './projflight.js';
@@ -2906,8 +2908,40 @@ export class LandWorld {
     if (this.credits[side] < costOf(uc, this.factions[side])) return 'Not enough credits';
     this.credits[side] -= costOf(uc, this.factions[side]);
     const secs = timeOf(uc) * this.mods[side].build;
-    site.building = { uc, type: uc, side, left: secs, total: secs };
+    const job = (site.building = { uc, type: uc, side, left: secs, total: secs });
+    if (secs > 0) void this.showSiteConstruction(site, job);
     return null;
+  }
+
+  async showSiteConstruction(site, job) {
+    const final = db.type(job.uc.str('Tactical_Buildable_Constructed')) || job.uc;
+    for (const type of new Set([job.uc, final])) {
+      const file = type.str('Land_Model_Name');
+      if (!file) continue;
+      const clip = await animOf(type, 'BUILD');
+      if (site.building !== job || job.done) return;
+      if (!clip) continue;
+      const inst = await loadModel(file, { teamColor: this.teamColorFor(job.side, type), livery: this.liveryFor(job.side), alts: true }).catch(() => null);
+      if (site.building !== job || job.done) return;
+      if (!inst) continue;
+      const holder = new THREE.Group();
+      holder.add(inst.root);
+      holder.position.set(site.x, site.y, site.mdu || site.wall ? site.z : heightAt(this.terrain, site.x, site.y));
+      placeRotation(holder, site.rot);
+      holder.scale.setScalar(type.num('Scale_Factor', 1) * site.scale);
+      const anim = new AnimState(inst, clip);
+      anim.seek(1 - job.left / job.total);
+      inst.syncFromBones();
+      job.preview = { holder, inst, anim };
+      this.scene.add(holder);
+      return;
+    }
+  }
+
+  clearSiteConstruction(job) {
+    if (!job?.preview) return;
+    this.scene.remove(job.preview.holder);
+    job.preview = null;
   }
 
   async finishSite(site, uc, side = site.side) {
@@ -2915,11 +2949,13 @@ export class LandWorld {
     const file = type.str('Land_Model_Name'),
       inst = file && (await loadModel(file, { teamColor: this.teamColorFor(side, type), livery: this.liveryFor(side), alts: true }).catch(() => null));
     if (!inst) {
+      this.clearSiteConstruction(site.building);
       site.building = null;
       return null;
     }
     const holder = new THREE.Group();
     holder.add(inst.root);
+    holder.visible = false;
     if (!site.mdu && !site.wall) site.z = heightAt(this.terrain, site.x, site.y);
     holder.position.set(site.x, site.y, site.z);
     placeRotation(holder, site.rot);
@@ -3071,9 +3107,11 @@ export class LandWorld {
     }
     const idleA = await animOf(type, 'IDLE'),
       buildA = idleA ? null : await animOf(type, 'BUILD');
-    if (idleA)
+    if (idleA) {
       u.anim = new AnimState(inst, idleA, { loop: true, time: simRandom() * idleA.duration, speed: type.num('Idle_Anim_00_Rate_Mod', 1) });
-    else if (buildA) {
+      u.anim.pose();
+      inst.syncFromBones();
+    } else if (buildA) {
       new AnimState(inst, buildA).seek(1);
       inst.syncFromBones();
     } else {
@@ -3092,6 +3130,8 @@ export class LandWorld {
       if (Number.isFinite(low) && low - site.z > 4) holder.position.z -= low - site.z;
     }
     equip(u);
+    this.clearSiteConstruction(site.building);
+    holder.visible = true;
     site.structure = u;
     site.building = null;
     site.side = side;
@@ -3216,6 +3256,7 @@ export class LandWorld {
   cancelSite(site) {
     const b = site && site.building;
     if (!b || b.done) return;
+    this.clearSiteConstruction(b);
     site.building = null;
     this.credits[b.side] += costOf(b.uc, this.factions[b.side]);
   }
@@ -3329,19 +3370,20 @@ export class LandWorld {
       u.lagDt = (u.lagDt || 0) + dt;
       return;
     }
-    if (L && (L.len > 0 || L.wid > 0) && !u.foot && !u.flies && !u.flight && u.scriptZ === undefined) {
-      const c = Math.cos(u.heading),
-        sn = Math.sin(u.heading),
-        a = L.len / 2,
-        b = L.wid / 2,
-        t = this.terrain;
-      const fz = a > 0 ? heightAt(t, u.x + c * a, u.y + sn * a) - heightAt(t, u.x - c * a, u.y - sn * a) : 0;
-      const sz = b > 0 ? heightAt(t, u.x - sn * b, u.y + c * b) - heightAt(t, u.x + sn * b, u.y - c * b) : 0;
-      const gx = a > 0 ? fz / (2 * a) : 0,
-        gy = b > 0 ? sz / (2 * b) : 0;
-      _up.set(-(gx * c - gy * sn), -(gx * sn + gy * c), 1).normalize();
+    if (L && !u.foot && !u.flies && !u.flight && u.scriptZ === undefined && u.kind === 'VEHICLE') {
+      const c = Math.cos(yaw), sn = Math.sin(yaw), t = this.terrain;
+      // Mods without authored wheelbase dimensions still have a gameplay
+      // footprint. Sample across that footprint instead of a single vertex.
+      const a = Math.max(6, L.len / 2 || u.hitRadius || 12), b = Math.max(6, L.wid / 2 || a * .7);
+      const fz = heightAt(t, u.x + c * a, u.y + sn * a) - heightAt(t, u.x - c * a, u.y - sn * a),
+        sz = heightAt(t, u.x - sn * b, u.y + c * b) - heightAt(t, u.x + sn * b, u.y - c * b);
+      const clampSlope = n => Math.max(-.38, Math.min(.38, n));
+      const response = 1 - Math.exp(-dt * 10), scale = u.lift > 0 || u.hoverH > 0 ? .25 : 1;
+      u.slopeX = (u.slopeX || 0) + (clampSlope(fz / (2 * a)) * scale - (u.slopeX || 0)) * response;
+      u.slopeY = (u.slopeY || 0) + (clampSlope(sz / (2 * b)) * scale - (u.slopeY || 0)) * response;
+      _up.set(-(u.slopeX * c - u.slopeY * sn), -(u.slopeX * sn + u.slopeY * c), 1).normalize();
       u.holder.quaternion.copy(_tilt.setFromUnitVectors(_Z, _up)).multiply(_turn.setFromAxisAngle(_Z, yaw + Math.PI / 2));
-      u.holder.position.z = u.z + Math.abs(fz) / 5;
+      u.holder.position.z = u.z + Math.abs(u.slopeX) * a * .4;
     }
     if (this.interp) {
       if (!u.inPose) {
@@ -3581,11 +3623,14 @@ export class LandWorld {
         this.groupMarch(this.marchGroup(q));
         if (!q.march || q.foe) continue;
         if (Math.hypot(lead.x - q.march.x, lead.y - q.march.y) < 70) q.march = null;
-        else if (!moving && !fighting) {
+        else if (!moving && !q.box?.path.length && !fighting) {
           const S = q.marchStill;
-          if (S && S.of === q.march && Math.hypot(lead.x - S.x, lead.y - S.y) < 15) q.march = null;
+          const attempts = S?.of === q.march && Math.hypot(lead.x - S.x, lead.y - S.y) < 15 ? S.attempts : 0;
+          // Formation regrouping after combat can clear the first recovery path
+          // before the squad moves. Give it one more try before dropping the march.
+          if (attempts >= 2) q.march = null;
           else {
-            q.marchStill = { x: lead.x, y: lead.y, of: q.march };
+            q.marchStill = { x: attempts ? S.x : lead.x, y: attempts ? S.y : lead.y, of: q.march, attempts: attempts + 1 };
             this.order(q, q.march.x, q.march.y);
           }
         }
@@ -3958,13 +4003,20 @@ export class LandWorld {
       }
     });
     for (const site of this.sites) {
-      if (site.padHolder) site.padHolder.visible = !site.structure;
       const b = site.building;
-      if (b && !site.base && !this.ally(site.point.side, b.side)) {
+      if (site.padHolder) site.padHolder.visible = !site.structure && !b?.preview;
+      if (b && !b.done && !site.base && !this.ally(site.point.side, b.side)) {
+        this.clearSiteConstruction(b);
         site.building = null;
         continue;
       }
-      if (b && !b.done && (b.left -= dt) <= 0) {
+      if (!b || b.done) continue;
+      b.left -= dt;
+      if (b.preview) {
+        b.preview.anim.seek(1 - b.left / b.total);
+        b.preview.inst.syncFromBones();
+      }
+      if (b.left <= 0) {
         b.done = true;
         this.finishSite(site, b.uc, b.side);
       }
@@ -5007,6 +5059,17 @@ export class LandWorld {
     const from0 = once || (u.fromStart && K === 'MOVE') || (u.preTurn && /^TURN[LR]/.test(K));
     u.fromStart = false;
     if (clockOnly) return a; // the death clock needs the clip, not bone bindings
+    if (!a && !once && u.foot) {
+      // A missing state clip is not an instruction to use the bind pose. Use
+      // an authored stance from the same mounted rig without looping its walk.
+      const hold = u.anim?.anim || u.anims.attack || u.anims.move;
+      if (hold) {
+        u.anim = new AnimState(u.inst, hold, { time: u.anim?.time || 0 });
+        u.anim.pose();
+        u.anim.done = true;
+        return hold;
+      }
+    }
     u.anim = a ? new AnimState(u.inst, a, { loop: !once, time: from0 ? 0 : simRandom() * a.duration, speed: this.animRate(u, K) }) : null;
     if (u.anim) {
       u.animAt = this.time;
@@ -6295,14 +6358,21 @@ export class LandWorld {
   }
 
   flyShot(s, dt) {
-    const P = s.w.proj,
-      step = s.speed * dt,
+    const P = s.w.proj, cat = s.cat,
+      swept = this.battlePhysicsRule >= PROJECTILE_SWEEP_RULE,
+      limit = swept && cat !== CAT.LIGHT_SABER ? (P._life ??= P.num('Projectile_Max_Lifetime', 0)) : 0,
+      remaining = swept && cat !== CAT.LIGHT_SABER
+        ? remainingFlight(s.age, s.flown, s.speed, cat === CAT.GRENADE && limit > 0 ? 0 : s.reach, limit)
+        : Infinity,
+      expires = dt >= remaining;
+    dt = Math.min(dt, remaining);
+    const step = s.speed * dt,
       x0 = s.x,
       y0 = s.y,
       z0 = s.z;
+    let pathEnded = false;
     s.age += dt;
     if (s.dud && s.left <= 0) return this.shotEnds(s, null);
-    const cat = s.cat;
     if (cat === CAT.MISSILE) {
       let T = s.target;
       if (!T || T.dead || T.inside) {
@@ -6326,13 +6396,14 @@ export class LandWorld {
         let gx = T.x,
           gy = T.y,
           gz = T.z + T.aimZ;
-        if (s.ox && s.oy && s.oz) {
+        if (swept ? s.ox || s.oy || s.oz : s.ox && s.oy && s.oz) {
           const h = T.heading || 0,
             c = Math.cos(h),
             si = Math.sin(h);
-          gx += s.ox * c - s.oy * si;
-          gy += s.ox * si + s.oy * c;
-          gz += s.oz;
+          const ox = s.ox || 0, oy = s.oy || 0;
+          gx += ox * c - oy * si;
+          gy += ox * si + oy * c;
+          gz += s.oz || 0;
         }
         const wx = gx - s.x,
           wy = gy - s.y,
@@ -6354,7 +6425,8 @@ export class LandWorld {
       s.vx = _at.dx * s.speed;
       s.vy = _at.dy * s.speed;
       s.vz = _at.dz * s.speed;
-      if (s.flown >= s.path.total) {
+      pathEnded = s.flown >= s.path.total;
+      if (pathEnded && !swept) {
         s.ax = s.x;
         s.ay = s.y;
         return this.shotEnds(s, null);
@@ -6380,7 +6452,7 @@ export class LandWorld {
           if (!this.shotMeets(o, s) || (o.x - s.x) ** 2 + (o.y - s.y) ** 2 + (o.z + o.aimZ * 0.6 - s.z) ** 2 > r * r) continue;
           this.hurt(o, s.damage * db.damageMod(s.w.damageType, o.armor), s.from, '', s.w.proj);
         }
-    } else if (cat !== CAT.STATIC_BOMB) {
+    } else if (cat !== CAT.STATIC_BOMB && (!swept || dt > 0)) {
       let hit = null,
         ht = 2;
       for (const o of this.foesNear(s.x, s.y, step + this.hitMax, step)) {
@@ -6413,31 +6485,34 @@ export class LandWorld {
           hit = o;
         }
       }
-      const gz = heightAt(this.terrain, s.x, s.y);
-      const ga = z0 - heightAt(this.terrain, x0, y0),
-        T = s.target,
-        closing =
-          cat === CAT.DEFAULT &&
-          !!T &&
-          !T.dead &&
-          T.x !== undefined &&
-          Math.sign(s.x - x0) === Math.sign(T.x - x0) &&
-          Math.sign(s.y - y0) === Math.sign(T.y - y0) &&
-          Math.sign(s.z - z0) === Math.sign(T.z + (T.aimZ || 0) - z0);
-      if (!closing && s.z < gz && ga > 0) {
-        const gt = ga / (ga - (s.z - gz));
-        if (!hit || gt < ht) {
-          hit = null;
-          ht = gt;
-          s.ground = true;
-        }
+      let gt = -1;
+      if (swept) gt = terrainStrike(this.terrain, x0, y0, z0, s.x, s.y, s.z, Math.min(ht, 1));
+      else {
+        const gz = heightAt(this.terrain, s.x, s.y),
+          ga = z0 - heightAt(this.terrain, x0, y0),
+          T = s.target,
+          closing =
+            cat === CAT.DEFAULT &&
+            !!T &&
+            !T.dead &&
+            T.x !== undefined &&
+            Math.sign(s.x - x0) === Math.sign(T.x - x0) &&
+            Math.sign(s.y - y0) === Math.sign(T.y - y0) &&
+            Math.sign(s.z - z0) === Math.sign(T.z + (T.aimZ || 0) - z0);
+        if (!closing && s.z < gz && ga > 0) gt = ga / (ga - (s.z - gz));
+      }
+      if (gt >= 0 && gt < ht) {
+        hit = null;
+        ht = gt;
+        s.ground = true;
       }
       let rock = false;
-      if (this.shooter && !s.ground) {
+      if (this.shooter && (swept || !s.ground)) {
         const rt = this.shooter.rockCut(s, x0, y0, z0, s.x, s.y, s.z);
-        if (rt >= 0 && (!hit || rt < ht)) {
+        if (rt >= 0 && rt < ht) {
           hit = null;
           ht = rt;
+          if (swept) s.ground = false;
           rock = true;
         }
       }
@@ -6451,8 +6526,13 @@ export class LandWorld {
         return this.shotEnds(s, hit);
       }
     }
+    if (pathEnded) {
+      s.ax = s.x;
+      s.ay = s.y;
+      return this.shotEnds(s, null);
+    }
     const life = (P._life ??= P.num('Projectile_Max_Lifetime', 0));
-    if (cat !== CAT.LIGHT_SABER && (s.reach > 0 && !(cat === CAT.GRENADE && life > 0) ? s.flown >= s.reach : life > 0 && s.age >= life)) {
+    if (swept ? expires : cat !== CAT.LIGHT_SABER && (s.reach > 0 && !(cat === CAT.GRENADE && life > 0) ? s.flown >= s.reach : life > 0 && s.age >= life)) {
       s.ax = s.x;
       s.ay = s.y;
       s.expired = true;
@@ -6845,7 +6925,9 @@ export class LandWorld {
       da = Math.atan2(Math.sin(da), Math.cos(da));
       const step = u.turn * dt;
       u.heading += Math.abs(da) <= step ? da : Math.sign(da) * step;
-      const cone = (u.cone ??= (u.type.num('Turret_Rotate_Extent_Degrees', 360) || 360) * DEG);
+      // Forward-mounted weapons turn with the body. An unset (or full-circle)
+      // turret extent doesn't give a soldier or a fixed barrel a rotating mount.
+      const cone = (u.cone ??= Math.min(15, u.type.num('Turret_Rotate_Extent_Degrees', 15) || 15) * DEG);
       const stance = animSet(u.type);
       aimed =
         Math.abs(da - (Math.abs(da) <= step ? da : Math.sign(da) * step)) <= cone &&
@@ -7525,12 +7607,12 @@ export class LandWorld {
       across = u => -(u.x - box.x) * s + (u.y - box.y) * c;
     const front = m.slice().sort((a, b) => along(b) - along(a));
     let spots = null;
-    if (box.scattered && n > 1) {
+    if ((box.scattered || (!q.aimAt && !box.path.length && m.every(u => u.foot))) && n > 1) {
       let seed = (q.id * 2654435761 + n * 40503) >>> 0;
       const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
       const hx = ((rows - 1) / 2) * deep + X,
         hy = ((cols - 1) / 2) * side + Y,
-        apart = (foot + 5) ** 2;
+        apart = Math.max(foot + 5, 2 * foot) ** 2;
       spots = [];
       for (let tries = 0; spots.length < n && tries < 1000; tries++) {
         const p = { x: (rnd() * 2 - 1) * hx, y: (rnd() * 2 - 1) * hy };
@@ -7908,6 +7990,7 @@ export class LandWorld {
       sx = u.x + (ax / ad) * Math.min(ad, go),
       sy = u.y + (ay / ad) * Math.min(ad, go);
     if (!box.path.length) u.freeLeg = false;
+    const startX = u.x, startY = u.y;
     const sh = this.shooter && u.foot ? this.shooter : null,
       can = (x, y) => (sh ? sh.footOk(u, x, y, (u.need & ~3) | 1) : this.isOpen(x, y, (u.need & ~3) | 1));
     if ((!sh && u.freeLeg && this.freeOk(fx, fy)) || can(fx, fy)) {
@@ -7931,6 +8014,15 @@ export class LandWorld {
           u.wallAt = { x: pt.x, y: pt.y };
           u.back = false;
         }
+      }
+    }
+    if (this.battlePhysicsRule >= 8 && u.foot && box.path.length) {
+      const x = u.x - startX, y = u.y - startY;
+      const fraction = infantryStride(u, startX, startY, x, y);
+      if (fraction < 1) {
+        u.x = startX + x * fraction;
+        u.y = startY + y * fraction;
+        u.v = u.mv = v *= fraction;
       }
     }
     if (!u.path.length || u.path[0] !== pt) u.path = [pt];
@@ -9846,6 +9938,14 @@ export class LandWorld {
         u.preTurn = null;
         u.stopping = null;
         u.mv = 0;
+        const face = u.squad.arrivalFacing;
+        // The vehicle has reached the position previewed by right-drag. It
+        // still has to turn away from the travel bearing onto the slot's yaw.
+        if (Number.isFinite(face) && !u.rooted && !u.squad.foe && !u.squad.formMove && u.speed > 0 && !u.flies) {
+          const diff = Math.atan2(Math.sin(face - u.heading), Math.cos(face - u.heading));
+          const step = (u.stopTurn || u.turn) * dt;
+          u.heading += Math.max(-step, Math.min(step, diff));
+        }
         this.setAnim(u, this.shooter && this.shooter.gunPose(u) ? 'attack' : 'idle');
         if (u.foot && u.animKind === 'idle' && this.time > (u.fidgetAt ??= this.time + 5 + simRandom() * 15)) {
           u.fidgetAt = this.time + 8 + simRandom() * 16;
@@ -9858,6 +9958,7 @@ export class LandWorld {
       this.show(u, dt);
     }
     this.units.length = alive;
+    if (sim && this.battlePhysicsRule >= 8) yieldToVehicleLanes(this, dt);
     if (sim) this.ramImpacts?.end(this.units, (a,b,amount,at) => {
       const contact={ax:at.x,ay:at.y,z:at.z};
       for (const [target, from] of [[a,b],[b,a]]) {

@@ -161,8 +161,11 @@ export class PostFX {
     return this.incident || (this.atmosphere && !this.r.hdrPass) || this.bloom || this.heat || !!this.finish || strength(this.glare) > 0 || (!!this.contactSun || strength(this.contact) > 0) || (this.battleImage && imagePostNeeded(gfx));
   }
 
+  // A Fiber canvas cannot change its WebGL context attributes after creation.
+  // Keep it single-sampled and switch AA on/off at the tactical scene target.
+  get fiberAA() { return this.battleImage && this.r.isFiberRenderer && gfx.aa !== false; }
   get sceneDensity() { return Math.max(this.closeDensity, this.fleetDensity, this.steadyDensity); }
-  get active() { return this.baseActive || this.sceneDensity > 1; }
+  get active() { return this.baseActive || this.sceneDensity > 1 || this.fiberAA; }
 
   dropTarget(t) {
     this.r.releaseTarget?.(t);
@@ -236,7 +239,8 @@ export class PostFX {
     this.fleetDensity = this.fleetBattle ? fleetSampleRatio(prefs, w, h, limit, webgl) : 1;
     this.steadyDensity = this.steadyBattle ? steadyBattleDensity(prefs, w, h, limit, webgl) : 1;
     if (!this.active) {
-      if (this.targets?.upInput || this.targets?.resolved) this.resize(this.w, this.h);
+      if (this.targets?.upInput || this.targets?.resolved || this.r.isFiberRenderer && this.targets?.scene.samples > 0)
+        this.resize(this.w, this.h);
       return false;
     }
     this.r.setRenderTarget(this.ensureTargets().scene);
@@ -253,6 +257,12 @@ export class PostFX {
     const t = this.targets,
       r = this.r;
     const source=t.resolved || t.scene;
+    if (this.fiberAA && !this.baseActive && !t.resolved) {
+      this.mClose.uniforms.map.value = t.scene.texture;
+      this.mClose.uniforms.sourceSpan.value.set(1, 1);
+      this.pass(this.mClose, null);
+      return;
+    }
     if(t.resolved){
       this.mClose.uniforms.map.value=t.scene.texture;
       // Slightly wider, positive footprint for thin fleet silhouettes. Close-ups retain the exact one-pixel box.

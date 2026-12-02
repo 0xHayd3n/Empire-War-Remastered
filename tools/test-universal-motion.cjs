@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   { spawn } = require('node:child_process'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const port = Number(process.env.SWR_TEST_WINDOW_PORT || 8830),
     srv = spawn(process.execPath, ['server.mjs', '--universal', '--port', String(port)], {
@@ -17,7 +17,7 @@ const assert = require('node:assert/strict'),
       });
       srv.once('exit', () => no(Error('Test port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } }),
       f = page.frameLocator('#game'),
       gc = f.locator('[data-id="IDC_CUSTOM_CAMPAIGN_BUTTON"]'),

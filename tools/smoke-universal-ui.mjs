@@ -3,6 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { launchBrave } from './brave-browser.cjs';
 
 const mount = 'http://127.0.0.1:8590/';
 const routes = ['home', 'solo', 'campaign', 'skirmish'];
@@ -26,12 +27,11 @@ try {
 async function smoke(route, screenshot) {
   let browser,
     page,
-    phase = 'Launch Chrome',
+    phase = 'Launch Brave',
     result;
   const pageErrors = [];
   try {
-    const { chromium } = await import('playwright-core');
-    browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'], timeout: 15000 });
+    browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'], timeout: 15000 });
     phase = 'Connect to mounted Universal';
     page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     page.on('pageerror', error => {

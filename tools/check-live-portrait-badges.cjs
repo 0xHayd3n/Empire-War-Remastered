@@ -1,13 +1,13 @@
 // Actual running game and read-only settings changes in a disposable session.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const mode = process.argv[2] || 'space',
   profile = process.env.UI_TEST_BATTLE || 'stock',
   galaxy = mode === 'galaxy';
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     const errors = [];

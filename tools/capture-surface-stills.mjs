@@ -38,7 +38,6 @@
 //   --model <text>        only models whose file name contains text
 //   --faction <name>      only this faction's paint (repeatable)
 //   --base <url>          mounted window (default http://127.0.0.1:8590/)
-//   --channel <name>      Chromium channel (default chrome)
 //   --timeout <seconds>   per-still bake ceiling (default 90)
 //   --prune               delete PNGs the rebuilt index no longer names
 //   --dry-run             report each profile's plan and write nothing
@@ -48,12 +47,11 @@
 // failure. A model with broken art is reported and skipped, never retried.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import { launchBrave } from './brave-browser.cjs';
 import { listPacks, libraryHome } from './universal-library.mjs';
 import { surfaceStillStore, stillsHome } from './surface-still-store.mjs';
 import { modelKey, scopeOf, scopeHash, stillKey } from '../public/js/game/surface-still-key.js';
 
-const require = createRequire(import.meta.url);
 
 const HELP = `Surface still capture: bake the roster stills for the mounted profiles.
 
@@ -65,7 +63,6 @@ const HELP = `Surface still capture: bake the roster stills for the mounted prof
   --model <text>       only models whose file name contains text
   --faction <name>     only this faction's paint, repeatable
   --base <url>         mounted window (default http://127.0.0.1:8590/)
-  --channel <name>     Chromium channel (default chrome)
   --timeout <seconds>  per-still bake ceiling (default 90)
   --prune              delete PNGs the rebuilt index no longer names
   --dry-run            report each profile's plan and write nothing
@@ -78,7 +75,6 @@ function parse(argv) {
     base: 'http://127.0.0.1:8590/',
     profiles: [],
     factions: [],
-    channel: 'chrome',
     timeout: 90,
     limit: 0,
     prune: false,
@@ -101,7 +97,6 @@ function parse(argv) {
     else if (flag === '--profile') args.profiles.push(next(flag, i++));
     else if (flag === '--faction') args.factions.push(next(flag, i++));
     else if (flag === '--base') args.base = next(flag, i++);
-    else if (flag === '--channel') args.channel = next(flag, i++);
     else if (flag === '--model') args.model = next(flag, i++);
     else if (flag === '--json') args.json = next(flag, i++);
     else if (flag === '--limit') args.limit = Math.max(0, Number(next(flag, i++)) | 0);
@@ -314,8 +309,7 @@ async function main() {
 
   const store = surfaceStillStore(),
     summary = { base: args.base, home: store.home, dryRun: args.dryRun, profiles: [], failures: 0 },
-    { chromium } = require('playwright-core'),
-    browser = await chromium.launch({ channel: args.channel, args: ['--enable-unsafe-swiftshader'] });
+    browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const id of [...new Set(wanted)]) {
       const mountUrl = await mountProfile(args.base, id),

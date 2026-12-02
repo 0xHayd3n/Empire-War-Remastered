@@ -45,18 +45,16 @@
 //                       gc-circle-census path when it exists)
 //   --limit <n>         stop after n rows per scope (smoke test; totals then say so)
 //   --no-icons          skip atlas pixel measurement (faster, icon tier unproven)
-//   --channel <name>    Chromium channel (default chrome)
 //   --timeout <ms>      per-scope page ceiling (default 600000)
 //   --strict            exit 1 when any scope fails or any check fails
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
+import { launchBrave } from './brave-browser.cjs';
 import { execFileSync } from 'node:child_process';
 import { pngStats, pictureCheck } from './roster-png-stats.mjs';
 import {libraryHome} from './universal-library.mjs';
 
-const require = createRequire(import.meta.url);
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 
 // Display names for the profiles the library manifest does not carry. Kept here so
@@ -101,7 +99,6 @@ function parse(argv) {
     census: '',
     limit: 0,
     icons: true,
-    channel: 'chrome',
     timeout: 600000,
     strict: false,
     dryRun: false
@@ -122,7 +119,6 @@ function parse(argv) {
     else if (flag === '--library') args.library = value(flag, i++);
     else if (flag === '--out') args.out = value(flag, i++);
     else if (flag === '--census') args.census = value(flag, i++);
-    else if (flag === '--channel') args.channel = value(flag, i++);
     else if (flag === '--profiles') args.profiles.push(...value(flag, i++).split(',').map(s => s.trim()).filter(Boolean));
     else if (flag === '--editions') args.editions.push(...value(flag, i++).split(',').map(s => s.trim()).filter(Boolean));
     else if (flag === '--limit') args.limit = Math.max(0, Number(value(flag, i++)) | 0);
@@ -789,9 +785,8 @@ async function main() {
   console.log(`Scopes: ${wanted.join(', ')} · prior census ${prior ? prior.file : 'none'}`);
   console.log(`Stills recipe ${scopeOf().recipe}/${scopeOf().bake} size ${scopeOf().size}\n`);
 
-  const { chromium } = require('playwright-core');
   const started = Date.now();
-  const browser = await chromium.launch({ channel: args.channel, args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const perProfile = new Map();
   const failures = [];
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)));
+const archive = openGame(process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)));
 globalThis.fetch = async input => {
   const path = String(input);
   const key = archive.resolve(decodeURIComponent(path.replace(/^asset\//, '').split('?')[0])),
@@ -118,8 +118,38 @@ far.members = [];
 tick();
 assert.equal(G.foe, null, 'A dead target pops the attack');
 assert.equal(a.foe, null);
+
+// After combat, formation maintenance can clear the first recovery path before
+// the company moves. The original attack-move must get another chance to route.
+const resume = make(0, 300);
+world.squads = [resume];
+world.units = resume.members.slice();
+const end = { x: 900, y: 0 };
+resume.march = { ...end };
+const tickOrders = () => {
+  world.time += 0.2;
+  world.tickOrders(0.2);
+};
+tickOrders();
+assert.deepEqual(resume.members[0].path.at(-1), end, 'First recovery order points at the original destination');
+resume.members[0].path = [];
+tickOrders();
+assert.deepEqual(resume.members[0].path.at(-1), end, 'A transient path loss must not discard the attack-move');
+
+// A genuinely stalled company should still give up instead of routing forever.
+for (let i = 0; i < 10; i++) {
+  resume.members[0].path = [];
+  tickOrders();
+}
+assert.equal(resume.march, null, 'Bounded retries still end an order that cannot make any progress');
+
+resume.march = { ...end };
+resume.box = { path: [end] }; // The formation can still have a route while individuals have no path.
+const before = orders.length;
+tickOrders();
+assert.equal(orders.length, before, 'An active formation route must not be reissued as if the company were stalled');
 console.log(
   JSON.stringify({
-    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death'
+    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death, bounded recovery'
   })
 );

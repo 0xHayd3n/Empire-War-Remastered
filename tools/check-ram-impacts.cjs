@@ -16,10 +16,10 @@
 // Natural AI-initiated rams are reported separately (untagged impacts) and are
 // not an assertion.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const BASE = process.env.EW_BASE || 'http://127.0.0.1:8590/';
 async function launch(){
-  const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});
   const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   if (process.env.EW_FIBER === '1') await require('./use-checkout-universal.cjs').useCheckout(page, { fiber: true });

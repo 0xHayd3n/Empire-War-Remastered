@@ -6,6 +6,7 @@ const definition = {
   pausePresentation: ['frozen', ['frozen', 'traditional']],
   portraitBadges: [true],
   portraitBadgeStyle: ['roleDots', ['roleDots', 'roleDotsSolid', 'precisionLine', 'legacyPolish', 'flatDots', 'words', 'databank', 'tactical', 'remastered', 'classic']],
+  unitBadgeStyle: ['remastered', ['remastered', 'classic']],
   barMode: ['native', ['native', 'damaged', 'focus', 'off']],
   barWidth: [1, [0.75, 1, 1.25, 1.5, 2]],
   barShields: [true],

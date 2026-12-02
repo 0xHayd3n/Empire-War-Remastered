@@ -124,6 +124,16 @@ test('crossing a closed tile between two open endpoints stops at its edge, even 
   }
 });
 
+test('a unit leaving a closed spawn region stops at the next separate blocker', () => {
+  const open = (_, x, y) => x !== 0 && x !== 40;
+  const travel = new GroundTravel(R, 20, open), legacy = new GroundTravel(R, 20, open, false);
+  const start = { x: 0, y: 0 }, straight = { x: 60, y: 0 };
+  near(travel.limit({}, start, straight), 0.5);
+  near(travel.limit({}, start, { x: 60, y: 60 }), 0.5);
+  assert.equal(travel.limit({}, start, { x: 20, y: 0 }), 1, 'the closed spawn location can still be escaped');
+  assert.equal(legacy.limit({}, start, straight), 1, 'older recordings retain the old bypass');
+});
+
 test('vehicle formation lanes use full clearance, or leave the whole formation on the normal route', () => {
   const front = unit(20, { y: 20, need: 2, kind: 'VEHICLE', foot: false, turn: 1 });
   const rear = unit(0, { need: 2, kind: 'VEHICLE', foot: false, turn: 1 });
@@ -349,8 +359,14 @@ test('a replacement space order does not follow the old route or accept its in-f
 });
 
 test('older solo rulesets retain their motion behavior; multiplayer and the galaxy do not opt in', () => {
-  assert.equal(motionRule({ mode: 'space' }), 6);
-  assert.equal(motionRule({ mode: 'land' }), 6);
+  assert.equal(motionRule({ mode: 'space' }), 9);
+  assert.equal(motionRule({ mode: 'land' }), 9);
+  assert.equal(motionRule({ mode: 'space', ramRule: 1, replay: {}, battlePhysicsRule: 9 }), 9);
+  assert.equal(motionRule({ mode: 'land', restore: { battle: { physicsRule: 9 } } }), 9);
+  assert.equal(motionRule({ mode: 'land', ramRule: 1, replay: {}, battlePhysicsRule: 8 }), 8);
+  assert.equal(motionRule({ mode: 'land', restore: { battle: { physicsRule: 8 } } }), 8);
+  assert.equal(motionRule({ ramRule: 1, replay: {}, battlePhysicsRule: 7 }), 7);
+  assert.equal(motionRule({ restore: { battle: { physicsRule: 7 } } }), 7);
   assert.equal(motionRule({ ramRule: 1, replay: {}, battlePhysicsRule: 6 }), 6);
   assert.equal(motionRule({ restore: { battle: { physicsRule: 6 } } }), 6);
   assert.equal(motionRule({ ramRule: 1, replay: {}, battlePhysicsRule: 5 }), 5);

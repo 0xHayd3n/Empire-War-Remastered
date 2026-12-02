@@ -1,9 +1,9 @@
 // Real pending-battle request in a disposable mounted Universal campaign. Place
 // an existing enemy fleet at a defended world, then use the normal encounter path.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }),
       errors = [];

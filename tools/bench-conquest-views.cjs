@@ -7,11 +7,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const relative = file => path.relative(process.cwd(), file).split(path.sep).join('/');
 (async () => {
-  const browser = await chromium.launch({
-    channel: 'chrome',
+  const browser = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   try {

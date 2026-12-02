@@ -1,7 +1,7 @@
 // Frozen terrain program and sky pass A/B, in the very same mounted scene.
 // Only reference shader sources are loaded from the isolated reference module namespace;
 // objects, textures, uniforms, post processing, pose and simulation time never change.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('fs'),
   path = require('path'),
   assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ for (const f of files) {
 cp.execFileSync('git', ['apply', path.resolve(__dirname, 'fixtures/pre-remaster-reuse.patch')], { cwd: tmp });
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const map of (process.env.LOOK_WORLD || 'endor,yavin,hoth,tatooine').split(',')) {
       let p = await b.newPage({ viewport: { width: 1280, height: 720 } }),

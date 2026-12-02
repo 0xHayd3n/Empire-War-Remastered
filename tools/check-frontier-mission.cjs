@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const { parseArgs } = require('node:util');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 (async () => {
   const { values } = parseArgs({
@@ -13,7 +13,7 @@ const { chromium } = require('playwright-core');
   if (values.help) return console.log('Usage: node tools/check-frontier-mission.cjs [--checkout] [--preflight | --play]');
   if (values.preflight && values.play) throw Error('Choose --preflight or --play');
   const { frontier } = await import('../public/js/game/frontiermission.js');
-  const browser = await chromium.launch({ channel: 'chrome', headless: !values.play });
+  const browser = await launchBrave({ headless: !values.play });
   try {
     for (const outcome of values.play ? ['play'] : values.preflight ? ['preflight'] : ['won', 'lost']) {
       const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce' });

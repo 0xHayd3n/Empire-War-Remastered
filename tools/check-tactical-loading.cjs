@@ -1,11 +1,11 @@
 // Exercise actual Universal solo skirmishes, including a slow full TED read.
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const domains = process.argv.slice(2);
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const domain of domains.length ? domains : ['space', 'land']) {
       assert(['space', 'land'].includes(domain));

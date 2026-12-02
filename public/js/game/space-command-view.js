@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { reinforcePop } from './sim.js';
 import { reserveCards } from './reservecards.js';
+import { paintPortraitBadge } from './portraitbadge.js';
 
 const dark = '#101b28';
 const friendly = '#9feaff';
@@ -103,6 +104,9 @@ export class SpaceOverview {
       ctx.lineWidth = 1;
       ctx.strokeRect(x - 13, y - 13, 26, 26);
     }
+    // Keep the overview silhouette and group number, but retain the unit's
+    // own role/weight in the same lower-right corner as the tactical portrait.
+    paintPortraitBadge(ctx, u.type, x - 13, y - 13, 26);
     const group = this.groups.get(u);
     if (group !== undefined) {
       ctx.fillStyle = dark;

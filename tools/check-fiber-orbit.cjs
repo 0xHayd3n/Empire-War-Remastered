@@ -1,7 +1,7 @@
 // Mounted Nightly stock test for the new renderer, the approved orbital look,
 // and missing-runtime fallback. Private captures only; no saved game writes.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { resolve, join } = require('node:path');
 const { existsSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -65,7 +65,7 @@ async function checkBounce(frame, out) {
 async function run() {
   assert(existsSync(resolve('public/vendor/fiber/orbital.js')), 'Build the checkout runtime with node renderer-stack/build.mjs');
   const out = mkdtempSync(join(tmpdir(), 'ew-fiber-nightly-'));
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const results = {};
     for (const mode of bounceCheck ? ['fiber'] : ['native', 'fiber', 'atmosphere-missing', 'runtime-missing']) {

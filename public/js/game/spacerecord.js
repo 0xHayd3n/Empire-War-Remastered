@@ -31,6 +31,12 @@ function sameValue(a, b) {
   return typeof a === 'number' && typeof b === 'number' && a !== a && b !== b;
 }
 
+// Ship orders use targetHp separately; a squadron carries its selected part on the order itself.
+function orderHardpointIndex(order) {
+  const hp = order.kind === 'attack' && order.hp;
+  return hp?.alive && hp.unit === order.target && !hp.unit.dead ? hp.unit.hardpoints.indexOf(hp) : -1;
+}
+
 export class SpaceRecorder {
   constructor(world) {
     this.world = world;
@@ -93,7 +99,8 @@ export class SpaceRecorder {
       sentOrder[0] === o.kind &&
       sentOrder[1] === (o.x ?? null) &&
       sentOrder[2] === (o.y ?? null) &&
-      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1)
+      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1) &&
+      (sentOrder[4] ?? -1) === orderHardpointIndex(o)
     );
   }
 
@@ -126,7 +133,8 @@ export class SpaceRecorder {
       sentOrder[0] === o.kind &&
       sentOrder[1] === (o.x ?? null) &&
       sentOrder[2] === (o.y ?? null) &&
-      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1)
+      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1) &&
+      (sentOrder[4] ?? -1) === orderHardpointIndex(o)
     );
   }
 
@@ -134,8 +142,13 @@ export class SpaceRecorder {
     const w = this.world;
     let live = 0;
     this.props = [];
-    const order = o =>
-      o && o.kind && o.kind !== 'idle' ? [o.kind, o.x ?? null, o.y ?? null, o.target && !o.target.dead ? o.target.id : -1] : null;
+    const order = o => {
+      if (!o?.kind || o.kind === 'idle') return null;
+      const packed = [o.kind, o.x ?? null, o.y ?? null, o.target && !o.target.dead ? o.target.id : -1];
+      const i = orderHardpointIndex(o);
+      if (i >= 0) packed.push(i);
+      return packed;
+    };
     for (const u of w.units) {
       if (u.dead) continue;
       live++;

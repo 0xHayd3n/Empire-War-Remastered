@@ -3,7 +3,7 @@ const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path');
 const { parseArgs } = require('node:util'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 const { values: opt } = parseArgs({
   options: {
     order: { type: 'string' },
@@ -188,7 +188,7 @@ async function main() {
     oracle = sourceOracle(lib);
   const { steamRevision } = await import('./workshop-status.mjs'),
     manifest = steamRevision(lib.roots);
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const ctx = await browser.newContext(),
       page = await ctx.newPage();

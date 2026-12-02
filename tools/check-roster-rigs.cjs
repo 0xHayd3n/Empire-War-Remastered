@@ -1,9 +1,9 @@
 // Exercise the real construction job and inspect its private model at draw time.
 // Use one borrowed-rig company per mounted profile. Never replace the tactical skeleton.
 const assert = require('node:assert/strict');
-const {chromium}=require('playwright-core');
+const { launchBrave }=require('./brave-browser.cjs');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+ const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});
  try {
   const page=await browser.newPage(); await page.goto('http://127.0.0.1:8590/');
   const ui=page.frameLocator('#game'),live=()=>page.frames().find(f=>f.parentFrame()===page.mainFrame());

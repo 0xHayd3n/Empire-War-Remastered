@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const checkout = process.argv.includes('--checkout');
 const host = process.env.BASE_URL || (checkout ? 'http://127.0.0.1:8590/' : 'http://127.0.0.1:8641/');
 const map = '_Space_Planet_AbregadoRae_01.ted';
@@ -589,7 +589,7 @@ async function land(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const cases = process.argv.slice(2).filter(arg => arg !== '--checkout');
     for (const c of cases.length ? cases : ['Rebel', 'Empire', 'stances', 'land']) {

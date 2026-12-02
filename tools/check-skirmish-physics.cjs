@@ -1,8 +1,8 @@
 // Run through the mounted stock title, not a physics showcase or a direct play.html launch.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const kind of process.argv.slice(2).length ? process.argv.slice(2) : ['land', 'space', 'fallback']) {
       const land = kind !== 'space',
@@ -20,7 +20,7 @@ const assert = require('node:assert/strict');
         if (/rapier\.es\.js|jolt-physics/i.test(req.url())) requests.push(req.url());
       });
       if (fallback) await page.route('**/vendor/rapier/rapier.es.js', route => route.abort('failed'));
-      await page.goto('http://127.0.0.1:8590/');
+      await page.goto(process.env.HOST || 'http://127.0.0.1:8590/');
       const f = page.frameLocator('#game'),
         board = f.locator('.op-setup');
       await f.locator('[data-id="TITLE_PLAY"]').click();
@@ -45,9 +45,19 @@ const assert = require('node:assert/strict');
         async ({ land, fallback }) => {
           const g = window.game,
             w = g.world;
+          const { motionRule } = await import('/js/game/battle-physics.js');
+          const renderer = land ? g.renderer : g.renderer.renderer;
+          const graphics = {
+            fiber: !!renderer.isFiberRenderer && renderer.fiberFrames > 0,
+            scene: land ? g.ground?.geometry?.index?.count > 0 : g.renderer.fiberOrbital?.frames > 0,
+            rule: g.mirror?.battlePhysicsRule ?? w.battlePhysicsRule,
+            expected: motionRule(g.setup),
+            map: g.setup.mapFile
+          };
           g.paused = true;
           if (!land)
             return {
+              ...graphics,
               mode: g.setup.mode,
               engine: g.renderer.spaceWrecks?.R.version(),
               separate: g.renderer.spaceWrecks?.world !== w,
@@ -63,6 +73,7 @@ const assert = require('node:assert/strict');
           const layer = g.vehicleWrecks,
             d = layer?.live.find(r => r.u === u)?.doll;
           const out = {
+            ...graphics,
             mode: g.setup.mode,
             unit: u.type.name,
             dead: u.dead,
@@ -117,7 +128,11 @@ const assert = require('node:assert/strict');
           requests[0].endsWith('/vendor/rapier/rapier.es.js'),
         JSON.stringify(requests)
       );
-      if (!fallback) assert.equal(result.engine, '0.17.3');
+      assert(result.fiber && result.scene, 'Skirmish must draw on Fiber');
+      if (!fallback) {
+        assert.equal(result.engine, '0.17.3');
+        assert(result.expected > 0 && result.rule === result.expected, 'Skirmish must use the current solo physics rule');
+      }
       if (!land) assert(result.separate && result.armor);
       else {
         assert(result.dead && result.unmoved);

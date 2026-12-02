@@ -4,6 +4,7 @@ import { CommandBar, iconNameFor, loadHudAssets } from './hud.js';
 import { loadGalacticHudAssets } from './galactichud.js';
 import { deckBindings } from './deckbindings.js';
 import { CommandDeck } from './commanddeck.js';
+import { decorateBattleLineSlot } from './battleline-roster.js';
 import { readLayout } from './interfacelayout.js';
 import { iconUrl } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
@@ -151,8 +152,14 @@ export async function layoutPreview(stage, game, mode, signal) {
       cell.className = 'hslot on';
       const icon = doc.createElement('i');
       icon.className = 'ic';
-      icon.style.backgroundImage = `url("${img}")`;
-      cell.append(icon);
+      const art = `url("${img}")`;
+      icon.style.backgroundImage = art;
+      cell.style.setProperty('--slot-portrait', art);
+      const health = doc.createElement('i');
+      health.className = 'hbar hp';
+      health.innerHTML = '<i style="width:100%"></i>';
+      cell.append(icon, health);
+      decorateBattleLineSlot(cell, { type }, faction);
       root.append(cell);
     }
     markPortrait(cell.querySelector('.ic') || cell, type);

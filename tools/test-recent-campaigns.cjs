@@ -1,13 +1,13 @@
-// Real mounted Universal, isolated Chrome storage, installed Thrawn's Revenge.
+// Real mounted Universal, isolated Brave storage, installed Thrawn's Revenge.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const host = process.env.SWR_PATROL_URL || 'http://127.0.0.1:8590/';
 const mod = '1125571106';
 const modCampaign = 'FTGU_Era_1_Empire';
 const stockStory = 'Full_Story_Campaign_Underworld';
 const when = day => `2025-03-${String(day).padStart(2, '0')}T12:00:00.000Z`;
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
     const page = await context.newPage();

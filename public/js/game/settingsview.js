@@ -79,7 +79,7 @@ export function unitBarOptions(parent) {
   option(
     g,
     'barMode',
-    'Show overhead health bars',
+    'Show overhead health meters',
     v =>
       ({
         native: 'Battle default',
@@ -88,7 +88,7 @@ export function unitBarOptions(parent) {
         off: 'Off'
       })[v]
   );
-  option(g, 'barWidth', 'Overhead bar width', percent);
+  option(g, 'barWidth', 'Overhead meter size', percent);
   option(g, 'barShields', 'Include shield bars');
   restore(g, 'Restore unit bar defaults');
 }

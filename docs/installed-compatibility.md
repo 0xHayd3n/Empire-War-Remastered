@@ -33,4 +33,36 @@ node tools/check-installed-compatibility.cjs --order 2794270450,1770851727
 
 The default reads the local title catalog. It tests each era once and each distinct saved multi-item collection, without enabling disabled items. `--order` tests the supplied IDs in exactly that order; use it for personal browser playsets too. The test deliberately uses a fresh browser context, not your personal saves or browser-stored playsets. `--only era`, `--only workshop`, or `--only <item-ID>` narrows a matrix run. JSON evidence is saved under `tools/baselines/compatibility/` locally; `--report <file>` changes the output. Custom orders get separate filenames. The tool takes no action to install or update items. Preparing a playset uses Universal's normal local server and stable port registration. If three distinct playsets are already open, save your games and restart Universal yourself before preparing another; the checker never stops them.
 
-**Reading the evidence:** `PASS` means the requested backend ran a populated space battle, the runtime mounted the expected IDs in priority order, selected effective bytes matched SHA-256 of independently read sources, and a real tactical snapshot could be written and read back. The JSON records the actual map, pack revisions where available, local Steam manifest IDs, selected winning paths and completely overridden items. The snapshot check is not a resumed campaign. `FILES ONLY` is a source-file check with no gameplay claim. `BLOCKED` means prerequisites or the route prevent the check (e.g. two primary overhauls in one playset). `FAIL` is an observed assertion mismatch; `NOT VERIFIED` covers runs that did not finish or whose publications changed. Rerun after an engine or mod update. Neither a successful launch nor these file checks establish native-game parity, every feature of every submod, every permutation, land/campaign progression, or multiplayer compatibility.
+### Check that battlefields actually draw
+
+Run the mounted renderer smoke check with the checkout client and installed assets:
+
+```sh
+ORBIT_DOMAIN=land ORBIT_MAPS=1 ORBIT_JOBS=1 node tools/check-fiber-space-sweep.cjs
+ORBIT_MAPS=1 ORBIT_JOBS=1 node tools/check-fiber-space-sweep.cjs
+```
+
+Use `ORBIT_MOUNTS` to narrow the run to comma-separated stock editions, Workshop IDs, or `collection-<primary ID>`. Use `ORBIT_MAP` to pin an exact TED. Land requires active Fiber frames and verifies that hiding the terrain changes the central battlefield pixels; a screenshot with only sky, scenery and units will not pass. Space checks the active orbital draw and its rendered image. Reports and images go to OS temp. The sweep samples eligible battles, not every map or every launch route. Saved multi-item playsets use isolated game servers and their own eligible map lists. Timeouts and unavailable routes are not passes.
+
+To run against the production browser build, run `npm run build:prod`, then start `node server.mjs --built --universal --port 9406` in a separate terminal. Don't rebuild `dist/` while the sweep is running. Use the mounted Workshop catalog at port 8591, or set `ORBIT_CATALOG_URL` to another local catalog. The same command without `ORBIT_DOMAIN=land` checks space:
+
+```sh
+ORBIT_BASE_URL=http://127.0.0.1:9406/ ORBIT_DOMAIN=land ORBIT_PHYSICS=1 ORBIT_ADDONS=1 ORBIT_MAPS=1 ORBIT_JOBS=1 node tools/check-fiber-space-sweep.cjs --built
+```
+
+`ORBIT_PHYSICS=1` checks that live battle ticks advance under the current physics rule on the page or worker, and that a separate Rapier wreck simulation is present. It does not force a collision in every battle. `ORBIT_ADDONS=1` adds test orders for disabled collection entries and the masked Fall resource add-on without changing saved orders.
+
+For the stock FoC mode controls on that same built host:
+
+```sh
+HOST=http://127.0.0.1:9406/ node tools/check-skirmish-physics.cjs land space
+HOST=http://127.0.0.1:9406/ node tools/check-conquest-tactical-handoff.cjs
+BASE_URL=http://127.0.0.1:9406/ REPLAY_FIBER=1 node tools/check-physics-replay.cjs
+# One-time relay dependencies for the two-player smoke test:
+npm ci --prefix lobby
+BASE_URL=http://127.0.0.1:9406/ COOP_FIBER=1 node tools/check-coop-arrival.cjs
+```
+
+The conquest check covers Heart of the Maw → Kashyyyk orbit → the galaxy → Kashyyyk surface → the galaxy, with battle results preserved. The strategic galaxy uses Fiber but does not run tactical physics. Do not expect the current solo rule in multiplayer or an older recording: network eligibility and recorded rule versions are independent of rendering.
+
+**Reading the compatibility evidence:** `PASS` from `check-installed-compatibility.cjs` means the requested backend ran a populated space battle, the runtime mounted the expected IDs in priority order, selected effective bytes matched SHA-256 of independently read sources, and a real tactical snapshot could be written and read back. The JSON records the actual map, pack revisions where available, local Steam manifest IDs, selected winning paths and completely overridden items. The snapshot check is not a resumed campaign. `FILES ONLY` is a source-file check with no gameplay claim. `BLOCKED` means prerequisites or the route prevent the check (e.g. two primary overhauls in one playset). `FAIL` is an observed assertion mismatch; `NOT VERIFIED` covers runs that did not finish or whose publications changed. Rerun after an engine or mod update. Neither a successful launch nor these file checks establish native-game parity, every feature of every submod, every permutation, land/campaign progression, or multiplayer compatibility.

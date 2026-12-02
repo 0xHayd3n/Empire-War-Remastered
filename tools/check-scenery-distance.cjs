@@ -1,10 +1,10 @@
 // Mounted retained props, not synthetic placeholders. A shallow camera sees past its
 // tactical focus radius. Verify the actual submitted instance rows rather than grp.visible.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 const gl = process.env.LOOK_BACKEND === 'webgl';
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1120, height: 720 } }),
       errors = [];

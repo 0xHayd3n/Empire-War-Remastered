@@ -22,6 +22,7 @@ const { embarkGround, canLand, landFriendly, invasionForces, applyInvasionResult
 );
 await loadGameData();
 const { pathfinder, consolidatedCompanies, structureMarkers } = await import('../public/js/game/campaignland.js');
+const { availableUnits, stepProduction } = await import('../public/js/game/galacticproduction.js');
 
 {
   const brigade = db.type('Rebel_Artillery_Brigade'),
@@ -210,16 +211,23 @@ const result = {
   alive: [forces[0].gid]
 };
 const credits = g.players.find(p => p.faction === owner)?.credits;
+const enemyOrder = { type: target.garrison[0].type, owner: foe, cost: 100, total: 20, left: 10 };
+target.production.ground.push(enemyOrder);
 applyInvasionResult(g, result);
 assert.equal(target.owner, owner);
 assert.equal(target.garrison.length, 1);
 assert.equal(target.garrison[0].type.name, forces[0].type);
 assert(!attack.units.some(u => u.carries), 'Both dead and landed transports leave the orbital fleet');
 if (ship) assert(attack.units.includes(ship), 'Space ships stay in orbit');
+assert.deepEqual(availableUnits(g, target.index, foe, 'ground'), [], 'The old owner no longer has production options');
+assert(!stepProduction(g, 0).some(job => job.planet === target && job.owner === foe));
+assert(!target.production.ground.includes(enemyOrder), 'The old owner’s pending build is cleared on the next production tick');
+const options = availableUnits(g, target.index, owner, 'ground').map(t => t.name);
 const snap = snapshotGalaxy(g),
   restored = G();
 applyGalaxy(restored, snap);
 assert.deepEqual(snapshotGalaxy(restored), snap, 'Battle restart preserves credits, rewards, cargo, fleets and ownership');
+assert.deepEqual(availableUnits(restored, target.index, owner, 'ground').map(t => t.name), options, 'Post-conquest production options survive save and reload');
 const player = g.players.find(p => p.faction === owner);
 if (player && db.faction(owner).bool('Is_Playable')) {
   assert.equal(player.credits, credits + target.type.num('Planet_Capture_Bonus_Reward', 0));

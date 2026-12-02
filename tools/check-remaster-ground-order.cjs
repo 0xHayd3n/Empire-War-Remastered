@@ -1,13 +1,13 @@
 // Same mounted scene, poses, shaders, targets and camera. Change ONLY opaque terrain order.
 // Verify the relief and coarse draws stay together, in front of decals in the opaque queue,
 // and compare final pixels to the previous order (including the reflection and post passes).
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 const gl = process.env.LOOK_BACKEND === 'webgl',
   world = process.env.LOOK_WORLD || 'endor';
 assert(['endor', 'yavin', 'hoth', 'tatooine'].includes(world));
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 900, height: 540 } }),
       errors = [];

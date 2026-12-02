@@ -20,12 +20,14 @@ const { mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { parseArgs } = require('node:util');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { PNG } = require('pngjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 const FOTR_KUAT = '_mod_space_kuat_oceanforest_01_low_shipyard_ring_an.ted';
-const { values: opt } = parseArgs({ options: { only: { type: 'string' }, distant: { type: 'boolean' }, bounce: { type: 'boolean' } } });
+const { values: opt } = require.main === module
+  ? parseArgs({ options: { only: { type: 'string' }, distant: { type: 'boolean' }, bounce: { type: 'boolean' } } })
+  : { values: {} };
 // A mounted server is the default. The checkout server (9380) is allowed only
 // when asked for explicitly, and then no client substitution happens.
 const base = process.env.FIBER_MOD_BASE_URL || process.env.FIBER_BASE_URL || '';
@@ -333,7 +335,7 @@ function verifyOrbital(ev) {
 
 async function main() {
   const out = mkdtempSync(join(tmpdir(), 'ew-fiber-mod-orbits-'));
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const version = browser.version();
   const { primaries } = await import('./universal-library.mjs');
   const distantCases = [

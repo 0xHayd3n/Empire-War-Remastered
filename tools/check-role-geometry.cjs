@@ -1,9 +1,9 @@
 // Measure bare coverage, not the painted highlight. The master is 32 units wide.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const { writeFileSync } = require('node:fs');
 (async()=>{
-  const b=await chromium.launch({channel:'chrome'});
+  const b=await launchBrave();
   try {
     const page=await b.newPage();await page.goto('http://127.0.0.1:8590/');
     const {report,sheet}=await page.frameLocator('#game').locator('body').evaluate(async()=>{

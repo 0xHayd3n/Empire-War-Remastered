@@ -1,10 +1,10 @@
 // Mounted stock + every ready mod. Launch via the same exact atlas ticket and
 // parent navigation as the chooser; never load a stand-alone play.html.
-const {chromium} = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const {mkdirSync} = require('node:fs'), {join} = require('node:path');
 async function run(){
-  const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const base=process.env.BASE_URL || 'http://127.0.0.1:8590/';
     const discover=await browser.newPage();await discover.goto(base);

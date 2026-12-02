@@ -5,7 +5,7 @@ const { mkdtempSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { parseArgs } = require('node:util');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { useCheckout } = require('./use-checkout-universal.cjs');
 
 const { landProbe } = require('./probe-land-weapon-feedback.cjs');
@@ -336,7 +336,7 @@ async function main() {
   const save = () => writeFileSync(output, JSON.stringify({ renderer: 'fiber', rows }, null, 2) + '\n');
   save();
   console.log('Report:', output);
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
   try {
     let next = 0;
     const jobs = Number(opt.jobs);

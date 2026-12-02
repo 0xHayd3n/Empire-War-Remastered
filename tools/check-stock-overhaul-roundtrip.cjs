@@ -1,7 +1,7 @@
 // Uses an ephemeral browser profile. Only hashes and public identifiers leave the mounted frame.
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const host = 'http://127.0.0.1:8590/', overhaul = '1976399102', timeout = 150000;
 const backend = process.argv[2] || 'webgpu';
 assert(['webgpu', 'webgl'].includes(backend), 'Usage: node tools/check-stock-overhaul-roundtrip.cjs [webgpu|webgl]');
@@ -28,7 +28,7 @@ async function reference() {
 }
 async function run() {
   const expected = await reference();
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const ctx = await b.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage();
     if (backend === 'webgl') await ctx.addInitScript(() => sessionStorage.setItem('swr-webgpu-dropped', '1'));

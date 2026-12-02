@@ -3,7 +3,7 @@
 const fs = require('node:fs'),
   path = require('node:path');
 async function capture(job, { world, backend, trial, focus = null, inventory = false }, home) {
-  const { chromium } = require('playwright-core'),
+  const { launchBrave } = require('../brave-browser.cjs'),
     { PNG } = require('pngjs');
   const profile = job.identity.order[0] || 'stock';
   if (job.identity.order.length > 1)
@@ -13,7 +13,7 @@ async function capture(job, { world, backend, trial, focus = null, inventory = f
   const report = { job: job.id, backend, trial, focus, state: 'blocked', views: {}, errors: [] };
   let browser;
   try {
-    browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+    browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(60000);
     page.on('pageerror', e => report.errors.push(e.message));

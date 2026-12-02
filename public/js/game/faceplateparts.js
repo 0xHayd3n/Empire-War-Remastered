@@ -64,6 +64,8 @@ export function faceplateParts(bar, { pick, images, paintMesh, scrolling, detach
       t.drawImage(cv, 0, 0, top.width, top.height, 0, 0, top.width, top.height);
       g.clearRect(0, 0, top.width, top.height);
     }
+    bar.nativeHudLayout?.art?.repaint();
+    bar.nativeHudLayout?.invalidate();
   }
   window.addEventListener('swr-element-geometry', sync);
   sync();

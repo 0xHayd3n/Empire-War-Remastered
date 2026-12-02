@@ -1,11 +1,11 @@
 // Mounted stock Universal. No saves, launches or changes to player preferences.
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const url = process.env.SWR_PATROL_URL || 'http://127.0.0.1:8590/',
     shots = process.env.SWR_PATROL_SHOTS,
-    browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+    browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const errors = [];
   try {
     const open = async (width, height, reducedMotion, hash = '#patrol-home', blockScene = false) => {

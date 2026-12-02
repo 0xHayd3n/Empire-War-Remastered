@@ -2,13 +2,92 @@ import { loadTextureCanvas } from '../dds.js';
 import { SurfacePortraits } from './surface-portraits.js';
 import { surfaceSubject } from './surface-models.js';
 import { poseRig } from './surface-placement-pose.js';
+import { db } from '../gamedata.js';
+import { companySpaceUnits } from './sim.js';
+import { SurfacePortraitPrep } from './surface-portrait-prep.js';
 
-// Tactical slots keep their authored atlas art when it exists. Only misses do
-// asynchronous work; a recycled slot can never receive someone else's art.
+const SIZE = 96;
+export const tacticalPortraitModel = (type, land, bodies = []) => {
+  if (!type) return null;
+  const field = land ? 'Land_Model_Name' : 'Space_Model_Name';
+  const subject = land && surfaceSubject(type, /structure|starbase/i.test(type.tag) ? 'building' : 'unit');
+  const candidates = land ? [...subject.bodies, ...bodies] : spacePortraitBodies(type, bodies);
+  const body = candidates.find(t => t?.str(field).trim() && !/^(none|null)$/i.test(t.str(field).trim()));
+  if (!body) return null;
+  return { file: body.str(field).trim(), kind: land ? subject.kind : 'ship', rig: land && poseRig(body) };
+};
+
+// Companies can produce a squadron rather than a renderable actor. Resolve
+// the mounted formation before the unit exists, guarding against recursive XML.
+function spacePortraitBodies(type, bodies) {
+  const seen = new Set(),
+    candidates = [type, ...bodies];
+  for (let i = 0; i < candidates.length; i++) {
+    const t = candidates[i];
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    candidates.push(
+      ...companySpaceUnits(t),
+      ...t
+        .list('Squadron_Units')
+        .map(n => db.type(n))
+        .filter(Boolean)
+    );
+  }
+  return [...seen];
+}
+
+// Start with the actual battle's forces and reserves, not every type from every
+// installed profile. Prepared PNGs are local to the mount's revision/origin.
+export async function prepareBattlePortraits(game) {
+  const { setup, world: w } = game;
+  const land = !!game.landBattle;
+  if (setup.headless || setup.benchmark || setup.attract || setup.net || setup.shooterNet || typeof document === 'undefined') return;
+  if (!document.querySelector('meta[name="swr-universal"], meta[name="swr-universal-playset"]')) return;
+  game.portraitPrep ||= new SurfacePortraitPrep({ size: SIZE });
+  const ready = land ? w.ready?.flat() : w.players?.flatMap(p => p.reinforcements);
+  const orders = land ? setup.instant?.groundArmies : setup.instant?.armies;
+  const candidates = [...w.squads, ...w.units].filter(u => !u.dead && (u.side ?? u.player?.id ?? -1) >= 0 && u.type);
+  const hero = u => u.type?.bool('Is_Named_Hero') || u.type?.bool('Is_Generic_Hero');
+  const bodies = u => (u.members || u.fighters || []).map(v => v?.type).filter(Boolean);
+  const jobs = [
+    ...candidates.filter(hero).map(u => tacticalPortraitModel(u.type, land, bodies(u))),
+    ...candidates.filter(u => !hero(u)).map(u => tacticalPortraitModel(u.type, land, bodies(u))),
+    ...(ready || []).map(t => tacticalPortraitModel(t, land)),
+    ...(orders?.flat() || []).map(n => tacticalPortraitModel(db.type(n), land))
+  ];
+  game.portraitReport = await game.portraitPrep.prepare(jobs.filter(Boolean), { land: !!land });
+}
+
+// Prefer a saved still; use mounted atlas/loose art during a cache miss. A
+// recycled slot can never receive a pending texture from the previous unit.
 export class TacticalPortraits {
-  constructor() {
+  constructor(prep = null) {
+    this.prep = prep;
     this.slots = new WeakMap();
     this.textures = new Map();
+    this.buildStills = new Map();
+    this.buildTail = Promise.resolve();
+  }
+
+  // The opening roster does not include every type that can be built later.
+  // A cold queue card requests one saved still through the same catalogue and
+  // baker; simultaneous slots for the same model share that request.
+  prepareBuildStill(model, key, land) {
+    if (!this.prep) return null;
+    if (!this.buildStills.has(key)) {
+      const job = this.buildTail
+        .then(async () => {
+          if (this.dead) return '';
+          await this.prep.whenIdle();
+          if (!this.dead && !this.prep.url(key)) await this.prep.prepare([model], { land, limit: 1 });
+          return this.dead ? '' : this.prep.url(key);
+        })
+        .catch(() => '');
+      this.buildStills.set(key, job);
+      this.buildTail = job;
+    }
+    return this.buildStills.get(key);
   }
 
   texture(name) {
@@ -34,35 +113,53 @@ export class TacticalPortraits {
     }
   }
 
-  bind(node, { type, atlas, name, fallback, land, bodies, models }) {
+  bind(node, { type, atlas, name, memberAtlas = '', fallback, land, bodies, models, building = false }) {
     const old = this.slots.get(node);
-    if (old && old.type === type && old.atlas === atlas && old.name === name && old.land === land && old.body === bodies?.[0]) return;
+    if (
+      old &&
+      old.type === type &&
+      old.atlas === atlas &&
+      old.name === name &&
+      old.memberAtlas === memberAtlas &&
+      old.land === land &&
+      old.body === bodies?.[0] &&
+      old.models === models &&
+      old.building === building
+    )
+      return;
     this.stills?.release(node);
-    const request = { type, atlas, name, land, body: bodies?.[0] };
+    const request = { type, atlas, name, memberAtlas, land, body: bodies?.[0], models, building };
     this.slots.set(node, request);
     const paint = (url, source, mask = url) => {
       node.style.backgroundImage = url ? `url("${url}")` : 'none';
       node.parentElement?.style.setProperty('--slot-portrait', mask ? `url("${mask}")` : 'none');
       node.dataset.artSource = source;
     };
-    paint(atlas || fallback, atlas ? 'atlas' : type ? 'fallback' : 'empty');
-    if (!type || atlas) return;
+    const model = models && tacticalPortraitModel(type, land, bodies);
+    const key = model && SurfacePortraits.key(model.file, null, model.kind, model.rig);
+    const prepared = key && this.prep?.url(key);
+    if (prepared) {
+      paint(prepared, 'prepared');
+      return;
+    }
+    // A member icon is a usable placeholder, but the selected type's authored
+    // loose texture takes precedence when it isn't in the shared atlas.
+    paint(atlas || memberAtlas || fallback, atlas ? 'atlas' : memberAtlas ? 'member-atlas' : type ? 'fallback' : 'empty');
+    if (building && key) {
+      void this.prepareBuildStill(model, key, land)?.then(url => {
+        if (url && !this.dead && this.slots.get(node) === request) paint(url, 'prepared');
+      });
+    }
+    if (!type || atlas || (memberAtlas && !name)) return;
     const resolve = async () => {
-      const url = name && await this.texture(name);
-      if (this.dead || this.slots.get(node) !== request) return;
+      const url = name && (await this.texture(name));
+      if (this.dead || this.slots.get(node) !== request || node.dataset.artSource === 'prepared') return;
       if (url) {
         paint(url, 'texture');
         return;
       }
-      if (!models) return;
-      const field = land ? 'Land_Model_Name' : 'Space_Model_Name';
-      const subject = land && surfaceSubject(type, /structure/i.test(type.tag) ? 'building' : 'unit');
-      const body = (land ? subject.bodies : [type, ...bodies]).find(t => t?.str(field).trim()) ||
-        (land ? bodies.find(t => t?.str(field).trim()) : null);
-      const file = body?.str(field).trim();
-      if (!file || /^(none|null)$/i.test(file)) return;
-      const kind = land ? (subject.kind || 'unit') : 'ship';
-      (this.stills ||= new SurfacePortraits({ size: 96, limit: 24 })).bind(node, file, null, kind, land && poseRig(body), ready => {
+      if (memberAtlas || !model || this.prep) return;
+      (this.stills ||= new SurfacePortraits({ size: SIZE, limit: 24 })).bind(node, model.file, null, model.kind, model.rig, ready => {
         if (this.slots.get(node) !== request) return;
         if (ready === true) paint('', 'model', node.querySelector('.surface-portrait')?.src);
         else if (ready === false) paint(fallback, 'fallback');
@@ -71,9 +168,16 @@ export class TacticalPortraits {
     void resolve();
   }
 
+  release(node) {
+    if (!node) return;
+    this.slots.delete(node);
+    this.stills?.release(node);
+  }
+
   dispose() {
     this.dead = true;
     this.stills?.dispose();
     this.textures.clear();
+    this.buildStills.clear();
   }
 }

@@ -7,6 +7,7 @@ import { installTacticalBattle } from './tacticalbattle.js';
 import { TacticalStoryHost } from './tacticalstory.js';
 import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignVictoryStep, tacticalCredits } from './spacecampaign.js';
 import { plain } from './spacebattlehooks.js';
+import { battleObjectiveView } from './battleline-objectives.js';
 import { StoryFlags } from './storyflags.js';
 import { storyTypes } from './storyart.js';
 import { isSuperweaponTarget, superweaponClipNames } from './tacticalsuperweapon.js';
@@ -14,6 +15,7 @@ import { loadALA } from '../ala.js';
 import { promoteToCinematicLayer } from './cinematiclayer.js';
 import { modelsForType } from './sim.js';
 import { preloadModels } from '../model.js';
+import { checkRetreat } from './tacticalautoresolve.js';
 
 const TICK = 1 / 30;
 
@@ -31,6 +33,7 @@ function presentation(game, events) {
     'retreatCameraFrame',
     'retreatCameraEnd',
     'retreatLine',
+    'message',
     'superweaponCamera',
     'openRetryDialog',
     'showScreenText',
@@ -199,7 +202,14 @@ export async function campaignBattle(game, m, refs, thing, events) {
   if (save.battle?.retreat) game.retreat.restore(save.battle.retreat, thing);
   game.startCinematicRetreat = (id, seconds) => startCinematicRetreat(game, id, seconds);
   let retreating = false,
-    shown = '';
+    shown = '', objectiveReceipt = '';
+  function sendObjectives() {
+    const next = JSON.stringify(battleObjectiveView(game.tacticalStory));
+    if (next !== objectiveReceipt) {
+      objectiveReceipt = next;
+      events.push(['game', 'storyObjectivesChanged', [JSON.parse(next)]]);
+    }
+  }
   return {
     // Story plots need the battle scripts compiled first, and come before saved scripts are put back.
     story: async (scripts, restoring) => {
@@ -210,6 +220,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       for (const t of await storyTypes(plots).catch(() => [])) modelsForType(t, null, names, seen);
       await preloadModels([...names].filter(Boolean)).catch(() => null);
       await TacticalStoryHost.create(game, scripts, { restoring });
+      sendObjectives();
     },
     command(player, cmd) {
       if (cmd.c === 'superweapon') {
@@ -219,7 +230,8 @@ export async function campaignBattle(game, m, refs, thing, events) {
         return true;
       }
       if (cmd.c === 'autoresolve') {
-        if (!game.over && !game.tacticalVictory.winner) autoResolveBattle(game, player);
+        if (!game.over && !game.tacticalVictory.winner &&
+            (player !== game.human || checkRetreat(game, game.retreat, player))) autoResolveBattle(game, player);
         return true;
       }
       if (player === game.human) game.tacticalStory?.command?.(w, cmd);
@@ -247,6 +259,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       stepCinematicJumps(game, TICK);
       game.scripts?.updateStory?.(TICK);
       game.tacticalStory?.update();
+      sendObjectives();
       // Story switches the page reads: reinforcements and advisor per faction, fog, skirmish rules.
       const state = JSON.stringify({
         reinforcements: game.reinforcementsEnabled || null,

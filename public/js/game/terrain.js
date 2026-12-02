@@ -348,6 +348,55 @@ export function heightAt(t, x, y, renderedTriangles = false, surface = t.craterS
   return v;
 }
 
+// Return the first downward crossing of the ground over a projectile segment.
+// Terrain heights along a line are quadratic inside a bilinear grid cell;
+// inspect each crossed cell, including the interior minimum of clearance.
+export function terrainStrike(t, x0, y0, z0, x1, y1, z1, max = 1) {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+  if (!(dx || dy || dz) || !(max > 0)) return -1;
+  const clearance = f => z0 + dz * f - heightAt(t, x0 + dx * f, y0 + dy * f);
+  const root = (a, b) => {
+    for (let i = 0; i < 14; i++) {
+      const m = (a + b) * 0.5;
+      if (clearance(m) > 0) a = m;
+      else b = m;
+    }
+    return b;
+  };
+  const boundary = (p, d) => (d > 0 ? (Math.floor(p / CELL) + 1) * CELL - p : (Math.ceil(p / CELL) - 1) * CELL - p) / d;
+  const stepX = dx ? CELL / Math.abs(dx) : Infinity,
+    stepY = dy ? CELL / Math.abs(dy) : Infinity;
+  let tx = dx ? boundary(x0, dx) : Infinity, ty = dy ? boundary(y0, dy) : Infinity;
+  let a = 0, za = clearance(0);
+  while (a < max) {
+    const b = Math.min(tx, ty, max);
+    if (b > a) {
+      const m = (a + b) * 0.5, zm = clearance(m), zb = clearance(b);
+      if (za > 0) {
+        if (zm <= 0) return root(a, m);
+        // Probe an interior trough even if neither the ends nor the midpoint
+        // are below the surface. Recheck against the real height (pads/scars).
+        const curvature = 2 * (za - 2 * zm + zb);
+        if (curvature > 0) {
+          const u = (curvature + za - zb) / (2 * curvature);
+          if (u > 0 && u < 1) {
+            const q = a + (b - a) * u;
+            if (clearance(q) <= 0) return root(a, q);
+          }
+        }
+      }
+      // Do not hit the launching cell just because the muzzle was below its
+      // surface. Once the projectile clears the ground, it can strike again.
+      if (zm > 0 && zb <= 0) return root(m, b);
+      a = b;
+      za = zb;
+    }
+    if (tx <= b) tx += stepX;
+    if (ty <= b) ty += stepY;
+  }
+  return -1;
+}
+
 export function fogTexture(t) {
   if (t.fog) return t.fog;
   const m = Math.ceil(t.size / 2),

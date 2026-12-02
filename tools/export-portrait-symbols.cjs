@@ -1,9 +1,9 @@
 // The chart is typeset separately. Every badge is the actual mounted HUD stamp.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { writeFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 (async () => {
-  const b = await chromium.launch({channel:'chrome'});
+  const b = await launchBrave();
   try {
     const p=await b.newPage(); await p.goto('http://127.0.0.1:8590/');
     const result=await p.frameLocator('#game').locator('body').evaluate(async()=>{

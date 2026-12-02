@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const { mkdirSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { parseArgs } = require('node:util');
 const { addStandPhaseProbes } = require('./endor-stand-phase-probe.cjs');
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
@@ -198,7 +198,7 @@ async function captureRoute({ name, x, y, dx, dy, dist, yaw, pitch, jumps = fals
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   const out = positionals[0] ? path.resolve(positionals[0]) : mkdtempSync(path.join(tmpdir(), 'swr-endor-cull-'));
   mkdirSync(out, { recursive: true });
   const report = { chrome: browser.version(), viewport: [1080, 640], route: '#endor-ultra', census: !!values.census, phases: !!values.phases, compareBuckets: !!values['compare-buckets'], runs: [] };

@@ -2300,7 +2300,7 @@ export class Renderer {
     if (lit) lit.end();
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
-    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
+    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam, this.presentClock || 0);
     sp.end();
     heads.end();
     bolts.end();

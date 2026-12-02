@@ -466,15 +466,26 @@ export class VehicleWrecks {
           if (p.body || this.awakeParts >= MAX_AWAKE_PARTS) continue;
           if (!p.root.visible || this.fogged(p.x, p.y)) continue;
           const reach = mover.reach + Math.max(p.half.x, p.half.y) + 2;
-          const dx = p.x - mover.x,
-            dy = p.y - mover.y;
-          if (dx * dx + dy * dy > reach * reach) continue;
+          // Movers are sampled once per frame, and LandGame may hand this layer
+          // up to 0.2 s at 2x speed. Judge the straight move actually travelled
+          // from the frame's start to its end, so a fast hull that enters and
+          // leaves a piece in one frame still counts as contact; never extend
+          // that segment past either end. dist is already known nonzero.
+          const ax = mover.x - mover.dx,
+            ay = mover.y - mover.dy,
+            vx = p.x - ax,
+            vy = p.y - ay,
+            span = mover.dist * mover.dist,
+            t = Math.min(1, Math.max(0, (vx * mover.dx + vy * mover.dy) / span)),
+            cx = ax + t * mover.dx - p.x,
+            cy = ay + t * mover.dy - p.y;
+          if (cx * cx + cy * cy > reach * reach) continue;
           if (Number.isFinite(mover.u.z)) {
             const h = p.root.position.z, extent=Math.hypot(p.half.x,p.half.y,p.half.z);
             if (mover.u.z>h+extent+1 || mover.u.z+Math.max(4,mover.u.aimZ*2||mover.reach)<h-extent) continue;
           }
           // Only travel toward the piece counts as contact; reversing away is not.
-          if (mover.dx * dx + mover.dy * dy <= 0) continue;
+          if (mover.dx * vx + mover.dy * vy <= 0) continue;
           this.wakePiece(rec, p, mover);
         }
       }

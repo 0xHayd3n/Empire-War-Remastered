@@ -139,6 +139,15 @@ export class HullShadow {
       if (proxy.geometry !== m.geometry) dirty = true;
       proxy.geometry = m.geometry;
       proxy.visible = true;
+      // `drawRange` is a live per-geometry mutation the depth pass honours too. Shrinking it
+      // would keep a ghost of the removed triangles and emptying it must clear the map, so
+      // track the range actually rendered exactly as the pose below is tracked.
+      const range = m.geometry.drawRange,
+        seen = proxy.userData.range;
+      if (!seen || seen.start !== range.start || seen.count !== range.count) {
+        proxy.userData.range = { start: range.start, count: range.count };
+        dirty = true;
+      }
       mat.multiplyMatrices(inv, m.matrixWorld);
       // Compare against the geometry actually rendered, so slow turret drift eventually invalidates.
       if (mat.elements.some((v, i) => Math.abs(v - proxy.matrixWorld.elements[i]) > 1e-5)) {

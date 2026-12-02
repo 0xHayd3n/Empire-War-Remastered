@@ -3000,7 +3000,7 @@ const quickToolKeys = {
               ),
               outline: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 0.5 && alpha(cs.outlineColor) > 0.05,
               shadow: cs.boxShadow !== 'none',
-              painted: cs.backgroundImage !== 'none' || alpha(cs.backgroundColor) > 0.02
+              bevel: getComputedStyle(node, '::before').clipPath.startsWith('polygon(')
             };
           };
           const bankBoxes = [...(pair?.querySelectorAll(':scope > .deck-bank') || [])]
@@ -3019,8 +3019,7 @@ const quickToolKeys = {
                   !!labelBox && labelBox.width > 0 && labelBox.height > 0 && getComputedStyle(label).visibility !== 'hidden',
                 grid: grid?.classList.contains('deck-order-grid') ? 'orders' : grid ? 'utilities' : '',
                 box: { top: box.top, right: box.right, bottom: box.bottom, left: box.left, width: box.width, height: box.height },
-                framed: frame.borders || frame.outline || frame.shadow,
-                opaque: frame.painted,
+                framed: frame.borders || frame.outline || frame.shadow || frame.bevel,
                 labelAbove: !!labelBox && !!gridBox && gridBox.top >= labelBox.bottom - 0.5,
                 contained:
                   !!labelBox &&

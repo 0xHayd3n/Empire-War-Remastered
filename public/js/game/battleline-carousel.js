@@ -45,7 +45,7 @@ export function carouselPose(ratio, width = 0, half = 0) {
   };
 }
 
-const TARGETS = '.deck-card-slot, .hqueue[data-deck-queue], .deck-roster-field, .deck-roster-ready, .deck-roster-socket';
+const TARGETS = '.deck-card-slot, .hqueue[data-deck-queue], .deck-roster-field, .deck-roster-ready, .deck-roster-build, .deck-roster-socket';
 
 export function mountRosterCarousel(cards) {
   if (!cards?.querySelectorAll) return { refresh() {}, restore() {} };

@@ -149,8 +149,8 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     assert.notEqual(wide.emitter, 'none', 'The physical emitter remains mounted at rest');
     assert.deepEqual(wide.banks, [], 'No Orders or Utilities titles when nothing is selected');
     assert.equal(wide.commandMode, 'idle');
-    const orders = deck.locator('.deck-command-banks > .deck-order-grid');
-    const utils = deck.locator('.deck-command-banks > .deck-utility-grid');
+    const orders = deck.locator('.deck-command-pair .deck-order-grid');
+    const utils = deck.locator('.deck-command-pair .deck-utility-grid');
     assert(!await orders.isVisible() && !await utils.isVisible(), 'An empty selection exposes no command tiles');
     assert.equal(wide.idle, 'idle');
     assert.equal(wide.legend, false);
@@ -233,7 +233,7 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     await page.screenshot({ path: join(out, 'selection.png') });
 
     const support = deck.locator('.deck-support .hb:visible').first();
-    if (await support.count()) {
+    if (!process.argv.includes('--skip-support') && await support.count()) {
       const box = await support.boundingBox();
       const [x, y, width, height] = (await geometry()).panel;
       const rail = await deck.locator('.deck-support').boundingBox();
@@ -258,14 +258,44 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     }
     const build = deck.getByRole('region', { name: 'Build', exact: true });
     const opener = deck.getByRole('button', { name: 'Build', exact: true });
+    const rosterOrder = async () => {
+      const items = await deck.locator('.deck-cards').evaluate(n => [...n.querySelectorAll(
+        '.deck-roster-field, .deck-roster-ready, .deck-roster-build, .deck-card-slot:has(> .hslot.on:not(.build))'
+      )].filter(x => x.checkVisibility()).sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)
+        .map(x => x.matches('.deck-roster-ready') ? 'reserve' : x.matches('.deck-roster-build') ? 'build' : 'field'));
+      assert(items.includes('field'), 'The roster contains a live unit');
+      assert.deepEqual(items, [...items.filter(x => x === 'field'), ...items.filter(x => x === 'reserve'), 'build']);
+    };
+    const slots = async (...banks) => {
+      const data = await Promise.all(banks.map(bank => bank.evaluate(grid => {
+        const frame = grid.closest('.deck-bank'), label = frame.querySelector('.deck-bank-label'), css = getComputedStyle(grid);
+        const g = grid.getBoundingClientRect(), f = frame.getBoundingClientRect(), h = label.getBoundingClientRect();
+        const panel = grid.closest('.shared-command-deck').getBoundingClientRect();
+        return {
+          tracks: [css.gridTemplateColumns, css.gridTemplateRows], x: f.x, right: f.right, y: f.y, inset: g.y - f.y,
+          fits: f.left >= panel.left && f.right <= panel.right && h.left >= f.left && h.right <= f.right && h.bottom <= g.top,
+          border: getComputedStyle(frame, '::before').clipPath !== 'none' && parseFloat(getComputedStyle(label).borderBottomWidth) > 0,
+          children: [...grid.querySelectorAll('*')].filter(n => n.checkVisibility() && n.getBoundingClientRect().bottom > g.top + g.height * 0.9).slice(0, 20)
+            .map(n => [n.tagName, n.className.baseVal || n.className, n.dataset.deckAction, getComputedStyle(n).gridArea, n.offsetHeight])
+        };
+      })));
+      const shapes = data.map(bank => bank.tracks.map(track => track.split(' ').length));
+      assert.deepEqual(shapes, [[2, 4], [4, 3]], `Both banks keep every slot, including vacancies: ${JSON.stringify(data)}`);
+      assert(data.every(bank => bank.fits && bank.border) && data[0].right < data[1].x && data[0].y === data[1].y && data[0].inset === data[1].inset,
+        `The divider separates the heading and the tiles into aligned frames: ${JSON.stringify(data)}`);
+      return data.map(bank => bank.tracks);
+    };
+    const buildBanks = ['Upgrades', 'Units'].map(name => build.getByRole('group', { name }));
+    await rosterOrder();
     assert(!await build.isVisible());
-    for (const [bank, cols] of [[orders, 2], [utils, 4]])
-      assert.equal(await bank.evaluate(n => getComputedStyle(n).gridTemplateColumns.split(' ').length), cols);
+    const commandSlots = await slots(orders, utils);
+    assert.equal(await deck.locator('.deck-bank-grid .deck-action-caption:visible').count(), 0, 'Order and utility tiles omit captions');
+    console.log('Both command frames verified; opening Build.');
     await opener.click();
     assert(await build.isVisible() && !await orders.isVisible() && !await utils.isVisible(), 'Build replaces the inactive command banks');
     assert.deepEqual((await geometry()).banks, ['Upgrades', 'Units']);
-    const [upgradesBox, unitsBox] = await Promise.all(['Upgrades', 'Units'].map(name => build.getByRole('group', { name }).boundingBox()));
-    assert(upgradesBox.x + upgradesBox.width <= unitsBox.x, 'Upgrades left, Units right');
+    assert.deepEqual(await slots(...buildBanks), commandSlots, 'Build and command modes share tile dimensions');
+    assert.equal(await build.locator('.deck-build-tile :is(.deck-deployment-name, .deck-deployment-count):visible').count(), 0);
     const tile = build.locator('.deck-build-tile:not([data-research])').first();
     if (mode === 'space') {
       assert(await tile.isVisible(), 'The Build card exposes the native production choices');
@@ -282,7 +312,6 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         }
         assert(await build.locator('.deck-build-tile[data-research]').count() > 0, 'Research lives in Build');
       } else assert(await portraits.count() > 0);
-      await page.screenshot({ path: join(out, 'build.png') });
       if (process.argv.includes('--build-flow')) {
         const readyCards = deck.locator('.deck-roster-ready');
         const readyBefore = await readyCards.count();
@@ -296,12 +325,15 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
         const ready = deck.locator(`.deck-roster-ready[data-reserve-type=${JSON.stringify(type)}]`);
         await ready.waitFor();
         assert(await readyCards.count() > readyBefore, 'Finished production becomes a roster deploy card');
+        await rosterOrder();
         await ready.click();
         assert(await frame.evaluate(type => game.ui.placing?.list.includes(game.ui.player.reinforcements.find(t => t.name === type)), type), 'The card arms the original deployment route');
         await page.keyboard.press('Escape');
         assert(await frame.evaluate(() => !game.ui.placing), 'Esc cancels deployment');
       }
     }
+    await page.screenshot({ path: join(out, 'build.png') });
+    console.log('Both Build frames verified; checking the narrow layout.');
     await page.keyboard.press('Escape');
     assert(!await build.isVisible() && await orders.isVisible(), 'Escape restores Orders for the existing selection');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -311,6 +343,10 @@ const mode = process.argv[2] || 'space', profile = process.env.UI_TEST_BATTLE ||
     for (const box of [narrow.panel, narrow.radar, narrow.population])
       assert(box[0] >= -0.5 && box[0] + box[2] <= 390.5 && box[1] >= -0.5 && box[1] + box[3] <= 844.5, `Narrow HUD fits: ${JSON.stringify(box)}`);
     await page.screenshot({ path: join(out, 'narrow.png') });
+    const narrowSlots = await slots(orders, utils);
+    await opener.click();
+    assert.deepEqual(await slots(...buildBanks), narrowSlots, 'Bank geometry matches on narrow screens too');
+    await page.screenshot({ path: join(out, 'narrow-build.png') });
     assert.deepEqual(errors, []);
     console.log(`PASS: ${profile} ${mode} Battle Line layout, ${points.length ? 'battlefield hover' : 'roster selection'}, stable selection, and narrow screen.`, { build: mode === 'space', support: !!(await support.count()) });
   } catch (error) {

@@ -9,7 +9,7 @@ import { mountRosterCarousel } from './battleline-carousel.js';
 import { mountBattleHologram } from './battleline-hologram.js';
 import { mountBattleObjectives } from './battleline-objectives.js';
 import { markSupport, mountOrbitalSupport } from './battleline-support.js';
-import { battleClock, mountDeploymentBank } from './battleline-deployment.js';
+import { battleClock, battleLineBank, mountDeploymentBank } from './battleline-deployment.js';
 import { mountSelectionProfile } from './battleline-selection.js';
 import { orderTile, positionPicker, utilityTile } from './battleline-orders.js';
 
@@ -217,12 +217,15 @@ export class CommandDeck {
           banks = document.createElement('div'),
           utility = document.createElement('div');
         banks.className = 'deck-command-banks';
-        utility.className = 'deck-utility-grid';
+        utility.className = 'deck-bank-grid deck-utility-grid';
         utility.setAttribute('role', 'group');
         utility.setAttribute('aria-label', 'Tactical utilities');
-        orders.classList.add('deck-order-grid');
+        orders.classList.add('deck-bank-grid', 'deck-order-grid');
         orders.before(banks);
-        banks.append(utility, orders);
+        const commandPair = document.createElement('div');
+        commandPair.className = 'deck-bank-pair deck-command-pair';
+        commandPair.append(battleLineBank('Orders', orders), battleLineBank('Utilities', utility));
+        banks.append(commandPair);
         this.utility = utility;
         this.stanceHost = document.createElement('div');
         this.stanceHost.className = 'deck-stance-host';
@@ -320,19 +323,11 @@ export class CommandDeck {
           dest.append(row);
           return row;
         };
-        const titles = document.createElement('div');
-        titles.className = 'deck-command-titles';
-        for (const name of ['Orders', 'Utilities', 'Upgrades', 'Units']) {
-          const label = document.createElement('span');
-          label.className = 'deck-bank-label';
-          label.dataset.bank = name.toLowerCase();
-          label.setAttribute('aria-hidden', 'true');
-          label.textContent = name;
-          titles.append(label);
-        }
-        this.banks.prepend(titles);
+        const creditsLine = document.createElement('div');
+        creditsLine.className = 'deck-command-credits';
+        this.banks.prepend(creditsLine);
         this.resources = {
-          credits: resource('credits', 'Credits', 'm12 3 8 4v10l-8 4-8-4V7zm-3 6h6m-6 3h6m-6 3h6', titles),
+          credits: resource('credits', 'Credits', 'm12 3 8 4v10l-8 4-8-4V7zm-3 6h6m-6 3h6m-6 3h6', creditsLine),
           population: resource(
             'population',
             'Population',
@@ -638,12 +633,12 @@ export class CommandDeck {
     const room = bottom ? hi - lo : innerWidth - 2 * edge - (opposite ? mapWidth + edge : 0);
     const width = Math.max(1, Math.min(battleLine ? 384 : bottom ? 456 : 340, room));
     if (battleLine) {
-      // Four utility rows and three order rows occupy the same physical height.
-      // Width budget includes the panel padding, inter-bank gap and tile seams.
-      const orders = Math.min(63, Math.max(12, Math.floor((width - 31) / 5.5)));
-      const utility = (3 * orders - 3) / 4;
-      this.panel.style.setProperty('--deck-fit-utility', utility + 'px');
-      this.panel.style.setProperty('--deck-fit-order', orders + 'px');
+      // Four left rows and three right rows occupy the same physical height.
+      // Fit the slots after allowing for panel padding, bank frames and seams.
+      const largeTile = Math.min(63, Math.max(12, Math.floor((width - 53) / 5.5)));
+      const smallTile = (3 * largeTile - 3) / 4;
+      this.panel.style.setProperty('--deck-fit-utility', smallTile + 'px');
+      this.panel.style.setProperty('--deck-fit-order', largeTile + 'px');
     }
     const supportRoom = this.supportRack?.querySelector('.hb:not([hidden])') ? 72 : 0;
     const stripWidth = wide ? room - width - supportRoom : Math.max(1, Math.min(bottom && strip === 'adjacent' ? 456 : 600, hi - lo));

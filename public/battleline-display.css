@@ -744,29 +744,60 @@ body:has(#cmdbar[data-battle-line] .deck-objectives:not([hidden])) > .objective-
     linear-gradient(90deg, #88c4d3 0 16px, transparent 16px) bottom 3px right 16px / 16px 1px no-repeat,
     linear-gradient(155deg, #35505d, #182833 16%, #101f29 76%, #203744);
 }
-#cmdbar[data-battle-line] .deck-command-banks > :is(.deck-utility-grid, .deck-order-grid) {
-  border: 1px solid #42616e;
-  background-color: #14252e;
-  box-shadow: inset 0 0 5px #0d1921;
+#cmdbar[data-battle-line] .deck-bank-pair {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  justify-content: center;
+  gap: 6px;
 }
-#cmdbar[data-battle-line] .deck-command-banks :is([data-deck-action], [data-utility-tile], .deck-command-picker > summary) {
+#cmdbar[data-battle-line] .deck-bank {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  padding: 1px 4px 4px;
+  --bank-bevel: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+}
+#cmdbar[data-battle-line] .deck-bank::before,
+#cmdbar[data-battle-line] .deck-bank::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  clip-path: var(--bank-bevel);
+  background: linear-gradient(145deg, #8baab7, #496875 40%, #678592);
+  pointer-events: none;
+}
+#cmdbar[data-battle-line] .deck-bank::after {
+  inset: 1px;
+  z-index: -1;
+  background: linear-gradient(155deg, #2a4552, #101f29 35%, #12222c 83%, #263f4a);
+}
+#cmdbar[data-battle-line] .deck-bank-label {
+  display: block;
+  box-sizing: border-box;
+  margin: 0 -3px 3px;
+  padding: 4px 2px 3px;
+  border-bottom: 1px solid #4d707f;
+  color: #d9f7ff;
+  text-align: center;
+  text-transform: uppercase;
+  font: 700 clamp(9px, calc(var(--utility-tile) * 0.35), 16px)/1 var(--ui-font);
+  letter-spacing: 0.05em;
+  text-shadow: 0 1px 3px #07151c;
+}
+#cmdbar[data-battle-line] .deck-bank-grid :is([data-deck-action], [data-utility-tile], .deck-command-picker > summary, .deck-build-tile) {
   clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
 }
-#cmdbar[data-deck-command-mode]:not([data-deck-command-mode='command']) .deck-command-banks > :is(.deck-order-grid, .deck-utility-grid),
-#cmdbar[data-deck-command-mode]:not([data-deck-command-mode='command']) .deck-support,
-#cmdbar[data-deck-command-mode]:not([data-deck-command-mode='command']) .deck-plan-drafts,
-#cmdbar[data-deck-command-mode='command'] .deck-bank-label:is([data-bank='upgrades'], [data-bank='units']),
-#cmdbar[data-deck-command-mode='build'] .deck-bank-label:is([data-bank='orders'], [data-bank='utilities']),
-#cmdbar[data-deck-command-mode='idle'] .deck-bank-label {
+#cmdbar[data-battle-line] .deck-bank-grid :is([data-deck-action], .deck-target-toggle) > .deck-action-caption { display: none; }
+#cmdbar[data-battle-line] .deck-bank-grid :is([data-order-tone], .deck-target-toggle) > .deck-order-glyph {
+  position: static;
+  translate: none;
+  width: 90%;
+  height: 90%;
+}
+#cmdbar[data-deck-command-mode]:not([data-deck-command-mode='command']) :is(.deck-command-pair, .deck-support, .deck-plan-drafts) {
   display: none !important;
 }
-#cmdbar[data-deck-command-mode='idle'] .deck-command-titles { position: relative; }
-#cmdbar[data-deck-command-mode='idle'] .deck-command-banks { padding-top: 0; }
-#cmdbar[data-battle-line] .deck-command-titles > [data-bank='orders'],
-#cmdbar[data-battle-line] .deck-command-titles > [data-bank='upgrades'] { grid-column: 1; grid-row: 1; }
-#cmdbar[data-battle-line] .deck-command-titles > [data-bank='utilities'],
-#cmdbar[data-battle-line] .deck-command-titles > [data-bank='units'] { grid-column: 2; grid-row: 1; }
-#cmdbar[data-battle-line] .deck-command-titles > [data-resource='credits'] { grid-column: 3; grid-row: 1; }
 #cmdbar[data-battle-line] .shared-command-deck > .deck-groups {
   gap: 2px;
   padding: 0;
@@ -1320,16 +1351,12 @@ html:not(.no-portrait-badges) #cmdbar .deck-projector .deck-holo-figure > .deck-
   width: clamp(14px, 1.6vw, 24px);
   height: clamp(14px, 1.6vw, 24px);
 }
-#cmdbar[data-battle-line] .deck-command-titles {
-  width: 100%;
-  height: 26px;
+#cmdbar[data-battle-line] .deck-command-credits {
+  display: flex;
+  justify-content: end;
+  min-height: 24px;
   border-bottom: 1px solid #638394;
-  color: #d9f7ff;
-  font: 700 clamp(10px, 1.15vw, 16px)/1 var(--ui-font);
-  letter-spacing: 0.065em;
-  text-shadow: 0 1px 3px #07151c;
 }
-#cmdbar[data-battle-line] .deck-command-banks { padding-top: 31px; }
 #cmdbar[data-battle-line] .deck-resource-readout[data-resource='population'] {
   position: absolute;
   inset: 100% auto auto 50%;
@@ -1386,18 +1413,6 @@ body:has(#cmdbar[data-battle-line]) .space-overview-key {
 .deck-build-heading:not(:has(.deck-build-paging:not([hidden]))) { display: none; }
 .deck-build-heading, .deck-build-paging:not([hidden]) { display: flex; align-items: center; gap: 5px; }
 .deck-build-heading { justify-content: end; }
-.deck-build-columns {
-  display: grid;
-  grid-template-columns: calc(2 * var(--utility-tile) + 3px) minmax(0, 1fr);
-  gap: 7px;
-}
-.deck-build-grid {
-  align-content: start;
-  padding: 2px;
-  min-height: 40px;
-  background: #0f1e27;
-  border: 1px solid #436370;
-}
 #cmdbar[data-deck-command-mode='build'] .deck-build-card-mark { color: #ffe1a4; }
 .deck-build-heading button {
   min-width: 26px;
@@ -1407,12 +1422,15 @@ body:has(#cmdbar[data-battle-line]) .space-overview-key {
   cursor: pointer;
 }
 .deck-build-hint { color: #bbd0d8; font-size: 11px; }
-.deck-build-grid, .deck-build-queue:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
-.deck-build-units { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.deck-build-queue:not([hidden]) { margin-top: 4px; }
+.deck-build-queue:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(2, var(--utility-tile));
+  gap: var(--tile-gap);
+  margin-top: 4px;
+}
 .deck-roster-build {
   position: relative;
-  order: -1;
+  box-sizing: border-box;
   display: grid;
   place-items: center;
   flex: none;
@@ -1466,13 +1484,15 @@ body:has(#cmdbar[data-battle-line]) .space-overview-key {
 #cmdbar .deck-projector #encyc:has(.deck-build-preview) .eagainst { display: none !important; }
 .deck-build-tile {
   position: relative;
-  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
   border: 1px solid #6c8490;
   color: #f2fcfc;
   background: linear-gradient(#344652, #14212b);
   padding: 0;
   cursor: pointer;
 }
+.deck-build-tile .deck-deployment-art { inset: 3px; }
 :is(.deck-build-tile, .deck-roster-ready)[aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;

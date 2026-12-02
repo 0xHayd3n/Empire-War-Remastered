@@ -433,10 +433,10 @@
   left: auto;
   right: 0;
 }
-.deck-utility-grid > .deck-quick-tile {
-  grid-area: 4 / 2;
-  width: var(--utility-tile);
-  height: var(--utility-tile);
+#cmdbar[data-battle-line] .deck-utility-grid > .deck-quick-tile {
+  grid-area: 3 / 4;
+  width: var(--order-tile);
+  height: var(--order-tile);
 }
 .deck-quick-flyout > div > div:has(> button:nth-child(2)) {
   display: flex;
@@ -922,59 +922,39 @@ html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build
 .deck-range-note:is(:hover, :focus) .deck-range-tip {
   display: block;
 }
-.deck-command-banks {
+.deck-command-banks,
+.deck-command-pair,
+.deck-command-pair > .deck-bank {
   display: contents;
+}
+.deck-command-credits,
+.deck-bank-label {
+  display: none;
 }
 #cmdbar[data-battle-line] .deck-command-banks {
   --utility-tile: var(--deck-fit-utility, 28px);
   --order-tile: var(--deck-fit-order, 40px);
   --tile-gap: 3px;
-  display: flex;
-  align-items: start;
-  justify-content: center;
-  gap: 6px;
+  display: grid;
+  gap: 4px;
   position: relative;
-  padding: 14px 0 0;
-  border: 0;
 }
-.deck-command-titles {
-  display: none;
-}
-#cmdbar[data-battle-line] .deck-command-titles {
-  position: absolute;
-  inset: 0 0 auto;
-  margin-inline: auto;
-  width: min(100%, calc(2 * var(--utility-tile) + 4 * var(--order-tile) + 18px));
-  height: 12px;
+#cmdbar[data-battle-line] .deck-bank-grid {
   display: grid;
-  grid-template-columns: calc(2 * var(--utility-tile) + 9px) minmax(0, 1fr) max-content;
-  align-items: center;
-  color: #afc8d3;
-  font: 600 9px/1.1 var(--ui-font);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-#cmdbar[data-battle-line] .deck-command-banks[data-deployment-open] .deck-bank-label {
-  visibility: hidden;
-}
-#cmdbar[data-battle-line] .deck-utility-grid,
-#cmdbar[data-battle-line] .deck-order-grid {
-  display: grid;
+  width: max-content;
   gap: var(--tile-gap);
-  padding: 0;
-  border: 0;
-  /* Recesses for unassigned slots: no extra buttons or accessible names. */
-  background: linear-gradient(90deg, transparent var(--tile-size), #0f1a23 0), linear-gradient(transparent var(--tile-size), #0f1a23 0),
-    #17252e;
-  box-shadow: none;
+  /* A fixed, recessed face for each empty slot, without extra tab stops. */
+  background:
+    linear-gradient(90deg, transparent var(--tile-size), #0b1720 0),
+    linear-gradient(transparent var(--tile-size), #0b1720 0),
+    linear-gradient(140deg, #263b47, #182b36 12%, #13242e 86%, #20333e);
   background-size: calc(var(--tile-size) + var(--tile-gap)) calc(var(--tile-size) + var(--tile-gap));
 }
-#cmdbar[data-battle-line] .deck-order-grid {
+#cmdbar[data-battle-line] .deck-bank:first-child > .deck-bank-grid {
   --tile-size: var(--utility-tile);
-  order: -1;
   grid-template: repeat(4, var(--tile-size)) / repeat(2, var(--tile-size));
 }
-#cmdbar[data-battle-line] .deck-utility-grid {
+#cmdbar[data-battle-line] .deck-bank:last-child > .deck-bank-grid {
   --tile-size: var(--order-tile);
   grid-template: repeat(3, var(--tile-size)) / repeat(4, var(--tile-size));
 }
@@ -1061,7 +1041,8 @@ html:not(.no-portrait-badges) #cmdbar[data-battle-line] :is(.hslot.on:not(.build
   max-height: 32vh;
   overscroll-behavior: contain;
 }
-:is(.deck-groups, .deck-command-banks) > [role='group'] {
+.deck-groups > [role='group'],
+#cmdbar:not([data-battle-line]) .deck-command-pair .deck-order-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr));
   gap: 3px;

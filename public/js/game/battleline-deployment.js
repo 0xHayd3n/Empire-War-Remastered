@@ -27,6 +27,17 @@ const nameOf = type => db.t(type.str('Text_ID')) || type.name.replaceAll('_', ' 
 
 export const commandPanelMode = (buildOpen, hasSelection) => buildOpen ? 'build' : hasSelection ? 'command' : 'idle';
 
+export function battleLineBank(name, grid) {
+  const doc = grid.ownerDocument, frame = doc.createElement('div'), label = doc.createElement('div');
+  frame.className = 'deck-bank';
+  label.className = 'deck-bank-label';
+  label.dataset.bank = name.toLowerCase();
+  label.setAttribute('aria-hidden', 'true');
+  label.textContent = name;
+  frame.append(label, grid);
+  return frame;
+}
+
 export function mountDeploymentBank(bar, host, cards) {
   const doc = host.ownerDocument, ui = bar.ui, hud = ui.game || bar.game;
   const el = (tag, cls, text = '') => Object.assign(doc.createElement(tag), { className: cls, textContent: text });
@@ -57,20 +68,20 @@ export function mountDeploymentBank(bar, host, cards) {
   paging.append(prev, pageStatus, next);
   header.append(paging);
   const hint = el('span', 'deck-build-hint');
-  const columns = el('div', 'deck-build-columns');
-  const upgrades = el('div', 'deck-build-grid deck-build-upgrades');
-  const units = el('div', 'deck-build-grid deck-build-units');
+  const columns = el('div', 'deck-bank-pair');
+  const upgrades = el('div', 'deck-bank-grid deck-build-upgrades');
+  const units = el('div', 'deck-bank-grid deck-build-units');
   upgrades.setAttribute('role', 'group');
   upgrades.setAttribute('aria-label', 'Upgrades');
   units.setAttribute('role', 'group');
   units.setAttribute('aria-label', 'Units');
-  const upgradeBank = el('div', 'deck-build-upgrade-bank');
+  const upgradeBank = battleLineBank('Upgrades', upgrades);
   const queue = el('div', 'deck-build-queue');
-  upgradeBank.append(upgrades, queue);
-  columns.append(upgradeBank, units);
-  node.append(header, hint, columns);
+  upgradeBank.append(queue);
+  columns.append(upgradeBank, battleLineBank('Units', units));
+  node.append(columns, hint, header);
   host.append(node);
-  cards.prepend(opener);
+  cards.append(opener);
   const sockets = Array.from({ length: rosterSocketCount }, () => {
     const socket = el('span', 'deck-roster-socket');
     socket.setAttribute('aria-hidden', 'true');
@@ -92,15 +103,20 @@ export function mountDeploymentBank(bar, host, cards) {
   };
   function cardFace(style, type, object, activate) {
     const button = el('button', style), art = el('span', 'deck-deployment-art');
-    const amount = el('span', 'deck-deployment-count'), name = el('span', 'deck-deployment-name');
+    const tile = { button, art };
     button.type = 'button';
-    button.append(art, amount, name);
+    button.append(art);
+    if (style !== 'deck-build-tile') {
+      tile.amount = el('span', 'deck-deployment-count');
+      tile.name = el('span', 'deck-deployment-name');
+      button.append(tile.amount, tile.name);
+    }
     button.onclick = activate;
     button.onkeydown = button.onkeyup = e => {
       if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
     };
     bar.paintPortrait(art, type, object, !isUpgradeType(type), true);
-    return { button, art, amount, name };
+    return tile;
   }
   const owned = u => !u.dead && !u.gone && !u.scriptHidden && !u.netHidden && !u.isPad &&
     (land ? u.side === hud.me && u.members?.some(m => !m.dead && landContactVisible(hud.world, hud.me, m)) :
@@ -125,7 +141,8 @@ export function mountDeploymentBank(bar, host, cards) {
         tile.button.title = `Select ${tile.name.textContent}`;
         tile.button.dataset.rosterId = String(u.id);
         tile.button.setAttribute('aria-label', tile.button.title);
-        sockets[0].before(tile.button);
+        const firstReserve = reserveTiles.values().next().value?.button;
+        (firstReserve || opener).before(tile.button);
         fieldTiles.set(u, tile);
       }
       const fraction = u.healthFrac;
@@ -158,7 +175,7 @@ export function mountDeploymentBank(bar, host, cards) {
         });
         tile.name.textContent = nameOf(card.type);
         tile.button.dataset.reserveType = card.type.name;
-        sockets[0].before(tile.button);
+        opener.before(tile.button);
         reserveTiles.set(card.key, tile);
       }
       const why = reserveWhy(card);
@@ -178,9 +195,13 @@ export function mountDeploymentBank(bar, host, cards) {
     return bar.listedBuildOptions(b).map((type, index) => ({ type, builder: b, index }));
   }
   function updateBuild() {
-    const list = shopChoices(), perPage = 6;
-    const [research, recruits] = [list.filter(({ type }) => isUpgradeType(type)), list.filter(({ type }) => !isUpgradeType(type))];
-    const pages = Math.max(1, Math.ceil(Math.max(research.length, recruits.length) / perPage));
+    const list = shopChoices();
+    // Page each bank at its own slot count: the same 2×4 and 4×3 as Commands.
+    const groups = [
+      { choices: list.filter(({ type }) => isUpgradeType(type)), slots: 8 },
+      { choices: list.filter(({ type }) => !isUpgradeType(type)), slots: 12 }
+    ];
+    const pages = Math.max(1, ...groups.map(({ choices, slots }) => Math.ceil(choices.length / slots)));
     page = Math.min(page, pages - 1);
     paging.hidden = pages <= 1;
     pageStatus.textContent = `${page + 1}/${pages}`;
@@ -189,7 +210,7 @@ export function mountDeploymentBank(bar, host, cards) {
     hint.hidden = !!list.length;
     hint.textContent = land ? 'Select a production building' : 'No production available';
     const show = new Set();
-    for (const choice of [research, recruits].flatMap(group => group.slice(page * perPage, (page + 1) * perPage))) {
+    for (const choice of groups.flatMap(({ choices, slots }) => choices.slice(page * slots, (page + 1) * slots))) {
       const { type, builder } = choice;
       show.add(type);
       let tile = buildTiles.get(type);
@@ -205,15 +226,14 @@ export function mountDeploymentBank(bar, host, cards) {
         tile.button.onblur = () => { if (buildFocus === tile.button) buildFocus = null; };
         tile.button.dataset.buildType = type.name;
         tile.button.toggleAttribute('data-research', isUpgradeType(type));
-        tile.name.textContent = nameOf(type);
+        tile.label = nameOf(type);
         (isUpgradeType(type) ? upgrades : units).append(tile.button);
         buildTiles.set(type, tile);
       }
       tile.choice = choice;
       const reason = bar.world.cantBuild(builder, type, bar.player) || '';
       tile.button.setAttribute('aria-disabled', String(!!reason || !!locked() || !!ui.placing));
-      tile.amount.textContent = bar.productionCost(type);
-      const label = `${isUpgradeType(type) ? 'Research' : 'Build'} ${tile.name.textContent} · ${tile.amount.textContent} credits${reason ? ' · ' + reason : ''}`;
+      const label = `${isUpgradeType(type) ? 'Research' : 'Build'} ${tile.label} · ${bar.productionCost(type)} credits${reason ? ' · ' + reason : ''}`;
       tile.button.setAttribute('aria-label', label);
       const key = `${type.name}|${builder.id}|${reason}`;
       if (tile.tip?.key !== key) tile.tip = { id: tile.button, key, show: () => bar.showInfo(type, { builder, compactBuild: true }) };
@@ -253,7 +273,9 @@ export function mountDeploymentBank(bar, host, cards) {
   }
   function centerRoster() {
     if (!enabled) return;
-    cards.scrollLeft = 0;
+    // With spare sockets on both ends, start on the occupied center rather
+    // than letting leading placeholders push Build out of the viewport.
+    cards.scrollLeft = Math.max(0, (cards.scrollWidth - cards.clientWidth) / 2);
   }
   function update(on) {
     enabled = on;

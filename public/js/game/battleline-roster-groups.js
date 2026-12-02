@@ -57,8 +57,8 @@ export function rosterGroupPlan(classes) {
 export function mountRosterGroups(cards, wrappers, slots) {
   const doc = cards.ownerDocument,
     mounted = new Map();
-  // The queue keeps its own cards and its order; groups sit ahead of it.
-  const end = () => cards.querySelector(':scope > .deck-queue');
+  // Selected units remain ahead of the unselected field roster and reserves.
+  const end = () => cards.querySelector(':scope > :is(.deck-roster-field, .deck-roster-ready, .deck-roster-build, .deck-queue)');
   // Moving a node in the document drops focus in some browsers. Cards keep
   // their native handlers, so the focused button must survive a regroup.
   const put = (node, parent, anchor) => {

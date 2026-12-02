@@ -652,7 +652,10 @@ export class LandUI {
     const sel = this.selection;
     const lost = s =>
       s.isPad && (s.site.base ? !!s.site.structure : !(s.site.point.side >= 0 && this.world.ally(s.site.point.side, this.me)));
-    if (sel.some(s => s.dead || lost(s))) this.select(sel.filter(s => !lost(s)));
+    // A squad a mission script has hidden keeps no selection: its markers and commands would
+    // describe a unit the battlefield no longer shows.
+    const gone = s => s.dead || s.scriptHidden || lost(s);
+    if (sel.some(gone)) this.select(sel.filter(s => !gone(s)));
     const g = this.game,
       u = this.mouse.inside && !g.menus.open ? g.unitAt(this.mouse.x, this.mouse.y) : null;
     this.updateHover(u);

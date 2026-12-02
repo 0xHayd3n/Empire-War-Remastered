@@ -3320,11 +3320,12 @@ export class LandGame {
   }
 
   // Whether the screen point is still on a member of this squad: its hero icon, or the member itself.
+  // A squad a mission script has hidden (its model is not drawn either) is not under the cursor.
   squadUnder(squad, sx, sy) {
-    if (!squad || squad.dead) return false;
+    if (!squad || squad.dead || squad.scriptHidden) return false;
     for (const h of this.iconHits || []) if (h.u?.squad === squad && Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return true;
     for (const u of squad.members || [])
-      if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
+      if (!u.dead && u.seen !== false && !u.inside && !u.structure && !u.scriptHidden && this.standHit(u, sx, sy) < 1) return true;
     return false;
   }
 
@@ -3337,7 +3338,7 @@ export class LandGame {
       bd = 1;
     const boxedBuilding = u => u.structure && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead) continue;
+      if (u.seen === false || u.inside || u.dead || u.scriptHidden) continue;
       if (boxedBuilding(u)) continue;
       const score = this.standHit(u, sx, sy);
       if (score < bd) {
@@ -3348,7 +3349,7 @@ export class LandGame {
     let boxed = null,
       area = Infinity;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
+      if (u.seen === false || u.inside || u.dead || u.scriptHidden || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
       const b = u.inst.box,
         m = u.holder.matrixWorld;
       let x0 = Infinity,
@@ -3406,7 +3407,7 @@ export class LandGame {
     const g = this.groundAt(sx, sy);
     if (g)
       for (const u of this.world.units)
-        if (u.structure && !u.dead && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
+        if (u.structure && !u.dead && !u.scriptHidden && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
           return u;
     return best;
   }
@@ -5771,7 +5772,7 @@ export class LandGame {
       list.push(e);
     };
     for (const u of w.units) {
-      if (u.dead || u.seen === false) continue;
+      if (u.dead || u.seen === false || u.scriptHidden) continue;
       const rect = heroOf(u);
       if (rect) {
         add(u.inside && !u.inside.away ? u.inside : u.squad && u.squad.members.length > 1 ? u.squad : u, { u, rect });

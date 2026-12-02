@@ -763,7 +763,12 @@ const quickToolKeys = {
           cr = count?.getBoundingClientRect();
         return {
           banks: document.querySelectorAll('#cmdbar .deck-command-banks').length,
-          grids: bank ? [...bank.children].filter(n => getComputedStyle(n).display === 'grid').length : 0,
+          wrappers: bank ? bank.querySelectorAll('.deck-bank-pair > .deck-bank').length : 0,
+          grids: bank
+            ? [...bank.querySelectorAll('.deck-bank-pair > .deck-bank > :is(.deck-order-grid, .deck-utility-grid)')].filter(
+                n => getComputedStyle(n).display === 'grid'
+              ).length
+            : 0,
           utility: describe(utility),
           orders: describe(orders),
           orderGroup: orders ? { role: orders.getAttribute('role'), label: orders.getAttribute('aria-label') } : null,
@@ -783,7 +788,8 @@ const quickToolKeys = {
       const banks = await bankProbe(),
         mounted = await mountedOrders();
       assert.equal(banks.banks, 1, 'The Battle line dock presents one command bank wrapper');
-      assert.equal(banks.grids, 2, `The command bank holds two CSS grids: ${banks.grids}`);
+      assert.equal(banks.wrappers, 2, `The command bank pair holds two bank wrappers: ${banks.wrappers}`);
+      assert.equal(banks.grids, 2, `Two bank wrappers each hold one CSS grid: ${banks.grids}`);
       for (const [name, grid, columns, rows] of [
         ['utility', banks.utility, 2, 4],
         ['order', banks.orders, 4, 3]
@@ -2971,25 +2977,82 @@ const quickToolKeys = {
             or = orders.getBoundingClientRect();
           const cells = grid =>
             [getComputedStyle(grid).gridTemplateColumns, getComputedStyle(grid).gridTemplateRows].map(s => s.split(' ').length);
-          const tileCaptions = [...orders.querySelectorAll('[data-deck-action]:not([hidden]) > .deck-action-caption')].map(n => {
-            const tile = n.parentElement,
-              box = tile.getBoundingClientRect(),
-              labelBox = n.getBoundingClientRect();
-            const range = document.createRange();
-            range.selectNodeContents(n);
-            const text = range.getBoundingClientRect();
-            const art = tile.querySelector('.deck-order-glyph');
-            const glyph = art.getBoundingClientRect();
+          // Two independently framed inset boxes: the credits readout is the only thing above
+          // the pair, and each bank wrapper owns its own heading and slot grid inside one
+          // visible frame instead of sharing a single title row and a hairline divider.
+          const creditsLine = banks.querySelector(':scope > .deck-command-credits');
+          const pair = banks.querySelector(':scope > .deck-bank-pair');
+          const alpha = color => {
+            const match = /rgba?\(([^)]+)\)/.exec(color || '');
+            if (!match) return 1;
+            const parts = match[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+            return parts.length > 3 ? parts[3] : 1;
+          };
+          const edge = node => {
+            const cs = getComputedStyle(node),
+              sides = ['Top', 'Right', 'Bottom', 'Left'];
             return {
-              text: n.textContent,
-              scene: art.dataset.actionScene,
-              layers: art.querySelectorAll('path').length,
-              matte: getComputedStyle(tile).backgroundImage === 'none',
-              fits:
-                text.left >= box.left + 0.5 &&
-                text.right <= box.right - 0.5 &&
-                text.bottom <= box.bottom &&
-                glyph.bottom <= labelBox.top + 0.5
+              borders: sides.every(
+                side =>
+                  parseFloat(cs[`border${side}Width`]) >= 0.5 &&
+                  cs[`border${side}Style`] !== 'none' &&
+                  alpha(cs[`border${side}Color`]) > 0.05
+              ),
+              outline: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 0.5 && alpha(cs.outlineColor) > 0.05,
+              shadow: cs.boxShadow !== 'none',
+              painted: cs.backgroundImage !== 'none' || alpha(cs.backgroundColor) > 0.02
+            };
+          };
+          const bankBoxes = [...(pair?.querySelectorAll(':scope > .deck-bank') || [])]
+            .map(node => {
+              const cs = getComputedStyle(node),
+                label = node.querySelector(':scope > .deck-bank-label'),
+                grid = node.querySelector(':scope > .deck-order-grid, :scope > .deck-utility-grid'),
+                box = node.getBoundingClientRect(),
+                labelBox = label?.getBoundingClientRect(),
+                gridBox = grid?.getBoundingClientRect(),
+                frame = edge(node);
+              return {
+                bank: label?.dataset.bank || '',
+                label: (label?.textContent || '').trim(),
+                labelShown:
+                  !!labelBox && labelBox.width > 0 && labelBox.height > 0 && getComputedStyle(label).visibility !== 'hidden',
+                grid: grid?.classList.contains('deck-order-grid') ? 'orders' : grid ? 'utilities' : '',
+                box: { top: box.top, right: box.right, bottom: box.bottom, left: box.left, width: box.width, height: box.height },
+                framed: frame.borders || frame.outline || frame.shadow,
+                opaque: frame.painted,
+                labelAbove: !!labelBox && !!gridBox && gridBox.top >= labelBox.bottom - 0.5,
+                contained:
+                  !!labelBox &&
+                  labelBox.top >= box.top + 0.5 &&
+                  labelBox.left >= box.left - 0.5 &&
+                  labelBox.right <= box.right + 0.5 &&
+                  !!gridBox &&
+                  gridBox.bottom <= box.bottom + 0.5 &&
+                  gridBox.left >= box.left - 0.5 &&
+                  gridBox.right <= box.right + 0.5
+              };
+            })
+            .sort((a, b) => a.box.left - b.box.left);
+          // Tile captions stay in the DOM but are no longer drawn: the projector names the
+          // field the player is looking at, so painted caption text would be a second label.
+          const captions = [...banks.querySelectorAll('.deck-action-caption')].map(n => {
+            const box = n.getBoundingClientRect(),
+              tile = n.parentElement;
+            return {
+              text: (n.textContent || '').trim(),
+              painted:
+                (n.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) ?? true) &&
+                box.width > 0 &&
+                box.height > 0,
+              hiddenFromAssistiveTech: n.getAttribute('aria-hidden') === 'true',
+              tileName: (
+                tile?.dataset.deckCommandName ||
+                tile?.getAttribute('aria-label') ||
+                tile?.getAttribute('title') ||
+                tile?.dataset.swrTip ||
+                ''
+              ).trim()
             };
           });
           const artTiles = [
@@ -3010,8 +3073,6 @@ const quickToolKeys = {
               art: background.startsWith('url(') && (decodeURIComponent(background).match(/<path /g) || []).length === 3
             };
           });
-          const titles = banks.querySelector('.deck-command-titles');
-          const rowItems = [...titles.children].map(n => n.getBoundingClientRect());
           const clock = document.querySelector('.deck-battle-clock');
           const clockStyle = getComputedStyle(clock);
           return {
@@ -3032,18 +3093,36 @@ const quickToolKeys = {
             signalAxisError: Math.abs(expectedAxis - (h.left + h.right) / 2),
             rosterAxisError: Math.abs(expectedAxis - (b.left + b.right) / 2),
             readableWidth: h.width >= Math.min(180, commands.width - 0.5),
-            tileCaptions,
+            captions,
             bankArt,
             utilities: cells(utilities),
             orders: cells(orders),
-            alignedBanks: Math.abs(ur.top - or.top) < 1 && Math.abs(ur.height - or.height) < 1,
-            dividerFree:
-              ['borderTopWidth', 'borderBottomWidth'].every(key => getComputedStyle(banks)[key] === '0px') &&
-              getComputedStyle(banks).boxShadow === 'none',
-            topLine:
-              rowItems.length === 3 &&
-              rowItems.every(r => Math.abs(r.top + r.height / 2 - rowItems[0].top - rowItems[0].height / 2) < 1) &&
-              rowItems[2].left >= rowItems[1].left + 21,
+            banks: {
+              pair: !!pair && pair.parentElement === banks,
+              creditsLine: !!creditsLine && creditsLine.parentElement === banks,
+              legacyTitles: !!banks.querySelector('.deck-command-titles'),
+              gridOutsideBank: !!banks.querySelector(':scope > .deck-order-grid, :scope > .deck-utility-grid'),
+              wrappers: bankBoxes.length,
+              boxes: bankBoxes,
+              gap: bankBoxes.length === 2 ? bankBoxes[1].box.left - bankBoxes[0].box.right : -1,
+              aligned: bankBoxes.length === 2 && Math.abs(bankBoxes[0].box.top - bankBoxes[1].box.top) < 1
+            },
+            creditsTopLine: (() => {
+              const credit = document.querySelector('#cmdbar [data-resource="credits"]'),
+                lineBox = creditsLine?.getBoundingClientRect(),
+                pairBox = pair?.getBoundingClientRect(),
+                creditBox = credit?.getBoundingClientRect();
+              return {
+                creditsInside: !!credit && !!creditsLine && creditsLine.contains(credit),
+                creditShown: !!creditBox && creditBox.width > 0 && creditBox.height > 0,
+                above: !!lineBox && !!pairBox && lineBox.bottom <= pairBox.top + 1,
+                creditContained:
+                  !!creditBox &&
+                  !!lineBox &&
+                  creditBox.top >= lineBox.top - 0.5 &&
+                  creditBox.bottom <= lineBox.bottom + 0.5
+              };
+            })(),
             insets: {
               left: ur.left - commands.left,
               right: commands.right - or.right,
@@ -3082,13 +3161,39 @@ const quickToolKeys = {
         assert.deepEqual(bayFit.utilities, [2, 4]);
         assert.deepEqual(bayFit.orders, [4, 3]);
         assert(
-          bayFit.tileCaptions.some(tile => tile.text === 'Move') &&
-            bayFit.tileCaptions.every(tile => tile.fits && tile.matte && tile.scene && tile.layers === 3),
-          `Order captions sit below their glyphs, fit and stay matte at ${width}px: ${JSON.stringify(bayFit.tileCaptions)}`
+          bayFit.banks.pair &&
+            bayFit.banks.creditsLine &&
+            !bayFit.banks.legacyTitles &&
+            !bayFit.banks.gridOutsideBank &&
+            bayFit.banks.wrappers === 2,
+          `One credits line above one pair of bank wrappers at ${width}px: ${JSON.stringify(bayFit.banks)}`
+        );
+        const banks = bayFit.banks.boxes;
+        assert(
+          bayFit.banks.aligned &&
+            bayFit.banks.gap >= 1 &&
+            banks.every(bank => bank.framed && bank.labelShown && bank.labelAbove && bank.contained) &&
+            banks.map(bank => bank.bank).sort().join() === 'orders,utilities' &&
+            banks.map(bank => bank.grid).sort().join() === 'orders,utilities' &&
+            banks.every(bank => bank.label.toLowerCase() === bank.bank),
+          `Each bank frames its own heading and grid as a separate inset box at ${width}px: ${JSON.stringify(bayFit.banks)}`
         );
         assert(
-          bayFit.alignedBanks && bayFit.dividerFree && bayFit.topLine && bayFit.clockInstrument,
-          `Compact command header, aligned banks and instrument clock at ${width}px: ${JSON.stringify(bayFit)}`
+          bayFit.creditsTopLine.creditsInside &&
+            bayFit.creditsTopLine.creditShown &&
+            bayFit.creditsTopLine.above &&
+            bayFit.creditsTopLine.creditContained,
+          `Credits keep the compact top line above the bank pair at ${width}px: ${JSON.stringify(bayFit.creditsTopLine)}`
+        );
+        assert(
+          bayFit.captions.length > 0 &&
+            bayFit.captions.some(caption => caption.text === 'Move') &&
+            bayFit.captions.every(caption => caption.text && !caption.painted),
+          `Tile captions stay in the DOM but are not drawn; the projector names the focused tile at ${width}px: ${JSON.stringify(bayFit.captions)}`
+        );
+        assert(
+          bayFit.clockInstrument,
+          `The battle clock keeps its instrument face at ${width}px: ${JSON.stringify(bayFit.clockInstrument)}`
         );
         const { left, right, bottom } = bayFit.insets;
         assert(

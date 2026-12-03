@@ -34,6 +34,10 @@ export class ShooterNet {
     this.players = [];
     this.rosterAt = 0;
     this.statAt = 0;
+    // Battlefront land multiplayer: LandScars is the only crater authority. The
+    // host stamps from its simulation; a replica stops digging locally and applies
+    // the host's canonical records (join baseline, then ordered live records).
+    game.scars?.attachNet?.({ host: this.role === 'host', stamp: rec => this.crater(rec) });
   }
 
   async start() {
@@ -170,7 +174,7 @@ export class ShooterNet {
         if (r) roster.push(r);
       }
       const sky = this.game.shooter?.sky?.space;
-      this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.shooter?.craterList?.() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
+      this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.scars?.netList?.() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
       this.peers.add(from);
       for (const id of this.byId.keys()) this.sent.delete(id);
     }
@@ -436,7 +440,8 @@ export class ShooterNet {
       claimed = new Set();
     if (Array.isArray(m.cr) && !this.cratersIn) {
       this.cratersIn = true;
-      for (const c of m.cr.slice(0, 4000)) this.game.shooter?.applyCrater?.(c);
+      const scars = this.game.scars;
+      for (const c of m.cr.slice(0, 4000)) scars?.netApply?.(c);
     }
     this.hostT = m.t;
     this.recvAt = performance.now();
@@ -644,14 +649,14 @@ export class ShooterNet {
     } else if (u && !u.dead) (this.vehThrows ||= new Map()).set(id, V);
   }
 
-  // The host tells clients about each crater it digs.
-  crater(x, y, R, D) {
-    if (this.role === 'host' && this.peers.size) this.events.push(['cr', Math.round(x), Math.round(y), +R.toFixed(1), +D.toFixed(2)]);
+  // The host's LandScars accepted one canonical record; send it in order.
+  crater(rec) {
+    if (this.role === 'host' && this.peers.size && Array.isArray(rec)) this.events.push(['cr', ...rec]);
   }
 
   event(ev, at) {
     const w = this.world;
-    if (ev[0] === 'cr') this.game.shooter?.applyCrater?.(ev.slice(1));
+    if (ev[0] === 'cr') this.game.scars?.netApply?.(ev.slice(1));
     else if (ev[0] === 'air') this.game.shooter?.sky?.startRun(ev.slice(1));
     else if (ev[0] === 'sky' && ev[1] && typeof ev[1] === 'object') this.skyInfo = ev[1];
     else if (ev[0] === 'skyh') this.game.shooter?.sky?.space?.hostHash(+ev[1], +ev[2]);

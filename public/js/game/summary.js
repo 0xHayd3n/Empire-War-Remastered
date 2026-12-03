@@ -4,6 +4,7 @@ import { openDialog } from './dialogs.js';
 import { battlePlanetName } from './battleplanet.js';
 import { mountBattleTimeline } from './battle-timeline.js';
 import { captureReplay, downloadReplay, replayUnavailableReason, startReplay } from './replay.js';
+import { recordFirstVictory } from './achievements.js';
 
 const isHero = ty => [...ty.categories()].some(c => c.includes('HERO'));
 let ranked = null,
@@ -133,6 +134,7 @@ function reportScreen(game, losses, won, me, again = false) {
 }
 
 export async function showSummary(game, won, me) {
+  recordFirstVictory(game, won);
   if (game.reportView?.report) {
     const scored = game.scripts && game.scripts.losses ? game.scripts.losses() : null;
     return reportScreen(game, scored && [...scored.values()].some(m => m.size) ? scored : game.losses, won, me);

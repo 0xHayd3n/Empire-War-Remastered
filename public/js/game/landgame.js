@@ -72,6 +72,7 @@ import { LandCommandCues } from './land-command-cues.js';
 import { landBarWidth } from './healthbars.js';
 import { Pointers, tacticalPointer } from './pointers.js';
 import { showSummary } from './summary.js';
+import { recordFirstVictory } from './achievements.js';
 import { openRetryDialog } from './retrydialog.js';
 import { checkRetreat, openRetreatDialog, resolveTactical, landRosters } from './tacticalautoresolve.js';
 import { FAST_FORWARD, tacticalSpeed } from './galacticspeed.js';
@@ -5384,6 +5385,8 @@ export class LandGame {
     if (ev && this.audio.setPlaylist) this.audio.setPlaylist(ev.list('Files'), true, true);
     if (this.scripts) this.scripts.view.onEvent('gameover', {});
     if (this.warGame) { d.remove(); return; }
+    // The solo Battlefront results screen bypasses showSummary.
+    if (ownEnd && this.setup.soloBattlefront?.enabled) recordFirstVictory(this, won);
     const finish = () => {
       if (this.invasionBook)
         this.campaignOutcome = landInvasionResult(

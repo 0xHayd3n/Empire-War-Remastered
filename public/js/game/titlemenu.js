@@ -8,6 +8,7 @@ import { mountLaunchDeck } from './launchdeck.js';
 import { mountHomeFlightDeck } from './homeflightdeck.js';
 import { mountHomeBattlefield } from './homebattlefield.js';
 import { mountHomePatrol } from './homepatrol.js';
+import { showAchievements } from './achievements.js';
 
 const single = 'IDC_MAIN_MENU_SINGLE_PLAYER_GAMES',
   multi = 'IDC_MAIN_MENU_MULTIPLAYER';
@@ -73,6 +74,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
     (id === 'IDC_INSTANT_BATTLE_BUTTON' && instant) ||
     (id === 'IDC_SANDBOX_BUTTON' && sandbox);
   const canMatch = !!findMatch && allowed('IDC_MULTIPLAYER_INTERNET_BUTTON');
+  const hasAchievements = !!document.querySelector('meta[name="swr-universal"]');
   const veil = document.createElement('section');
   veil.className = 'dlg-veil title-menu';
   veil.setAttribute('aria-label', 'Main menu');
@@ -140,7 +142,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
     calm();
     if (from === to || (patrolHome && to === 'home') || typeof body.animate !== 'function' || !$('.flight-deck').hidden) return;
     if (menuMotion.matches) return;
-    const depth = { home: 0, play: 1, workshop: 1, customize: 1, custom: 2, multi: 2 },
+    const depth = { home: 0, play: 1, workshop: 1, customize: 1, achievements: 1, custom: 2, multi: 2 },
       forward = (depth[to] ?? 0) >= (depth[from] ?? 0),
       run = (to === 'home' ? $('.home-body') : body).animate(
         [
@@ -199,13 +201,12 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
     items.replaceChildren();
     if (social) {
       stopSocial = mountSocial(items);
-    } else
-      for (const [id, label] of [
-        [utility[0], 'Settings'],
-        [utility[1], text(utility[1], 'Credits')],
-        [utility[2], text(utility[2], 'Exit Game')]
-      ])
-        if (allowed(id)) button(items, id, label);
+    } else {
+      if (allowed(utility[0])) button(items, utility[0], 'Settings');
+      if (hasAchievements) button(items, 'TITLE_ACHIEVEMENTS', 'Achievements');
+      for (const [id, label] of [[utility[1], 'Credits'], [utility[2], 'Exit Game']])
+        if (allowed(id)) button(items, id, text(id, label));
+    }
     drawer.showModal();
     $('.drawer-close').focus();
   }
@@ -254,7 +255,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
       lane = 'online';
       return show('play', !canMatch ? multi : section === 'custom' ? 'PLAY_CUSTOM' : 'PLAY_MATCHMAKING');
     }
-    show('home', section === 'play' ? playEntry : 'TITLE_' + section.toUpperCase());
+    show('home', section === 'achievements' ? 'cog' : section === 'play' ? playEntry : 'TITLE_' + section.toUpperCase());
   }
   function refreshPatrolCover() {
     coverRequest?.abort();
@@ -284,11 +285,12 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
       play = which === 'play',
       ticket = ++generation;
     const desk = $('.command-desk'),
-      workbench = which === 'workshop' || which === 'customize';
+      workbench = which === 'workshop' || which === 'customize',
+      achievements = which === 'achievements';
     // Give each async renderer a detached root when the player navigates away.
     desk.replaceChildren();
-    desk.hidden = !workbench;
-    grid.hidden = home || play || workbench;
+    desk.hidden = !workbench && !achievements;
+    grid.hidden = home || play || workbench || achievements;
     const browser = $('.play-browser');
     browser.replaceChildren();
     browser.hidden = !play;
@@ -320,10 +322,18 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
       }
       return settle(from, which);
     }
-    $('.mode-heading h1').textContent = play ? textPlay() : workbench ? (which === 'workshop' ? 'Workshop' : 'Army Painter') : 'Custom games';
+    $('.mode-heading h1').textContent = play ? textPlay() : ({ workshop: 'Workshop', customize: 'Army Painter', achievements: 'Achievements' }[which] || 'Custom games');
     const backId = which === 'multi' || which === 'custom' ? 'IDC_OK_MAIN' : 'TITLE_BACK';
     bind(back, backId);
     back.title = back.ariaLabel = text('IDC_BACK_BUTTON_MAIN', 'Back');
+    if (achievements) {
+      const page = document.createElement('div');
+      desk.append(page);
+      showAchievements(page);
+      active = back;
+      focus();
+      return settle(from, which);
+    }
     if (workbench) {
       const page = document.createElement('div');
       desk.append(page);
@@ -527,7 +537,7 @@ export function titleMenu(def, audio, { singleDef, multiDef, instant, sandbox, l
     if (id === 'bell' || id === 'cog') return sidebar(id, b);
     active = drawer.open ? source : b;
     if (drawer.open) closeDrawer(); // Hand a native action focus immediately; never stack it behind the sidebar.
-    if (id === 'TITLE_WORKSHOP' || id === 'TITLE_CUSTOMIZE') return show(id.slice(6).toLowerCase());
+    if (id === 'TITLE_WORKSHOP' || id === 'TITLE_CUSTOMIZE' || id === 'TITLE_ACHIEVEMENTS') return show(id.slice(6).toLowerCase());
     if (id === 'PLAY_MATCHMAKING' || id === 'PLAY_CUSTOM') {
       onlineEntry = homeDeck && section === 'home' ? id : null;
       return id === 'PLAY_MATCHMAKING' ? show('multi', 'FLIGHT_PLAYLIST') : show('custom', 'IDC_OK_MAIN');

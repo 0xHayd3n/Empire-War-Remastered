@@ -149,6 +149,17 @@ addEventListener('message', e => {
     }
     return;
   }
+  if (m?.kind === 'universal-first-victory') {
+    const key = 'universal-first-victory-v1';
+    if (m.earned === true) {
+      try { localStorage.setItem(key, '1'); } catch {}
+    } else if (typeof m.request === 'string' && /^[a-f0-9-]{36}$/.test(m.request)) {
+      let state = 'unavailable';
+      try { state = localStorage.getItem(key) === '1' ? 'earned' : 'locked'; } catch {}
+      frame.contentWindow.postMessage({ kind: 'universal-first-victory-result', request: m.request, state }, current);
+    }
+    return;
+  }
   if (m?.kind === 'universal-battle-realism' && ['custom','on','off'].includes(m.mode)) {
     try { localStorage.setItem('universal-battle-realism', m.mode); } catch {}
     return;

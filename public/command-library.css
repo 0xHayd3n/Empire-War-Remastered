@@ -333,6 +333,22 @@
   font: 400 0.92rem/1.48 var(--body);
   margin: 0.45rem 0 0.8rem;
 }
+.command-desk .achievement-log {
+  max-width: 40rem;
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 32px);
+  border: 1px solid var(--line);
+  background: #101d28;
+}
+.command-desk .achievement-state {
+  color: var(--gold);
+  font-weight: 700;
+}
+@media (max-width: 500px) {
+  .title-menu[data-section='achievements'] .mode-heading h1 {
+    font-size: clamp(1.5rem, 8vw, 2.3rem);
+  }
+}
 .command-desk button,
 .command-desk a,
 .campaign-picker button {

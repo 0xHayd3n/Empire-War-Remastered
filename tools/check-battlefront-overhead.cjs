@@ -5,6 +5,7 @@ const profile = process.env.UI_TEST_BATTLE || 'stock';
 const world = process.env.UI_TEST_WORLD || 'Kuat';
 const fallback = process.argv.includes('--fallback');
 const balance = process.argv.includes('--balance');
+const rig = process.argv.includes('--rig');
 
 (async () => {
   const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
@@ -107,6 +108,35 @@ const balance = process.argv.includes('--balance');
       });
       assert.deepEqual(stand, { survivedOpening: true, started: true, expired: true, winnerStillIn: true });
       console.log('Mounted Battlefront last stand:', stand);
+    }
+    if (rig) {
+      assert(!balance, 'Use separate matches for --balance and --rig');
+      await ui.locator('.sh-deploy:visible .sh-go:enabled').click();
+      await frame.waitForFunction(() => game.shooter.state === 'alive' && game.shooter.rigLive,
+        undefined, { timeout: 55000, polling: 100 });
+      const gait = await frame.evaluate(() => {
+        const sh = game.shooter;
+        return { third: sh.third, fitted: sh.rigFor === sh.body, weight: sh.rig.w,
+          x: sh.body.x, y: sh.body.y, phase: sh.rig.phase };
+      });
+      assert(gait.third && gait.fitted && gait.weight > 0.5, JSON.stringify(gait));
+      await page.keyboard.down('w');
+      try {
+        await frame.waitForFunction(({ x, y, phase }) => {
+          const sh = game.shooter;
+          return sh.rigLive && sh.rig.phase !== phase && Math.hypot(sh.body.x - x, sh.body.y - y) > 3;
+        }, gait, { timeout: 12000 });
+      } finally { await page.keyboard.up('w'); }
+      await page.keyboard.press('AltLeft');
+      await frame.waitForFunction(() => {
+        const sh = game.shooter;
+        return sh.rigLive && sh.P.roll && !sh.P.dash && sh.rig.rollW > 0;
+      }, undefined, { timeout: 8000 });
+      await frame.waitForFunction(() => !game.shooter.P.roll);
+      await page.keyboard.press('b');
+      await frame.waitForFunction(() => game.shooter.firstPerson && !!game.shooter.viewKit && !game.shooter.rigLive,
+        undefined, { timeout: 15000, polling: 100 });
+      console.log('Mounted Battlefront rig: stock gait advanced with movement, skeleton alone handled the dive roll, and first-person kit took over.');
     }
     assert.deepEqual(errors, []);
     console.log(`PASS ${profile}: overhead fleet advances in the live land scene; staged impact deforms terrain and deployment stays mounted.`, state, impact);

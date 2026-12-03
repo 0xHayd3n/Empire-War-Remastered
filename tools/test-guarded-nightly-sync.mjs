@@ -113,14 +113,18 @@ test('even an allowlisted path cannot publish when it conflicts', (t) => {
   blocked(f.run(base, tip), /Merge conflict[\s\S]*README\.md/);
 });
 
-test('allowlisted deletions and mode or type changes require review', (t) => {
+test('allowlisted deletions require review', (t) => {
   const f = fixture(t);
   f.git('rm', '--quiet', 'README.md');
   blocked(f.run(f.common, f.commit()), /README\.md/);
-  const blob = f.git('rev-parse', `${f.common}:README.md`);
-  for (const mode of ['100755', '120000']) {
-    f.git('checkout', '--quiet', '--detach', f.common);
+});
+
+for (const [mode, change] of [['100755', 'becoming executable'], ['120000', 'becoming a symlink']]) {
+  test(`an allowlisted document ${change} requires review`, (t) => {
+    // Use a fresh repo: the index-only change leaves the working copy out of sync.
+    const f = fixture(t);
+    const blob = f.git('rev-parse', `${f.common}:README.md`);
     f.git('update-index', '--cacheinfo', `${mode},${blob},README.md`);
     blocked(f.run(f.common, f.commit()), /README\.md/);
-  }
-});
+  });
+}

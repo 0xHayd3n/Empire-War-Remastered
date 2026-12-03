@@ -1,0 +1,8 @@
+{
+  "job":"490435e4137147e142c9c3df434cbcee7946d04f977fcba6e668d96b6ac17b83","map":"_MP_LAND_NABOO.TED","stamp":"7e226d177425af9290af3474073692be3c55bf04941780042f7d120faec36abe",
+  "title":"Naboo · Theed buildings and paved court",
+  "references":["23b932f6291ed333eb704204cad22f0467c03edbf6ae83fa524c8e91d57ae45a","0b1533e519476ae8de7b1a0b8682d789dd2c7a0a81d49aca2307cdfadf1990e4"],
+  "assembly":{"walls":"Pale, articulated architecture reads separately from turf and bank stone.","steps":"Inspect the existing thresholds and base tiers. No additional steps or changes to approach geometry.","apron":"Use aligned joints at the actual building apron; stop the pattern before meadow and bank.","foundations":"Keep stock building proportions and check footing at the apron edge from both elevations.","wear":"Keep scale and continuity from the front door to the apron, with a quieter worn border at turf.","identity":"Copper dome and trim, window bands and open arches identify Theed. Keep all stock building finish roles; no assumed signage."},
+  "models":["W_THEEDBUILD_A.ALO","W_THEEDBUILD_B.ALO","W_THEEDBUILD_C.ALO","W_THEEDPALACE.ALO"],
+  "views":[{"id":"stone","role":"apron","camera":[2125,2772,350,0.91,-1.36],"note":"Registered Theed stone camera. Trace actual aligned joints to adjoining turf."},{"id":"wild-rock","role":"wild","camera":[865,3240,285,0.66,-1.45],"note":"Registered wilderness control. Donor availability must not turn the banks into streets."}]
+}

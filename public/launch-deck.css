@@ -1,0 +1,230 @@
+/* Universal preview Home only. Borrow the loading plate's white wordmark
+   and the orbit survey's rules and cool rim, not its tactical readouts. */
+.title-menu[data-launch-deck][data-section='home'] {
+  --ld-edge: clamp(24px, 4.6vw, 88px);
+  --ld-ink: #f7f9fa;
+  --ld-muted: #c1cbd2;
+  --ld-rule: #89959e;
+  --ld-night: #06090e;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 0 var(--ld-edge) clamp(26px, 4.5vh, 60px);
+  color: var(--ld-ink);
+  background: var(--ld-night);
+  isolation: isolate;
+}
+.title-menu[data-launch-deck][data-section='home']::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(90deg, #06090ef5 0%, #06090ee8 25%, #06090e63 53%, #06090e00 79%),
+    linear-gradient(0deg, #06090eed, #06090e33 34%, transparent 60%, #06090e8c),
+    var(--title-photo, none), url('art/briefings.svg#orbit');
+  background-position: center, center, 64% center, 64% center;
+  background-size: cover;
+}
+.title-menu[data-launch-deck][data-section='home']::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px #b7d8ea4d, inset 0 0 32px #a0cfe230;
+}
+.title-menu[data-launch-deck] .home-body {
+  display: block;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto auto;
+}
+.ld-mast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: clamp(20px, 4.2vh, 44px);
+}
+.ld-brand {
+  color: var(--ld-ink);
+  font: 550 0.88rem / 1.2 var(--ui-font);
+  letter-spacing: 0.24em;
+  text-shadow: 0 2px 6px #000;
+}
+.ld-tools { gap: 10px; }
+.ld-tools button {
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  border-color: var(--ld-rule);
+  border-radius: 50%;
+  color: var(--ld-ink);
+  background: #080d14e8;
+}
+.ld-tools button:is(:hover, [aria-expanded='true']) { background: var(--ld-ink); color: var(--ld-night); }
+.ld-tools button svg { width: 22px; height: 22px; }
+.ld-identity { margin: clamp(40px, 10.5vh, 116px) 0 clamp(26px, 4.5vh, 54px); }
+.ld-script {
+  display: block;
+  margin-bottom: 9px;
+  color: var(--ld-muted);
+  font: 400 clamp(0.75rem, 1.1vw, 1.05rem) / 1.2 'Aurebesh AF Canon', sans-serif;
+  letter-spacing: 0.12em;
+}
+.ld-title {
+  max-inline-size: 100%;
+  margin: 0;
+  color: var(--ld-ink);
+  font: 620 clamp(2.9rem, 6.05vw, 6.5rem) / 1.02 var(--ui-font);
+  letter-spacing: -0.026em;
+  text-shadow: 0 2px 12px #03060b;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  width: fit-content;
+}
+.ld-title span {
+  display: block;
+  margin-top: 0.55em;
+  color: var(--ld-muted);
+  font: 450 clamp(0.9rem, 1.46vw, 1.4rem) / 1.25 var(--ui-font);
+  letter-spacing: 0.22em;
+}
+/* Static registration marks from the loading plate, deliberately not a meter. */
+.ld-identity::after {
+  content: '';
+  display: block;
+  width: 37px;
+  height: 3px;
+  margin-top: 14px;
+  background: linear-gradient(90deg, #f7f9fa 0 8%, transparent 8% 15%, #f7f9fa 15% 30%, transparent 30% 37%, #f7f9fa 37%);
+}
+.ld-console {
+  display: grid;
+  grid-template-columns: minmax(0, 22rem) minmax(0, 21rem);
+  align-items: end;
+  justify-content: space-between;
+  gap: 32px;
+}
+.ld-label {
+  margin: 0 0 10px;
+  color: var(--ld-muted);
+  font: 500 0.83rem / 1.25 var(--ui-font);
+  letter-spacing: 0.16em;
+}
+.ld-actions { border-bottom: 1px solid var(--ld-rule); }
+.ld-row { min-width: 0; border-top: 1px solid var(--ld-rule); }
+.ld-row > button {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 47px;
+  align-items: center;
+  justify-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 13px;
+  background: transparent;
+  color: var(--ld-ink);
+  font: 500 1.15rem / 1.16 var(--ui-font);
+  letter-spacing: 0.045em;
+  text-align: start;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.ld-row > button[disabled] { color: #a7b2ba; cursor: default; }
+.ld-row > button[disabled] .ld-chevron { visibility: hidden; }
+.ld-row > button[data-id='CHOOSE_CAMPAIGN'] {
+  min-height: 44px;
+  color: var(--ld-muted);
+  font-size: 1rem;
+}
+.ld-row > button[data-primary] {
+  min-height: 62px;
+  font-size: 1.48rem;
+  font-weight: 620;
+}
+.ld-row > button[data-preview] {
+  background: linear-gradient(90deg, #8ca5b83d, #8ca5b80a);
+}
+.ld-row > button[data-preview]::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--ld-ink);
+}
+.ld-row > button:is(:focus-visible, :active) { z-index: 1; }
+.ld-row > button:not(:disabled):active { background: #c6d3e15c; }
+.title-menu[data-launch-deck][data-section='home'] .home-body :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.ld-name { overflow-wrap: anywhere; }
+.ld-chevron {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font: 400 1.45rem / 1 system-ui;
+}
+.ld-hint {
+  grid-column: 1;
+  color: var(--ld-muted);
+  font: 400 0.81rem / 1.25 system-ui, sans-serif;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.ld-checkpoint {
+  margin: 0;
+  padding: 0 13px 8px;
+  color: var(--ld-muted);
+  font: 400 0.84rem / 1.45 system-ui, sans-serif;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.ld-brief {
+  position: relative;
+  min-width: 0;
+  min-height: 128px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--ld-rule);
+  padding: 15px 18px 17px;
+  background: linear-gradient(90deg, #070b11eb 0%, #070b11db 100%);
+}
+.ld-brief::before {
+  content: '';
+  position: absolute;
+  inset: -1px auto auto 0;
+  width: 30px;
+  border-top: 2px solid var(--ld-ink);
+}
+.ld-brief h2 {
+  margin: 0 0 6px;
+  color: var(--ld-ink);
+  font: 550 1.42rem / 1.2 var(--ui-font);
+  letter-spacing: 0.035em;
+  overflow-wrap: anywhere;
+}
+.ld-brief-copy > p {
+  margin: 0;
+  color: #dce3e8;
+  font: 400 0.94rem / 1.45 system-ui, sans-serif;
+  text-transform: none;
+}
+.title-menu[data-launch-deck][data-section='home'] > .title-notices { flex: none; }
+@media (max-width: 740px) {
+  .title-menu[data-launch-deck][data-section='home'] { --ld-edge: clamp(16px, 5.5vw, 32px); }
+  .title-menu[data-launch-deck][data-section='home']::before {
+    background-image: linear-gradient(180deg, #06090ecd 0%, #06090ebc 24%, #06090ed1 38%, #06090ef8 56%, #06090e 75%),
+      var(--title-photo, none), url('art/briefings.svg#orbit');
+    background-size: cover, auto 59%, auto 59%;
+    background-repeat: no-repeat;
+    background-position: top center, 66% top, 66% top;
+  }
+  /* Keep an unbroken contrast scrim under the rail if the horizon is bright. */
+  .ld-main { background: linear-gradient(90deg, #06090ee8, #06090ec7); }
+  .ld-identity { margin: clamp(32px, 6vh, 55px) 0 25px; }
+  .ld-title { font-size: clamp(2.35rem, 10.4vw, 4.3rem); }
+  .ld-console { grid-template-columns: minmax(0, 1fr); gap: 21px; }
+  .ld-brief { min-height: 117px; padding: 13px 14px 15px; }
+}

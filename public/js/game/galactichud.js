@@ -1,10 +1,13 @@
 import { setComponentText } from './componenttext.js';
+import { markPortrait } from './portraitbadge.js';
 import { db } from '../gamedata.js';
+import { LANGUAGES, activeLanguage } from '../language.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
-import { CommandBar, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
+import { CommandBar, iconNameFor, loadHudAssets, loadFactionModel, loadShellModel, uiMeshes } from './hud.js';
 import { displayIncome, intelligence } from './galacticfog.js';
 import { playerIncome, fiscalCycleSeconds, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
 import { orders } from './galacticnet.js';
+import { surfaceReachable } from './galacticpolitics.js';
 import {
   availableUnits,
   productionBlock,
@@ -20,6 +23,13 @@ const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
 const truth = value => /^(true|yes|1)$/i.test(value || '');
 const rounded = n => Math.sign(n) * Math.floor(Math.abs(n) + 0.5);
+const DOT_GROUPED_LANGUAGES = new Set(['FRENCH', 'SPANISH', 'ITALIAN']);
+// the credit reserve is grouped in the player's own number format, as in the original game; French, Spanish and
+// Italian game text always groups with dots
+const groupedCredits = credits => {
+  const text = Math.trunc(credits).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return DOT_GROUPED_LANGUAGES.has(LANGUAGES[activeLanguage]) ? text.replace(/,/g, '.') : text;
+};
 
 export async function loadGalacticHudAssets(faction = '') {
   const data = await loadHudAssets(faction);
@@ -29,7 +39,7 @@ export async function loadGalacticHudAssets(faction = '') {
 
 export class GalacticBar extends CommandBar {
   constructor(game, data) {
-    super(game, null, data);
+    super(game, null, data, 'galaxy');
     this.refresh();
   }
 
@@ -38,6 +48,7 @@ export class GalacticBar extends CommandBar {
     this.root.style.transform = `scale(${this.scale})`;
     this.root.style.setProperty('--slack', Math.max(0, innerHeight / this.scale - 768) + 'px');
     for (const b of Object.values(this.heroBars || {})) b.el.style.transform = `scale(${this.scale})`;
+    this.commandDeck?.resize();
     if (this.readouts) this.refresh();
   }
 
@@ -194,6 +205,7 @@ export class GalacticBar extends CommandBar {
     ]) {
       const b = (this.tabs[kind] = this.button(name, {
         onClick: () => {
+          if (this.tabDisabled(kind)) return;
           this.tab = kind;
           this.page = 0;
           this.refresh();
@@ -245,6 +257,7 @@ export class GalacticBar extends CommandBar {
         if (this.game.buildTip?.b === b) this.game.buildTip = null;
       });
       const cost = (b._cost = document.createElement('span'));
+      cost.className = 'portrait-price';
       this.positionCount(cost, name, true);
       b.appendChild(cost);
       this.slots.push(b);
@@ -256,7 +269,7 @@ export class GalacticBar extends CommandBar {
         this.refresh();
       }
     );
-    if (this.buildBar) for (const b of this.slots) this.buildBar.wheel(b);
+    if (this.buildBar) this.buildBar.wheelArea(() => this.slots);
     this.queueSlots = [];
     for (let i = 0; i < 10; i++) {
       const name = 'queue' + String(i).padStart(2, '0'),
@@ -270,18 +283,25 @@ export class GalacticBar extends CommandBar {
       q.innerHTML = '<i class="ic"></i><i class="prog"></i><span></span>';
       this.positionCount(q.children[2], name);
       q.children[1].style.backgroundImage = css(this.tex(name, 'Build_Texture_Name'));
-      q.onclick = () => {
-        const item = q._item;
-        if (item && this.game.net) {
-          this.game.order(orders.cancel(this.game.galaxy, this.game.selected, item));
-          return;
-        }
-        if (item && cancelProduction(this.game.galaxy, this.game.selected, this.game.me, item))
-          this.game.audio.play(item.type.str('SFXEvent_Build_Cancelled'));
-        this.refresh();
+      q.onclick = () => this.cancelItem(q._item);
+      q.oncontextmenu = e => {
+        e.preventDefault();
+        this.cancelItem(q._item);
       };
       this.queueSlots.push(q);
     }
+  }
+
+  // left or right click on a queued item cancels it; cancelProduction refunds what was paid
+  cancelItem(item) {
+    const game = this.game;
+    if (!item) return;
+    if (game.net) {
+      game.order(orders.cancel(game.galaxy, game.selected, item));
+      return;
+    }
+    if (cancelProduction(game.galaxy, game.selected, game.me, item)) game.audio.play(item.type.str('SFXEvent_Build_Cancelled'));
+    this.refresh();
   }
 
   refreshAllegiance(g, p) {
@@ -381,15 +401,23 @@ export class GalacticBar extends CommandBar {
     });
   }
 
+  // As in the engine, the ground tab is disabled (and the space tab chosen) for a planet whose surface cannot be reached.
+  tabDisabled(kind) {
+    const planet = this.game.galaxy?.planets[this.game.selected];
+    return kind === 'ground' && !!planet && !surfaceReachable(planet);
+  }
+
   showTabArt() {
     for (const kind of ['space', 'ground']) {
       const img = this.tabArt[kind],
         name = kind === 'ground' ? 'b_planet_tab' : 'b_space_tab',
         c = this.comp(name),
         m = this.shell.get(name.toUpperCase());
-      const state = kind === this.tab ? 'selected' : this.tabHover === kind ? 'over' : 'normal';
+      const state = this.tabDisabled(kind) ? 'disabled' : kind === this.tab ? 'selected' : this.tabHover === kind ? 'over' : 'normal';
       const prop =
-        state === 'selected'
+        state === 'disabled' && c?.val('Disabled_Texture_Name')
+          ? 'Disabled_Texture_Name'
+          : state === 'selected'
           ? 'Selected_Texture_Name'
           : state === 'over' && c?.val('Mouse_Over_Texture_Name')
             ? 'Mouse_Over_Texture_Name'
@@ -398,7 +426,8 @@ export class GalacticBar extends CommandBar {
         r = texture && iconCanvasRect(texture);
       img.hidden = !r || !m || !truth(c?.val('Swap_Texture'));
       if (img.hidden) continue;
-      const off = (c.val(prop === 'Mouse_Over_Texture_Name' ? 'Mouse_Over_Offset' : 'Icon_Offset') || '0 0').split(/[\s,]+/).map(Number),
+      const offsetTag = { Mouse_Over_Texture_Name: 'Mouse_Over_Offset', Disabled_Texture_Name: 'Disabled_Offset' }[prop] || 'Icon_Offset';
+      const off = (c.val(offsetTag) || '0 0').split(/[\s,]+/).map(Number),
         scale = c.num('Scale', 1);
       img.src = iconUrl(texture);
       Object.assign(img.style, {
@@ -410,8 +439,8 @@ export class GalacticBar extends CommandBar {
     }
   }
 
-  setReadout(name, value) {
-    setComponentText(this.readouts[name], this.comp(name), value, { scale: this.scale, height: this.scale * 768, bottom: true });
+  setReadout(name, value, tint = null) {
+    setComponentText(this.readouts[name], this.comp(name), value, { scale: this.scale, height: this.scale * 768, bottom: true, tint });
   }
 
   layoutSlots(options) {
@@ -464,17 +493,39 @@ export class GalacticBar extends CommandBar {
       const type = !u.dead && up(u.owner || fleet?.owner) === me && hero(u.carries || u.type);
       if (!type) return;
       if (!ids.has(u)) ids.set(u, (this.heroNext = (this.heroNext || 0) + 1));
-      list.push({ e: { id: ids.get(u), player: this.player, healthFrac: 1, planet: at, fleet }, type });
+      list.push({ e: { id: ids.get(u), player: this.player, healthFrac: 1, planet: at, fleet }, type,
+        product: u.carries || u.type, domain: fleet && !u.carries ? 'space' : 'unit' });
     };
     for (const f of g.fleets) if (up(f.owner) === me) for (const u of f.units) add(u, f.leg ? f.leg.b : f.planet, f);
     for (const p of g.planets) for (const u of p.garrison || []) add(u, p.index);
     this.heroRow('good', list.slice(0, 11));
+    for (const slot of this.heroBars.good.el.children) {
+      const h = slot._h;
+      if (!h) continue;
+      const face = slot.children[1];
+      if (face._nativeType !== h.type) {
+        face._nativeType = h.type;
+        face._nativeArt = css(iconUrl(iconNameFor(h.type)));
+      }
+      const still = this.mapImage(h.product, h.type, h.domain);
+      face.style.backgroundImage = still ? css(still.src) : face._nativeArt;
+    }
     this.heroBars.good.el.classList.add('nohp');
     this.heroBars.evil.el.style.display = 'none';
   }
 
+  mapImage(product, type, domain) {
+    const game = this.game;
+    return game.mapPortraits?.get(product, type, domain, game.factionColor(game.me), game.me);
+  }
+
   heroClick(h) {
     this.heroFocus(h);
+  }
+
+  heroHover(slot) {
+    this.heroTipSlot = slot;
+    this.game.heroTip = slot ? slot._h : null;
   }
 
   heroFocus(h) {
@@ -486,14 +537,19 @@ export class GalacticBar extends CommandBar {
     if (!at) return;
     if (!transit && i >= 0) game.select(i);
     if (v.zoom > 0 || v.dir > 0) {
-      if (!transit && i >= 0 && v.planet !== i) game.zoomIn(i);
-      return;
+      if (!transit) {
+        if (i >= 0 && v.planet !== i) game.zoomIn(i);
+        return;
+      }
+      // A hero in hyperspace has no planet to zoom into: leave the planet it left and look at its fleet.
+      game.zoomOut();
     }
     v.x = at[0];
     v.y = at[1];
   }
 
   refresh() {
+    if (this.game.surfaceCommand?.active) return; // The surface uses its own live roster and catalog.
     const game = this.game,
       g = game.galaxy,
       p = g.planets[game.selected],
@@ -506,7 +562,7 @@ export class GalacticBar extends CommandBar {
       this.page = 0;
     }
     this.updatePips();
-    this.setReadout('Text_Credits', '$ ' + rounded(player?.credits || 0));
+    this.setReadout('Text_Credits', '$ ' + groupedCredits(player?.credits || 0));
     this.setReadout('Text_Day_Credits', '$ ' + rounded(playerIncome(g, game.me)));
     this.setReadout('Text_Day_Counter', db.t('TEXT_CYCLES') + ': ' + cycleNumber(g));
     this.setReadout(
@@ -517,8 +573,9 @@ export class GalacticBar extends CommandBar {
     );
     this.setReadout('Text_Pop_Cap', popUsed + ' / ' + popCap);
     this.refreshHeroes();
-    this.setReadout('Text_Planet', p ? label(p.type) : '');
-    this.setReadout('Text_Planetary_Income', p ? '$ ' + rounded(displayIncome(g, p)) : '');
+    const planetColor = p ? [...game.planetLabelColors(p).ink.map(c => Math.round(c * 255)), 255] : null;
+    this.setReadout('Text_Planet', p ? label(p.type) : '', planetColor);
+    this.setReadout('Text_Planetary_Income', p ? '$ ' + rounded(displayIncome(g, p)) : '', planetColor);
     this.refreshAllegiance(g, p);
     for (const { b, bit, name } of this.filters) {
       const selected = !!(game.filters & bit);
@@ -534,7 +591,10 @@ export class GalacticBar extends CommandBar {
     this.setButtonImage(this.zoomButton, 'icon', this.textureName('b_zoom', 'Icon_Alternate_Texture_Name', zoomIn ? 1 : 0));
     this.pauseButton.classList.toggle('sel', game.userPaused);
     this.pauseButton.setAttribute('aria-label', db.t(this.comp('b_play_pause')?.val('Tooltip_Text')));
+    if (this.tabDisabled(this.tab)) this.tab = 'space';
     for (const [kind, b] of Object.entries(this.tabs)) {
+      b.classList.toggle('dis', this.tabDisabled(kind));
+      b.setAttribute('aria-disabled', String(this.tabDisabled(kind)));
       b.classList.toggle('sel', kind === this.tab);
       b.setAttribute('aria-pressed', String(kind === this.tab));
     }
@@ -568,7 +628,19 @@ export class GalacticBar extends CommandBar {
         'icon',
         t.str('Icon_Name') || db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0])?.str('Icon_Name')
       );
-      b.classList.toggle('dis', !!why || disabled(t.name));
+      const still = this.mapImage(t, t, this.tab === 'space' ? 'space' : 'unit');
+      if (still) {
+        const layer = b._nativeButton?.layers.get('icon');
+        b.style.setProperty('--icon', css(still.src)); // also used by the shared deck
+        if (layer) {
+          if (layer.hidden) Object.assign(layer.style, {left:'0',top:'0',width:'100%',height:'100%'});
+          layer.hidden = false;
+          if (layer._additive) layer.style.backgroundImage = css(still.src);
+        }
+      }
+      markPortrait(b, t);
+      b._barDisabled = !!why || disabled(t.name);
+      b.classList.toggle('dis', b._barDisabled || !!game.scriptUI?.scriptDisabled(b.dataset.control));
       const bright = queueRoom && t.num('Population_Value', 0) <= Math.max(0, popCap - popUsed),
         v = bright ? 255 : 128,
         base = t.num('Build_Cost_Credits', 0),
@@ -590,8 +662,10 @@ export class GalacticBar extends CommandBar {
       q.setAttribute('aria-label', label(t));
       q.title = label(t);
       q.children[0].style.backgroundImage = css(
+        this.mapImage(t, t, i < 5 ? 'space' : 'unit')?.src ||
         iconUrl(t.str('Icon_Name') || db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0])?.str('Icon_Name'))
       );
+      markPortrait(q.children[0], t);
       q.children[1].style.height = 36 * (1 - progress) + 'px';
       setComponentText(
         q.children[2],

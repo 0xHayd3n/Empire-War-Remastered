@@ -3,10 +3,15 @@ import * as THREE from 'three';
 import { ChunkReader, fetchBinary } from './vfs.js';
 import { loadTexture } from './dds.js';
 import { gfx } from './gfx.js';
+import { puffShader } from './fieldreceivers.js';
+import { dustSpriteShader } from './immersive-weather.js';
+import { lighting, blastLights } from './model.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
+import { compactParticleDirection } from './gpu/env.js';
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
+const SHORT_EFFECT_SECONDS = 5;
 
 function parseGroup(r, c) {
   for (const k of r.chunks(c.start, c.end)) {
@@ -278,6 +283,7 @@ function parseEmitter(r, c) {
   e.maxSpeed = e.inherit ? 1000 : Math.hypot(...e.accel) + groupSpeed(e.vel) + e.gravity;
   e.grid = Math.max(1, Math.floor(Math.sqrt(e.nTextures)));
   e.interval = e.burst ? Math.max(0.001, e.burstDelay) : 1 / Math.max(1, e.perSecond);
+  e.shortEffect = e.burst && e.nBursts > 0 && e.delay + e.nBursts * e.burstDelay <= SHORT_EFFECT_SECONDS;
   return e;
 }
 
@@ -390,38 +396,49 @@ const _frustum = new THREE.Frustum(),
   _nearAt = new THREE.Vector3(),
   _near = new THREE.Sphere();
 
-class Batch {
-  constructor(texture, additive, noDepth, heat, frames) {
-    this.cap = 256;
+const BATCH_MIN = 256,
+  // sets of a batch (two each worker step) over which its peak use is watched before it may shrink
+  BATCH_SHRINK_SETS = 1200;
+
+export class Batch {
+  constructor(texture, additive, noDepth, heat, frames, dustAir, stretch = null) {
+    this.cap = BATCH_MIN;
     this.count = 0;
+    this.peak = 0;
+    this.sets = 0;
     this.additive = additive;
     this.noDepth = !!noDepth;
     this.heat = !!heat;
     liveBatches.add(this);
     if (heat) additive = false;
+    const dust = dustAir && !additive && !heat;
     this.material = new THREE.ShaderMaterial({
-      uniforms: { map: { value: texture }, frames },
+      uniforms: { map: { value: texture }, frames, ...(dust ? { dustAir } : {}), receiverMode:lighting.receiverMode,sunDir:lighting.sunDir,sunColor:lighting.sunColor,...blastLights },
       vertexShader: `attribute vec4 center; attribute vec4 tint; attribute vec4 cell; attribute float slot; attribute vec4 dir;
         uniform highp sampler2D frames;
-        varying vec2 vUv; varying vec4 vTint;
-        void main() { vTint = tint;
-          vUv = (cell.xy + vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5)) * cell.z;
+        uniform vec4 receiverMode,blastSource[4],blastEnergy[4]; uniform vec3 sunDir,sunColor; uniform float blastCount;
+        varying vec2 vUv; varying vec4 vTint; ${dust ? 'varying float dustMask;' : ''}
+        void main() { vTint = tint; ${dust ? 'dustMask = cell.z < 0. ? 1. : 0.;' : ''}
+          vUv = (cell.xy + vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5)) * abs(cell.z);
           float c = cos(cell.w), s = sin(cell.w);
           vec2 corner = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * center.w;
           vec3 at = center.xyz;
           if (slot >= 0.0) {
             vec4 fa = texelFetch(frames, ivec2(0, int(slot + 0.5)), 0), fb = texelFetch(frames, ivec2(1, int(slot + 0.5)), 0);
-            float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x);
-            float lx = at.x * co + at.z * so, lz = at.z * co - at.x * so;
-            at = vec3(fa.x + cr * lx - sr * at.y, fa.y + sr * lx + cr * at.y, fa.z + lz);
+            float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x), cq = cos(fb.y), sq = sin(fb.y);
+            float lx = at.x * co + at.z * so, rz = at.z * co - at.x * so;
+            float ly = at.y * cq + rz * sq, lz = rz * cq - at.y * sq;
+            at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
           }
           vec4 mv = viewMatrix * vec4(at, 1.0);
           if (dir.w > 0.0) {
             vec3 v = mat3(viewMatrix) * dir.xyz;
             float sp = length(v.xy);
             if (sp > 0.0) {
-              vec4 c0 = projectionMatrix * mv, c1 = projectionMatrix * vec4(mv.xyz + normalize(v) * 100.0, 1.0);
-              vec2 d = (c1.xy / c1.w - c0.xy / c0.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+              // A fixed 100-unit endpoint falls behind the eye up close, so dividing by its clip w flipped the axis.
+              // The projected direction is a homogeneous delta, so no finite endpoint is needed.
+              vec4 c0 = projectionMatrix * mv, cv = projectionMatrix * vec4(normalize(v), 0.0);
+              vec2 d = (cv.xy * c0.w - c0.xy * cv.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
               float dl = length(d);
               if (dl > 0.0) {
                 vec2 u = d / dl, w = vec2(u.y, -u.x);
@@ -430,6 +447,7 @@ class Batch {
               }
             }
           }
+          ${!heat && !additive?puffShader(false):''}
           mv.xy += corner;
           gl_Position = projectionMatrix * mv; }`,
       fragmentShader: heat
@@ -439,7 +457,8 @@ class Batch {
           ? `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
            void main() { gl_FragColor = vec4(texture2D(map, vUv).rgb * vTint.rgb, 1.0); }`
           : `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
-           void main() { gl_FragColor = texture2D(map, vUv) * vTint; }`,
+           ${dust ? 'uniform vec4 dustAir; varying float dustMask;' + dustSpriteShader(false) : ''}
+           void main() { vec4 raw = texture2D(map, vUv) * vTint; gl_FragColor = ${dust ? 'dustSprite(raw,dustAir,dustMask)' : 'raw'}; }`,
       transparent: true,
       depthWrite: false,
       depthTest: (!noDepth || depthAlways) && !heat,
@@ -447,6 +466,8 @@ class Batch {
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor
     });
+    // Only an explicit batch descriptor can rule out future stretch data.
+    this.material.userData.particleStretch = stretch;
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = additive ? 5 : 3;
@@ -472,7 +493,29 @@ class Batch {
     this.mesh.geometry = geo;
     old.dispose();
   }
+  // The texture belongs to the load cache and can be shared by a batch per blend
+  // mode, so only what this batch allocated is released here.
+  dispose() {
+    liveBatches.delete(this);
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    this.count = 0;
+  }
   set(count, center, tint, cell, slot, dir) {
+    this.peak = Math.max(this.peak, count);
+    // a batch grown by a big fight shrinks back once a while has passed using a quarter of it or less, so its buffers
+    // do not hold that fight's size on the card (and in the page) for the rest of the game
+    if (++this.sets >= BATCH_SHRINK_SETS) {
+      if (this.cap > BATCH_MIN && this.peak * 4 <= this.cap) {
+        let c = BATCH_MIN;
+        while (c < this.peak * 2) c *= 2;
+        this.cap = c;
+        this.alloc();
+      }
+      this.sets = 0;
+      this.peak = count;
+    }
     if (count > this.cap) {
       while (this.cap < count) this.cap *= 2;
       this.alloc();
@@ -481,20 +524,27 @@ class Batch {
     this.mesh.geometry.instanceCount = count;
     this.mesh.visible = count > 0;
     if (!count) return;
-    for (const [a, src, per] of [
-      [this.center, center, 4],
-      [this.tint, tint, 4],
-      [this.cell, cell, 4],
-      [this.slot, slot, 1],
-      [this.dir, dir, 4]
-    ]) {
-      if (!src) continue;
-      a.array.set(src);
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, count * per);
-      a.needsUpdate = true;
-    }
+    fill(this.center, center, count * 4);
+    fill(this.tint, tint, count * 4);
+    fill(this.cell, cell, count * 4);
+    fill(this.slot, slot, count);
+    fill(this.dir, dir, count * 4);
   }
+  // the texture is shared through the texture cache and stays; the rest belongs to this batch alone
+  dispose() {
+    liveBatches.delete(this);
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+  }
+}
+
+function fill(a, src, n) {
+  if (!src) return;
+  a.array.set(src);
+  a.clearUpdateRanges();
+  a.addUpdateRange(0, n);
+  a.needsUpdate = true;
 }
 
 class Handle {
@@ -522,8 +572,9 @@ class Handle {
 }
 
 export class ParticleManager {
-  constructor(scene) {
+  constructor(scene, dustAir = null) {
     this.scene = scene;
+    this.dustAir = dustAir;
     this.systems = [];
     this.batches = new Map();
     this.total = 0;
@@ -535,6 +586,7 @@ export class ParticleManager {
     this.busy = false;
     this.owedDt = 0;
     this.wind = null;
+    this.breeze = null;
     this.frameData = new Float32Array(SLOTS * 8);
     const tex = (this.frameTex = new THREE.DataTexture(this.frameData, 2, SLOTS, THREE.RGBAFormat, THREE.FloatType));
     tex.minFilter = tex.magFilter = THREE.NearestFilter;
@@ -548,15 +600,41 @@ export class ParticleManager {
     this.worker.onerror = e => console.warn('particles: the thread failed', e.message || e);
   }
 
+  // The manager owns the worker, its simulation and every batch drawn for this scene.
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.worker.onmessage = this.worker.onerror = null;
+    this.worker.terminate();
+    for (const b of this.batches.values()) b.dispose();
+    this.batches.clear();
+    for (const b of this.kept || []) b.dispose();
+    this.kept = null;
+    this.systems.length = 0;
+    this.byId.clear();
+    this.sent.clear();
+    this.freeSlots.length = 0;
+    this.spare = null;
+    this.framesSpare = null;
+    this.frameTex.dispose();
+    this.keptTex?.dispose();
+    this.heatScene = null;
+    this.busy = false;
+    this.total = 0;
+  }
+
   prepare(renderer, camera) {
-    if (this.kept) return;
-    const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    if (this.kept || this.disposed) return;
+    const tex = (this.keptTex = new THREE.DataTexture(new Uint8Array(4), 1, 1));
     tex.needsUpdate = true;
     this.kept = [
       [false, false],
       [true, false],
       [false, true]
-    ].map(([additive, heat]) => new Batch(tex, additive, false, heat, this.frames));
+    ].map(([additive, heat]) => new Batch(tex, additive, false, heat, this.frames, this.dustAir));
+    if (compactParticleDirection && renderer.device)
+      for (const [additive, heat] of [[false, false], [true, false], [false, true]])
+        this.kept.push(new Batch(tex, additive, false, heat, this.frames, this.dustAir, false));
     const g = new THREE.Group();
     for (const b of this.kept) {
       b.mesh.visible = true;
@@ -566,6 +644,7 @@ export class ParticleManager {
   }
 
   drawn(m) {
+    if (this.disposed) return;
     this.busy = false;
     this.total = m.total;
     if (m.framesBuf) this.framesSpare = m.framesBuf;
@@ -580,7 +659,7 @@ export class ParticleManager {
       if (!b) {
         if (!o.desc) continue;
         const d = o.desc;
-        b = new Batch(loadTexture(d.texture, { repeat: false }), d.additive, d.noDepth, d.heat, this.frames);
+        b = new Batch(loadTexture(d.texture, { repeat: false }), d.additive, d.noDepth, d.heat, this.frames, this.dustAir, d.stretch);
         this.batches.set(o.key, b);
         (d.heat && this.heatScene ? this.heatScene : this.scene).add(b.mesh);
       }
@@ -644,6 +723,7 @@ export class ParticleManager {
         basis: opts.basis || null,
         scale: opts.scale || 1,
         maxEmit: opts.maxEmit ?? Infinity,
+        forecastDust: opts.forecastDust === true,
         slot: h.slot
       }
     });
@@ -662,6 +742,7 @@ export class ParticleManager {
     d[i + 2] = f.z;
     d[i + 3] = f.rot;
     d[i + 4] = f.roll || 0;
+    d[i + 5] = f.pitch || 0;
   }
 
   burst(name, x, y, z, scale = 1, maxEmit = 2.5) {
@@ -680,6 +761,7 @@ export class ParticleManager {
   }
 
   update(dt, camera = null) {
+    if (this.disposed) return;
     const list = this.systems;
     if (camera) _frustum.setFromProjectionMatrix(_viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const send = !this.busy && (dt > 0 || this.owedDt > 0);
@@ -731,6 +813,7 @@ export class ParticleManager {
         frames[k + 20] = f.vz || 0;
         frames[k + 21] = !camera || _frustum.intersectsSphere(_near.set(_nearAt.set(f.x, f.y, f.z), 400)) ? 1 : 0;
         frames[k + 22] = f.energy ?? 1;
+        frames[k + 23] = f.pitch || 0;
         k += FRAME;
       }
       list[n++] = h;
@@ -749,6 +832,7 @@ export class ParticleManager {
           frames: frames.subarray(0, k),
           detail: Math.max(0.1, Math.min(1, +gfx.particle)),
           cap,
+          breeze: this.breeze || null,
           wind: this.wind && this.wind.length ? Float32Array.from(this.wind) : null,
           heatOn: this.heatOn,
           heatScene: !!this.heatScene,

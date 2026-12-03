@@ -1,9 +1,10 @@
 import { db } from '../gamedata.js';
 import { markers } from './campaignbattle.js';
+import { takeUnitName } from './unitnames.js';
 import { tickGarrisons } from './landgarrison.js';
 import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
+import { isMarkerRole } from './markerrole.js';
 
-const normalize = s => s.toUpperCase().replace(/[\s_]+/g, ' ');
 const relevant = t => t.bool('Victory_Relevant', true) || t.bool('Land_Victory_Relevant');
 
 export function pathfinder(units, authoredHero = '') {
@@ -34,15 +35,20 @@ export function pathfinder(units, authoredHero = '') {
   return units[0];
 }
 
-function staysInTransport(t) {
+export function staysInTransport(t) {
   const stays = x => !!x && x.bool('Stay_In_Transport_During_Ground_Battle') && !x.str('Unique_Ground_Unit');
   const inner = t.list('Company_Units').map(n => db.type(n));
   return inner.length ? inner.every(stays) : stays(t);
 }
 
 function remember(book, gid, squad) {
-  book.companies.set(gid, squad ? squad.mates || [squad] : []);
+  const squads = squad ? squad.mates || [squad] : [];
+  book.companies.set(gid, squads);
+  takeUnitName(squads, book.names?.get(gid));
 }
+
+// The names the galactic objects bring into the battle, by their record.
+const recordNames = records => new Map(records.filter(record => record && record.unitName).map(record => [record.gid, record.unitName]));
 
 export function structureMarkers(map, type) {
   const compatible = map.objects.filter(o =>
@@ -54,7 +60,7 @@ export function structureMarkers(map, type) {
 }
 
 export function savedCompanyMarker(map, markerId) {
-  const slot = map.objects.find(o => o.id === markerId && normalize(o.type.name) === 'DEFENDING FORCES POSITION');
+  const slot = map.objects.find(o => o.id === markerId && isMarkerRole(o.type, 'Defending Forces Position'));
   return slot ? { x: slot.pos[0], y: slot.pos[1], heading: (slot.rot[2] * Math.PI) / 180 - Math.PI / 2 } : null;
 }
 
@@ -95,7 +101,8 @@ export async function placeLandInvasion(w, map, cb) {
     absent: [],
     planetType: db.type(cb.planetType),
     anchors: { [a.side]: entry, [d.side]: defend },
-    contained: new Map()
+    contained: new Map(),
+    names: recordNames([...(a.units || []), ...(d.units || []), ...(d.structures || [])])
   };
   book.persistent = new Map();
   book.records = [];
@@ -161,6 +168,7 @@ export async function placeLandInvasion(w, map, cb) {
     if (!additional && u) {
       const objects = book.structures.get(record.gid) || [];
       objects.push(u);
+      takeUnitName(u, record.unitName);
       book.structures.set(record.gid, objects);
       if (other) {
         book.replacements.set(u, record.gid);
@@ -221,7 +229,8 @@ export async function placeLandInvasion(w, map, cb) {
     return false;
   });
   const leads = landing.filter(u => u.lead);
-  const starting = new Set(a.raid && leads.length ? leads : [pathfinder(leads.length ? leads : landing, cb.linked?.hero)]);
+  const picked = !a.raid && !cb.linked && landing.find(u => u.opening === true);
+  const starting = new Set(picked ? [picked] : a.raid && leads.length ? leads : [pathfinder(leads.length ? leads : landing, cb.linked?.hero)]);
   for (const u of landing) {
     const type = db.type(u.type);
     if (!type) continue;
@@ -400,6 +409,7 @@ export function landInvasionResult(w, book, cb, winnerSide) {
       ids.push(id);
   return {
     mode: 'land',
+    ...(cb.attacker.raid ? { surfaceRaid: true } : {}),
     planet: cb.planet,
     sides: cb.sides,
     winner: winnerSide === cb.attacker.side ? 'attacker' : 'defender',

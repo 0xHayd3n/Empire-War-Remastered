@@ -1,3 +1,5 @@
+import { markAtlasImage, markPortrait, portraitClassLabel } from './portraitbadge.js';
+import { viewOptions } from './viewpreferences.js';
 import { db } from '../gamedata.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
@@ -6,6 +8,7 @@ import { loadTextureCanvas } from '../dds.js';
 import { uiBoneTransforms } from './hud.js';
 import { dialogFontPixels, uiTextHeight } from './dialogtext.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
+import { reading } from './readingpreferences.js';
 import { Pointers } from './pointers.js';
 
 const yes = s => /^(yes|true|1)$/i.test(s || '');
@@ -101,10 +104,10 @@ export class GalacticEncyclopedia {
     const c = this.component(kind);
     return [token(c, 'Blank_Texture_Name'), ...(c?.val('Icon_Alternate_Texture_Name').split(/\s+/) || [])];
   }
-  image(name, x = 0, y = 0, { end = false, exclude = false, scale = 1, tint = null } = {}) {
+  image(name, x = 0, y = 0, { end = false, exclude = false, scale = 1, tint = null, type = null } = {}) {
     const r = iconCanvasRect(name);
     if (!r) return null;
-    return { image: name, x, y, w: r.w * scale, h: r.h * scale, end, exclude, tint };
+    return { image: name, x, y, w: r.w * scale, h: r.h * scale, end, exclude, tint, type };
   }
   text(text, kind = 'ENCYCLOPEDIA_TEXT', { x = 0, y = 0, end = true, tint = null, extra = 0, align = null } = {}) {
     const c = this.component(kind),
@@ -127,6 +130,12 @@ export class GalacticEncyclopedia {
     );
   }
   async showType(type, droid = true, cost) {
+    // A type with no name text and no description has nothing to show (mods hide helper objects this way, such as the
+    // Thrawns Revenge popup activator), so no popup instead of one titled with the internal type name.
+    if (!type.str('Text_ID').trim() && !type.list('Encyclopedia_Text').some(id => id.trim())) {
+      this.hide();
+      return;
+    }
     this.type = type;
     const generation = ++this.generation;
     await this.warm([
@@ -155,7 +164,7 @@ export class GalacticEncyclopedia {
         type.str('Icon_Name'),
         C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding,
         C.num('Encyclopedia_Icon_Y_Offset', -12),
-        { exclude: true }
+        { exclude: true, type }
       )
     );
     items.push(
@@ -187,6 +196,10 @@ export class GalacticEncyclopedia {
       }
     }
     items.push(this.image('e_line.tga', width / 2 - padding, 0, { end: true }));
+    if (viewOptions.portraitBadges && ['words','roleDots','roleDotsSolid','precisionLine','legacyPolish','flatDots'].includes(viewOptions.portraitBadgeStyle)) {
+      const label = portraitClassLabel(type), native = db.t(type.str('Encyclopedia_Unit_Class'));
+      if (label && label.toLowerCase() !== native?.trim().toLowerCase()) items.push(...this.text(`Class: ${label}`));
+    }
     for (const id of [...type.list('Encyclopedia_Text'), ...type.list('Hero_Ability')]) items.push(...this.text(db.t(id)));
     const groups = [type.list('Encyclopedia_Good_Against'), type.list('Encyclopedia_Vulnerable_To')];
     if (groups.some(g => g.length)) {
@@ -211,7 +224,8 @@ export class GalacticEncyclopedia {
             })
           );
           for (let i = 0; i < 3; i++) {
-            const icon = this.image(db.type(groups[side][i])?.str('Icon_Name'), (side * 3 + i) * step + side * 4 + half - padding);
+            const t = db.type(groups[side][i]);
+            const icon = this.image(t?.str('Icon_Name'), (side * 3 + i) * step + side * 4 + half - padding, 0, { type: t });
             if (icon) items.push(icon);
           }
         }
@@ -261,7 +275,7 @@ export class GalacticEncyclopedia {
           half = Math.trunc(step / 2);
         items.push(this.image('e_against_frame.tga', Math.trunc(frame.w / 2) - padding, 0));
         units.forEach((t, i) => {
-          const icon = t && this.image(t.str('Icon_Name'), i * step + half - padding);
+          const icon = t && this.image(t.str('Icon_Name'), i * step + half - padding, 0, { type: t });
           if (icon) items.push(icon);
         });
         items.push({ text: '', kind: 'ENCYCLOPEDIA_TEXT', x: 0, y: 0, h: 0, end: true });
@@ -338,8 +352,8 @@ export class GalacticEncyclopedia {
       const cell = data.cells[i],
         x = (i % 6) * step + Math.trunc(step / 2),
         last = i % 6 === 5 || i === data.cells.length - 1;
-      const icon = this.image(cell.icon, x);
-      if (icon) items.push(icon);
+      const icon = this.image(cell.icon, x, 0, { type: cell.type });
+      if (icon) { icon.still = cell.still; items.push(icon); }
       if (cell.badge) {
         const badge = this.image('i_icon_stealth.tga', x, 0, { exclude: true });
         if (badge) items.push(badge);
@@ -479,7 +493,7 @@ export class GalacticEncyclopedia {
       db.t(`${String(faction).toUpperCase()}_BM_TECH_${level}`)
     );
   }
-  async showInfo(icon, title, body) {
+  async showInfo(icon, title, body, type = null) {
     const generation = ++this.generation;
     await this.warm(['e_topbar2.tga', 'e_line.tga', icon]);
     if (generation !== this.generation) return;
@@ -492,7 +506,7 @@ export class GalacticEncyclopedia {
     items.push(this.image('e_topbar2.tga', width / 2 - padding));
     items.push(
       this.image(icon, C.num('Encyclopedia_Icon_X_Offset', 39) + shift - padding, C.num('Encyclopedia_Icon_Y_Offset', -12), {
-        exclude: true
+        exclude: true, type
       })
     );
     items.push(
@@ -530,7 +544,7 @@ export class GalacticEncyclopedia {
         this.linkedTimer = null;
         this.paintLinked(this.linkedGeneration);
       },
-      db.constants.num('Tooltip_Delay', 330)
+      reading.tooltip * db.constants.num('Tooltip_Delay', 330)
     );
   }
   async paintLinked(generation) {
@@ -709,7 +723,7 @@ export class GalacticEncyclopedia {
     this.root.hidden = false;
     this.paint();
   }
-  art(name, x, y, w, h, tint = [255, 255, 255, 255], additive = false) {
+  art(name, x, y, w, h, tint = [255, 255, 255, 255], additive = false, type = null) {
     const sprite = this.sprite(name);
     let src = sprite?.url || iconUrl(name);
     if (tint.slice(0, 3).some(v => v !== 255)) {
@@ -735,6 +749,7 @@ export class GalacticEncyclopedia {
     el.src = src;
     el.alt = '';
     el.style.cssText = `position:absolute;left:${x - w / 2}px;top:${-y - h / 2}px;width:${w}px;height:${h}px;opacity:${(tint[3] ?? 255) / 255};mix-blend-mode:${additive ? 'plus-lighter' : 'normal'}`;
+    if (type) markAtlasImage(el, type, name);
     this.root.appendChild(el);
   }
   paint() {
@@ -789,7 +804,12 @@ export class GalacticEncyclopedia {
         const ix = left + item.x,
           iy = center + item.y;
         if (item.image) {
-          this.art(item.image, ix, iy, item.w, item.h, item.tint || undefined);
+          if (item.still) {
+            const tile = document.createElement('span');
+            tile.style.cssText = `position:absolute;left:${ix-item.w/2}px;top:${-iy-item.h/2}px;width:${item.w}px;height:${item.h}px;background:url("${item.still}") center/contain no-repeat`;
+            markPortrait(tile, item.type);
+            this.root.append(tile);
+          } else this.art(item.image, ix, iy, item.w, item.h, item.tint || undefined, false, item.type);
           continue;
         }
         const c = this.component(item.kind),

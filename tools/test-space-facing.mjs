@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync } from 'node:fs';
 import { openGame } from './megfs.mjs';
-let gameDir = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
+let gameDir = process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
 for (let up = new URL('../../../', import.meta.url); !existsSync(gameDir) && up.pathname.split('/').length > 3; up = new URL('../', up))
   gameDir = fileURLToPath(new URL('Star Wars Empire at War', up));
 const archive = openGame(gameDir);
@@ -273,6 +273,25 @@ const settle = u => {
 }
 
 {
+  const { w, empire, rebel, run } = battle(71);
+  const target = w.spawn(T('Star_Destroyer'), empire, 0, 0, 0);
+  const attacker = w.spawn(T('Calamari_Cruiser'), rebel, 1300, 0, Math.PI);
+  const generators = target.hardpoints.filter(h => h.kind === 'HARD_POINT_SHIELD_GENERATOR' && h.destroyable);
+  assert(generators.length && target.shield > 0, 'stock Star Destroyer has destructible generators and shields');
+  const { execute } = await import('../public/js/game/commands.js');
+  const part = generators[0], index = target.hardpoints.indexOf(part);
+  w.fowOn = false;
+  execute(w, rebel, { c: 'attack', u: [attacker.id], t: target.id, hp: index });
+  assert.equal(attacker.targetHp, part, 'the attack order retains the specified generator');
+  for (const hp of generators) w.damage(target, 1e5, { hp, shields: false, damageType: 'Damage_Normal' });
+  assert.equal(target.shieldGenerators(), 0);
+  assert.equal(target.shield, 0);
+  for (const ship of [target, attacker]) for (const hp of ship.hardpoints) hp.isWeapon = false;
+  run(8);
+  assert.equal(target.shield, 0, 'destroyed generators cannot recharge the shield');
+}
+
+{
   const { w, empire, run } = battle(8);
   const neb = w.spawn(T('Nebulon_B_Frigate'), empire, 0, 0, 0);
   const { parseAbilities, attachAbilities } = await import('../public/js/game/abilities.js');
@@ -318,6 +337,7 @@ const settle = u => {
   const bays = vd.hardpoints.filter(h => h.kind === 'HARD_POINT_FIGHTER_BAY');
   const spawned = u => u.garrison.reduce((s, g) => s + (g.spawned || 0), 0);
   assert(vd.garrison.length && bays.length, 'a Victory carries fighters and has bays');
+  run(1);
   for (const b of bays) w.destroyHardpoint(vd, b, null);
   const n = spawned(vd);
   for (const g of vd.garrison) g.live.length = 0;
@@ -326,7 +346,11 @@ const settle = u => {
   const hutt = w.spawn(T('Skirmish_Hutt_Asteroid_Base'), empire, 3000, 3000, 0);
   assert(hutt.garrison.length, 'the Hutt asteroid base lists squadrons');
   run(30);
-  assert.equal(spawned(hutt), 0, 'a type with no fighter bay never launches');
+  const starting = hutt.garrison.reduce((sum, g) => sum + g.want, 0);
+  assert.equal(spawned(hutt), starting, 'a type with no fighter bay puts down its starting units at once');
+  for (const g of hutt.garrison) g.live.length = 0;
+  run(30);
+  assert.equal(spawned(hutt), starting, 'and never launches reserves without a fighter bay');
 }
 
 {

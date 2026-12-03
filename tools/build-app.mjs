@@ -1,4 +1,5 @@
 import { cpSync, rmSync, writeFileSync } from 'node:fs';
+import { buildFiberAssets } from './build-fiber-assets.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -13,14 +14,19 @@ const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: web, encodi
 const commit = run('git', ['rev-parse', '--short', 'HEAD']).trim();
 const build = commit + (run('git', ['status', '--porcelain', '--', 'public']).trim() ? '-dirty' : '');
 
-const skip = new Set(['sw.js', 'test', 'game.tar.gz', 'game.tar']);
+const skip = new Set(['sw.js', 'test', 'game.tar.gz', 'game.tar', path.join('vendor', 'fiber')]);
 rmSync(dist, { recursive: true, force: true });
 cpSync(pub, dist, { recursive: true, filter: src => !skip.has(path.relative(pub, src)) });
+buildFiberAssets(web, dist);
 writeFileSync(path.join(dist, 'js', 'build.js'), `export const BUILD = '${build}';\n`);
 writeFileSync(
   path.join(dist, 'js', 'deploy.js'),
-  `export const LOBBY = ${JSON.stringify(LOBBY)};\nexport const FFMPEG = new URL('../vendor/ffmpeg/ffmpeg-core.js', import.meta.url).href;\n`
+  `export const LOBBY = ${JSON.stringify(LOBBY)};\nexport const SITE = 'https://playeaw.com';\nexport const FFMPEG = new URL('../vendor/ffmpeg/ffmpeg-core.js', import.meta.url).href;\n`
 );
+execFileSync(process.execPath, [path.join(web, 'tools', 'test-rapier-runtime.mjs'), dist], { stdio: 'inherit' });
 console.log(`staged dist-app/ (${build})`);
 
-if (!process.argv.includes('--stage')) run('npx', ['tauri', 'build'], { stdio: 'inherit', encoding: undefined });
+// arguments after -- go to tauri build (the release build passes the macOS universal target)
+const separator = process.argv.indexOf('--'),
+  tauriArgs = separator >= 0 ? process.argv.slice(separator + 1) : [];
+if (!process.argv.includes('--stage')) run('npx', ['tauri', 'build', ...tauriArgs], { stdio: 'inherit', encoding: undefined });

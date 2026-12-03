@@ -1,6 +1,8 @@
 import { fetchText, fetchBinary } from './vfs.js';
 import { parseXML } from './xml.js';
+import { rosterColor, rgbBytes, alternateShade } from './game/commandgroups.js';
 import { languageId, resolveLanguageText, setActiveLanguage, activeLanguage, refreshLanguageViews } from './language.js';
+import { loadUnitNames } from './game/unitnames.js';
 
 const XML = 'Data/XML/';
 
@@ -8,6 +10,13 @@ let sealed = false;
 let categoryMasks = null;
 export function categoryMask(name) {
   return categoryMasks?.get(String(name).trim().toUpperCase()) ?? 0n;
+}
+
+// A task force line such as "Corvette | Frigate = 0,3" names categories when every part is in the
+// GameObjectCategoryType enum; only otherwise are the parts read as object type names. The engine
+// reads the line this way round, so a mod object called Corvette does not hide the category.
+export function isCategoryList(names) {
+  return !!categoryMasks?.size && names.length > 0 && names.every(name => categoryMask(name) !== 0n);
 }
 const typeNames = new Map(),
   factionNames = new Map();
@@ -229,6 +238,8 @@ export function spawnList(type, tech) {
 }
 
 export function skirmishStation(faction, marker = null) {
+  const guest=guestObjects.factions.get(faction?.toUpperCase())?.detachment;
+  if(guest)return !marker || /SPACE_STATION$/i.test(marker.name) ? guest.station : null;
   const m = marker || db.type('Team_00_Space_Station');
   const f = (faction || '').toUpperCase();
   for (const n of m ? m.list('Marker_For_Specific_Object_Type') : []) {
@@ -244,12 +255,13 @@ export function factionColor(name) {
   return m ? '#' + [1, 2, 3].map(i => Math.min(255, +m[i]).toString(16).padStart(2, '0')).join('') : null;
 }
 
-export function autoColors(players, teamFactions, palette) {
+export function autoColors(players, teamFactions, palette, sourceColor) {
   const used = new Set(players.filter(p => !p.auto && p.color).map(p => String(p.color).toLowerCase()));
   for (const p of players) {
     if (!p.auto && p.color) continue;
-    const own = factionColor(teamFactions[p.team]);
-    p.color = own && !used.has(own) ? own : palette.find(c => !used.has(c.toLowerCase())) || p.color || palette[0];
+    const own = sourceColor?.(p)?.toLowerCase() || factionColor(p.skirmishFaction || teamFactions[p.team]);
+    const free = c => !used.has(c.toLowerCase());
+    p.color = (own && free(own) && own) || (db.universalProfile && alternateShade(own, free)) || palette.find(free) || p.color || palette[0];
     used.add(String(p.color).toLowerCase());
   }
   return players;
@@ -262,6 +274,8 @@ export function skirmishFactions() {
   return (stationed.length ? stationed : playable).map(f => f.name);
 }
 
+// Separate namespace: never enumerated as map owners or included in campaign manifests.
+export const guestObjects={types:new Map(),hardpoints:new Map(),factions:new Map()};
 export const db = {
   types: new Map(),
   typesByCrc: new Map(),
@@ -273,13 +287,13 @@ export const db = {
   music: new Map(),
   text: new Map(),
   type(name) {
-    return name ? sealedLookup(typeNames, this.types, name) : undefined;
+    return name ? (/^UXF_/i.test(name) ? guestObjects.types.get(name.toUpperCase()) : sealedLookup(typeNames, this.types, name)) : undefined;
   },
   hardpoint(name) {
-    return name ? this.hardpoints.get(name.trim().toUpperCase()) : undefined;
+    return name ? (/^UXF_/i.test(name)?guestObjects.hardpoints:this.hardpoints).get(name.trim().toUpperCase()) : undefined;
   },
   faction(name) {
-    return name ? sealedLookup(factionNames, this.factions, name) : undefined;
+    return name ? (/^UXF_/i.test(name) ? guestObjects.factions.get(name.toUpperCase()) : sealedLookup(factionNames, this.factions, name)) : undefined;
   },
   t(id) {
     if (!id) return '';
@@ -304,6 +318,14 @@ function readObjects(root, into, pendingVariants) {
           let arr = t.subs.get(key);
           if (!arr) t.subs.set(key, (arr = []));
           arr.push(c);
+          // A mod may wrap a value list in one more copy of its tag, as Thrawn's Revenge does for the Eclipse:
+          // <HardPoints><HardPoints>HP_...</HardPoints></HardPoints>. The original engine reads the names anyway.
+          for (const inner of c.all(key)) {
+            if (inner.children.length || !inner.text.trim()) continue;
+            let values = t.props.get(key);
+            if (!values) t.props.set(key, (values = []));
+            values.push(inner.text.trim());
+          }
         } else {
           let arr = t.props.get(key);
           if (!arr) t.props.set(key, (arr = []));
@@ -331,7 +353,10 @@ export async function loadFileList(manifest) {
 }
 
 async function loadText(language) {
-  if (language === undefined) language = new URLSearchParams(globalThis.location?.search || '').get('language');
+  if (language === undefined) {
+    language = new URLSearchParams(globalThis.location?.search || '').get('language');
+    if (language === null) try { language = localStorage.getItem('swr-game-language'); } catch {}
+  }
   const resolved = await resolveLanguageText(fetchBinary, language);
   applyText(resolved);
 }
@@ -388,7 +413,7 @@ function acyclic(t, parent) {
   return parent || null;
 }
 
-export async function loadGameData(onProgress = () => {}, { language } = {}) {
+export async function loadGameData(onProgress = () => {}, { language, universalProfile } = {}) {
   typeNames.clear();
   factionNames.clear();
   onProgress('Reading object manifest');
@@ -408,7 +433,10 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
   for (const t of db.types.values()) db.typesByCrc.set(crc32(t.name.toUpperCase()), t);
 
   const hpTexts = await Promise.all(hpFiles.map(f => fetchText(XML + f).then(t => (tick('Hardpoints'), t))));
-  for (const txt of hpTexts) if (txt) readObjects(parseXML(txt), db.hardpoints, null);
+  // mods derive hardpoints with Variant_Of_Existing_Type too; without the parent link they lose health, type and weapons
+  const hpVariants = [];
+  for (const txt of hpTexts) if (txt) readObjects(parseXML(txt), db.hardpoints, hpVariants);
+  for (const h of hpVariants) h.parent = acyclic(h, db.hardpoint(h.str('Variant_Of_Existing_Type')));
 
   const sfxTexts = await Promise.all(sfxFiles.map(f => fetchText(XML + f).then(t => (tick('Sound events'), t))));
   for (const txt of sfxTexts) if (txt) readObjects(parseXML(txt), db.sfx, null);
@@ -430,6 +458,22 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
     if (armor) db.armorMod.set((dmg + '|' + armor).toUpperCase(), parseFloat(mod));
   }
   for (const txt of fs) if (txt) readObjects(parseXML(txt), db.factions, null);
+  // Only the mounted Universal frame (or its explicitly identified worker)
+  // opts in. Standalone play and the pack indexers read the original colors.
+  db.universalProfile = universalProfile || null;
+  if (universalProfile) {
+    for (const f of db.factions.values()) {
+      const shade = rosterColor(universalProfile, f.name);
+      if (!shade) continue;
+      const rgb = rgbBytes(shade).join(',');
+      for (const key of ['color', 'display_font_color', 'big_fleet_color', 'selection_blob_rgba']) {
+        const original = f.props.get(key)?.at(-1);
+        if (key !== 'color' && !original) continue;
+        const alpha = original?.trim().split(/[\s,]+/)[3];
+        f.props.set(key, [alpha ? `${rgb},${alpha}` : rgb]);
+      }
+    }
+  }
   const enumXml = await fetchText(XML + 'Enum/GameObjectCategoryType.xml').catch(() => null);
   categoryMasks = new Map();
   for (const n of (enumXml && parseXML(enumXml).children[0]?.children) || []) {
@@ -441,7 +485,7 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
   if (music) readObjects(parseXML(music), db.music, null);
 
   onProgress('Text');
-  await loadText(language);
+  await Promise.all([loadText(language), loadUnitNames()]);
   sealed = true;
   return db;
 }

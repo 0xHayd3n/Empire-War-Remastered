@@ -1,0 +1,55 @@
+{
+  "kind": "clean-install-rehearsal-record",
+  "environment": {
+    "isolated": true,
+    "sandbox": "spare laptop, temporary local user deleted afterwards",
+    "windowsVersion": "Windows 10 22H2 (19045.4894)",
+    "gameCopy": "none",
+    "notes": "No Gold Pack copy was available on the rehearsal target."
+  },
+  "artifact": {
+    "file": "EmpireAtWarBrowserEdition-setup.exe",
+    "version": "9.9.9",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "observations": {
+    "installed.launch": {
+      "status": "pass",
+      "note": "The installer completed and the shortcut opened the app window on the clean profile.",
+      "evidence": ["screenshot 01-title.png", "version line: Desktop app 9.9.9 · stable build deadbee"]
+    },
+    "first-run.clean-profile": {
+      "status": "pass",
+      "note": "The temporary user had no settings, saves or library before the first launch.",
+      "evidence": ["screenshot 02-settings-folder.png"]
+    },
+    "first-run.missing-game": {
+      "status": "pass",
+      "note": "The app reported No game folder found and pointed at the Your game section instead of failing.",
+      "evidence": ["screenshot 03-your-game.png"]
+    },
+    "discovery.gold-pack": {
+      "status": "blocked",
+      "note": "",
+      "evidence": [],
+      "reason": "No game copy to point the folder picker at, so discovery is untested here."
+    },
+    "edition.expansion": {
+      "status": "blocked",
+      "note": "",
+      "evidence": [],
+      "reason": "Needs the same game copy as discovery."
+    },
+    "skirmish.stock-playable": {
+      "status": "not-run",
+      "note": "",
+      "evidence": [],
+      "reason": "No mounted game, so no battle could start."
+    },
+    "isolation.no-personal-state": {
+      "status": "pass",
+      "note": "The temporary user was deleted; the host profile was never signed into by this rehearsal.",
+      "evidence": ["sandbox deletion note"]
+    }
+  }
+}

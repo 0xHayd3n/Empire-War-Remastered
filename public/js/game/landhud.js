@@ -1,3 +1,8 @@
+import * as THREE from 'three';
+import { engineerTarget } from './tactical-support.js';
+import { pickupPair } from './transport-pickup.js';
+import { TacticalDesk, localTactical } from './tactical-desk.js';
+import { drawTacticalLayers } from './tactical-map-layers.js';
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { CommandBar } from './hud.js';
@@ -15,12 +20,27 @@ import {
   bombardTargetWhy
 } from './landbase.js';
 import { CELL } from './terrain.js';
+import { contactSymbol } from './radarcontacts.js';
+import { viewOptions as prefs, useContactShapes } from './viewpreferences.js';
 import { Radar } from './radar.js';
+import { landContactVisible } from './tactical-visibility.js';
+import { chartTerrain, chartPoint, chartView, diamondRadar, radarFractions, radarPlane } from './battleline-map.js';
 import { BeaconView } from './beacons.js';
+import { DoubleClick } from './doubleclick.js';
 import { PICKS_UNIT, SILENT, bribeCost } from './landabilities.js';
+import { selectionSpeaker, selectionVoiceName } from './selection-voice.js';
 
 const $ = id => document.getElementById(id);
 const up = n => String(n).toUpperCase();
+// orders a click on the minimap carries out when armed from the command bar (the ground's own ARMED_ORDERS)
+const MINIMAP_ORDERS = new Set(['guard', 'attack', 'move', 'attackmove']);
+
+// The battlefield spot under a point of the minimap: the minimap shows the playable area, north up.
+export function minimapPoint(rect, clientX, clientY, lo, hi) {
+  const fx = Math.min(1, Math.max(0, (clientX - rect.left) / (rect.width || 1))),
+    fy = Math.min(1, Math.max(0, (clientY - rect.top) / (rect.height || 1)));
+  return { x: lo[0] + fx * (hi[0] - lo[0]), y: lo[1] + (1 - fy) * (hi[1] - lo[1]) };
+}
 
 function playerOf(world, side, factionName, game = null) {
   return {
@@ -129,6 +149,9 @@ class PadPick {
   get y() {
     return this.site.y;
   }
+  get z() {
+    return this.site.z;
+  }
   get healthFrac() {
     return 1;
   }
@@ -156,8 +179,10 @@ export class LandUI {
     const w = (this.world = game.world),
       me = (this.me = game.me);
     this.selection = [];
+    this.groups = new Map();
     this.seeAll = false;
     this.hover = null;
+    this.hoverMember = null;
     this.armed = null;
     this.placing = null;
     this.mouse = { x: 0, y: 0, inside: false };
@@ -202,14 +227,13 @@ export class LandUI {
         return m && m.icon ? m : null;
       },
       tacticalPop: t => (t.has('Land_Override_Population_Value') ? t.num('Land_Override_Population_Value', 0) : undefined),
+      // the reinforcement window greys a slot by the same population rule the deploy check uses
+      popOf: type => (w.shooter?.passesFieldCap(type) ? 0 : w.popOf(type)),
       abilityBlocked: (q, kind) => (q.abilityState ? w.abilityBlocked(q, kind) : null),
       buildOptions: b => {
         const own = this.siteOf(b);
         if (own) return w.siteMenu(own, this.me);
-        const u = b.members[0],
-          out = [];
-        if (!u) return out;
-        return out.concat(u.builds);
+        return w.productionFor(b.members[0], this.me);
       },
       cantBuild: (b, t) => {
         const own = this.siteOf(b);
@@ -246,6 +270,8 @@ export class LandUI {
     };
     this.view = view;
     const host = {
+      land: true,
+      portraitPrep: game.portraitPrep,
       world: view,
       human: this.player,
       audio: game.audio,
@@ -258,11 +284,20 @@ export class LandUI {
       get paused() {
         return game.paused;
       },
+      // the story hears button clicks (STORY_CLICK_GUI) and can block them (DISABLE_EVENT TUTORIAL_CLICK_GUI)
+      get tacticalStory() {
+        return game.tacticalStory;
+      },
+      get storyButtonsOff() {
+        return game.storyButtonsOff;
+      },
       togglePause: () => game.togglePause(),
       toggleMenu: () => game.toggleMenu(),
       setSpeed: s => game.setSpeed(s),
       canRetreat: () => game.canRetreat(),
+      teamPingAvailable: () => game.teamPingAvailable(),
       beaconReady: () => game.beaconReady(),
+      retreatWarning: () => game.retreatWarning(),
       retreatClicked: () => game.retreatClicked(),
       message: (text, cls) => game.say(text, cls),
       cine: { toggle: () => game.cine && game.cine.toggle() },
@@ -270,7 +305,61 @@ export class LandUI {
     };
     $('hud').classList.remove('hidden');
     document.body.classList.add('original-hud');
-    this.bar = new CommandBar(host, this, assets);
+    this.bar = new CommandBar(host, this, assets, 'land');
+    if (game.previewGroundRoute) {
+      const label = document.createElement('label');
+      this.routePreview = document.createElement('input');
+      this.routePreview.type = 'checkbox';
+      label.className = 'land-route-preview';
+      label.append(this.routePreview, ' Ground route preview');
+      $('hud').append(label);
+      this.tacticalUtility = document.createElement('div');
+      this.tacticalUtility.className = 'land-tactical-utility';
+      const create = (label, run) => {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = run;
+        this.tacticalUtility.append(b); return b;
+      };
+      this.firePreviewButton = create('Mark aim point', () => {
+        if (game.firePreviewAim) { game.firePreviewAim = null; game.mapIntent = null; }
+        else { game.mapIntent = 'fire-preview'; game.say('Click an aim point, then hover a proposed firing position with a vehicle selected.'); }
+      });
+      this.pickupButton = create('Plan transport pickup', () => {
+        if (w.pickup) this.command({ c: 'cancel-pickup' });
+        else { game.mapIntent = 'pickup'; game.say('Click a rendezvous point; both units move there before boarding.'); }
+      });
+      $('hud').append(this.tacticalUtility);
+      if (localTactical(game)) this.tacticalDesk = new TacticalDesk(this, $('hud'), { land: true });
+      this.bar.commandDeck.setBattleTools([label, this.tacticalUtility, this.tacticalDesk?.node]);
+    }
+    if (w.tacticalDoctrine) {
+      this.doctrine = document.createElement('details');
+      this.doctrine.className = 'land-doctrine';
+      const summary = document.createElement('summary'); summary.textContent = 'Ground field orders';
+      this.doctrine.append(summary);
+      const field = (label, kind, hint) => {
+        const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+        button.dataset.swrTip = hint;
+        button.onclick = () => {
+          if (kind === 'dismount') this.command({ c: 'doctrine', kind, u: this.selection.map(q => q.id) });
+          else { game.mapIntent = `doctrine:${kind}`; game.say(hint); }
+        };
+        this.doctrine.append(button);
+      };
+      field('Suppress infantry', 'suppress', 'Select armed infantry, then click visible enemy infantry. Hits slow their movement.');
+      field('Lay smoke screen', 'smoke', 'Select infantry and click a nearby point. Smoke reduces direct damage for ten seconds.');
+      field('Establish aid station', 'aid', 'Select infantry and click a friendly capture point. The point must be uncontested.');
+      field('Clear proximity mine', 'clear', 'Select infantry and click a visible mine while within clearance range, but outside its trigger area.');
+      field('Toggle emergency dismount', 'dismount', 'Select an occupied transport. When armed, troops exit at 45% hull if the way is clear.');
+      $('hud').append(this.doctrine);
+    }
+    if (w.fieldEngineers) {
+      this.repairButton = document.createElement('button');
+      this.repairButton.type = 'button';
+      this.repairButton.className = 'field-repair';
+      this.repairButton.dataset.swrTip = 'Select infantry beside a damaged friendly vehicle, out of combat.';
+      this.repairButton.onclick = () => this.command({ c: 'field-repair', u: this.selection.map(q => q.id) });
+      $('hud').append(this.repairButton);
+    }
     {
       const tips = (this.bar.comp('b_special_weapon')?.all('Tooltip_Text') || [])
         .map(n => n.text.trim())
@@ -299,6 +388,7 @@ export class LandUI {
     this.pbCharge = this.bar.place(Object.assign(document.createElement('div'), { className: 'hbar' }), 'pb_switch_recharge');
     this.pbCharge.innerHTML = '<i></i>';
     this.bar.root.appendChild(this.pbCharge);
+    if (this.bar.rect('pb_switch')) this.bar.commandDeck.attachOrbital(this.pb, this.pbCharge);
     {
       const back = this.bar.tex('pb_switch_recharge', 'Bar_Texture_Name'),
         fill = this.bar.tex('pb_switch_recharge', 'Bar_Overlay_Name');
@@ -309,21 +399,52 @@ export class LandUI {
     this.pb.hidden = this.pbCharge.hidden = true;
     this.bar.covers = [{ node: this.pb, build: true }];
     const mm = $('minimap');
-    const look = e => {
-      game.following = null;
-      const r = mm.getBoundingClientRect(),
-        lo = game.map.playMin,
-        hi = game.map.playMax;
-      game.view.x = lo[0] + ((e.clientX - r.left) / r.width) * (hi[0] - lo[0]);
-      game.view.y = lo[1] + (1 - (e.clientY - r.top) / r.height) * (hi[1] - lo[1]);
+    const mapTwice = new DoubleClick();
+    const at = e => {
+      const rect = mm.getBoundingClientRect(), lo = game.map.playMin, hi = game.map.playMax;
+      if (!diamondRadar(mm)) return minimapPoint(rect, e.clientX, e.clientY, lo, hi);
+      const sx = hi[0] - lo[0], sy = hi[1] - lo[1];
+      const p = radarFractions(rect, e.clientX, e.clientY, sx, sy, true);
+      return p && { x: lo[0] + p[0] * sx, y: hi[1] - p[1] * sy };
     };
-    mm.addEventListener('mousedown', e => {
-      if (e.button === 0) look(e);
-    });
-    mm.addEventListener('mousemove', e => {
-      if (e.buttons & 1) look(e);
-    });
-    mm.addEventListener('contextmenu', e => e.preventDefault());
+    const look = e => {
+      if (game.controlsLocked) return;
+      const p = at(e);
+      if (!p) return;
+      game.following = null;
+      game.view.x = p.x;
+      game.view.y = p.y;
+    };
+    // the minimap stays on the page after the battle: its handlers go when the battle does
+    const signal = (this.life = new AbortController()).signal;
+    const options = { signal };
+    mm.addEventListener(
+      'mousedown',
+      e => {
+        const armed = e.button === 0 && MINIMAP_ORDERS.has(this.armed) && !this.placing && !this.aiming;
+        if (e.button === 2 || armed) {
+          e.preventDefault();
+          e.stopPropagation();
+          const p = at(e);
+          if (!p) return;
+          game.mapOrder?.(p.x, p.y, e.ctrlKey ? 'attackmove' : '', e.button === 2 && !e.ctrlKey && mapTwice.hit(e.clientX, e.clientY));
+        } else if (e.button === 0) look(e);
+      },
+      options
+    );
+    mm.addEventListener(
+      'mousemove',
+      e => {
+        if (e.buttons & 1 && !MINIMAP_ORDERS.has(this.armed)) look(e);
+      },
+      options
+    );
+    mm.addEventListener('contextmenu', e => e.preventDefault(), options);
+  }
+
+  destroy() {
+    this.life?.abort();
+    this.bar?.destroy();
   }
 
   get hudTimer() {
@@ -341,7 +462,16 @@ export class LandUI {
     for (const s of this.selection) s.selected = true;
     this.addHeld(before);
     this.game.tacticalStory?.selected?.(this.selection.filter(s => !before.includes(s)));
+    this.selectVoice(list);
     this.game.hudTimer = 0;
+  }
+  // A roster card or a unit on the ground answers with its own selection voice.
+  // One answer per call: field clicks reach this method too, so the click handler
+  // stays silent and the wrapper keeps answering for its live bodies.
+  selectVoice(list) {
+    const speaker = selectionSpeaker(list, s => s.side === this.me);
+    const name = selectionVoiceName(speaker);
+    if (name) this.game.audio.playVoice(speaker.body, name);
   }
   addHeld(before = null) {
     const live = this.selection.filter(s => !s.dead);
@@ -360,6 +490,30 @@ export class LandUI {
   }
   movers() {
     return this.mine().filter(s => s.isMobile && !s.native && !inside(s));
+  }
+  controlGroup(n, assign) {
+    const eligible = q => !q.dead && q.side === this.me && q.selectable !== false &&
+      !q.arriving && !q.craft && !q.native && q.members?.some(u => !u.dead && !u.inside);
+    if (assign) {
+      this.groups.set(n, this.selection.filter(eligible));
+      this.game.message(`Group ${n} set`);
+      return;
+    }
+    const members = (this.groups.get(n) || []).filter(eligible);
+    if (!members.length) return;
+    const same = members.length === this.selection.length && members.every(q => this.selection.includes(q));
+    this.select(members);
+    if (prefs.groupCenter === 'always' || (prefs.groupCenter === 'selected' && same)) {
+      let x = 0, y = 0;
+      for (const q of members) {
+        const u = q.members.find(u => !u.dead && !u.inside);
+        x += u.x;
+        y += u.y;
+      }
+      this.game.following = null;
+      this.game.view.x = x / members.length;
+      this.game.view.y = y / members.length;
+    }
   }
   builder() {
     return this.mine().find(s => s.isPad || (s.structure && !s.craft) || this.padOf(s)) || null;
@@ -384,6 +538,13 @@ export class LandUI {
     this.placing = null;
     this.aiming = null;
   }
+  cancelPlacing() {
+    if (!this.placing) return;
+    this.placing = this.placeList = null;
+    this.dragPlace = false;
+    this.placeTurn = this.placePerm = 0;
+    this.hudTimer = 0;
+  }
   startPlacing(type, dragging = false) {
     this.dragPlace = !!dragging;
     this.placing = type;
@@ -396,7 +557,9 @@ export class LandUI {
   addPlacing(type) {
     if (!this.placing || this.dragPlace) return this.startPlacing(type, false);
     const have = this.player.reinforcements.filter(t => t === type).length;
-    if (this.placeList.filter(t => t === type).length >= have) {
+    let picked = this.world.popOf(type);
+    for (const t of this.placeList) picked += this.world.popOf(t);
+    if (this.placeList.filter(t => t === type).length >= have || this.player.pop + picked > this.player.popCap) {
       this.game.audio.play('GUI_Bad_Sound');
       return;
     }
@@ -489,6 +652,10 @@ export class LandUI {
     this.game.command({ c: 'garrison', u: m.map(q => q.id), t: host.squad.id });
     return true;
   }
+  canBoardPreview(q, host) {
+    return canGarrison(this.world, q, host);
+  }
+
   canEnter(host) {
     return !!host && !host.dead && host.slots > 0 && this.movers().some(q => q !== host.squad && canGarrison(this.world, q, host));
   }
@@ -520,6 +687,15 @@ export class LandUI {
     return best >= 0 ? this.padPick(best) : null;
   }
 
+  // where a thing stands on the screen, for the build menu that floats beside a pad
+  screenOf(s, out = {}) {
+    const at = (this.screenPoint ||= new THREE.Vector3()).set(s.x, s.y, s.z ?? 0).project(this.game.camera);
+    out.x = (at.x * 0.5 + 0.5) * innerWidth;
+    out.y = (-at.y * 0.5 + 0.5) * innerHeight;
+    out.behind = at.z > 1;
+    return out;
+  }
+
   padPick(i) {
     const w = this.world,
       s = w.sites[i];
@@ -532,14 +708,44 @@ export class LandUI {
     return this.game.command(cmd);
   }
 
+  // The squad under the mouse (u is the unit picked there). While the mouse rests, the hovered squad stays hovered
+  // as long as the cursor is still on one of its members, so a unit walking across it or a refresh landing on the
+  // edge of a pick does not flip the pointer between the attack and the move pointer.
+  updateHover(u) {
+    const g = this.game,
+      m = this.mouse,
+      prev = this.hover,
+      resting = !!prev && m.inside && !g.menus?.open && m.x === this.hoverX && m.y === this.hoverY;
+    let hover = u && !u.dead && !u.squad.craft ? u.squad : null;
+    if (resting && hover !== prev && g.squadUnder?.(prev, m.x, m.y)) hover = prev;
+    this.hoverMember = this.memberUnder(hover, u);
+    this.hover = hover;
+    this.hoverX = m.x;
+    this.hoverY = m.y;
+    return hover;
+  }
+
+  // The member of the hovered squad that the tooltip describes: the one under the mouse, as in the original game
+  // (a company of different soldiers shows each soldier's own name, icon and text). While the squad stays hovered
+  // without one of its members picked, the member shown before is kept.
+  memberUnder(hover, picked) {
+    if (!hover) return null;
+    if (picked && picked.squad === hover && !picked.dead) return picked;
+    const shown = this.hoverMember;
+    return shown && shown.squad === hover && !shown.dead ? shown : null;
+  }
+
   refresh() {
     const sel = this.selection;
     const lost = s =>
       s.isPad && (s.site.base ? !!s.site.structure : !(s.site.point.side >= 0 && this.world.ally(s.site.point.side, this.me)));
-    if (sel.some(s => s.dead || lost(s))) this.select(sel.filter(s => !lost(s)));
+    // A squad a mission script has hidden keeps no selection: its markers and commands would
+    // describe a unit the battlefield no longer shows.
+    const gone = s => s.dead || s.scriptHidden || lost(s);
+    if (sel.some(gone)) this.select(sel.filter(s => !gone(s)));
     const g = this.game,
       u = this.mouse.inside && !g.menus.open ? g.unitAt(this.mouse.x, this.mouse.y) : null;
-    this.hover = u && !u.dead && !u.squad.craft ? u.squad : null;
+    this.updateHover(u);
     {
       const a = this.aiming,
         who =
@@ -563,6 +769,26 @@ export class LandUI {
       } else if (this.bribeTip) this.bribeTip.hidden = true;
     }
     this.bar.refresh();
+    this.tacticalDesk?.update();
+    const hideTools = g.over || (g.menus.open && !this.bar.nativeHudLayout?.editing) || !!g.cine?.on;
+    if (this.tacticalUtility) {
+      this.tacticalUtility.hidden = hideTools;
+      const w = this.world;
+      const label = w.pickup ? 'Cancel pickup' : 'Plan transport pickup';
+      if (this.pickupButton.textContent !== label) this.pickupButton.textContent = label;
+      this.pickupButton.disabled = !w.pickup && !pickupPair(g, sel);
+      const aim = g.firePreviewAim ? 'Clear aim point' : 'Mark aim point';
+      if (this.firePreviewButton.textContent !== aim) this.firePreviewButton.textContent = aim;
+      if (this.firePreviewButton.dataset.utilityTile && this.firePreviewButton.title !== aim) this.firePreviewButton.title = aim;
+      if (this.pickupButton.dataset.utilityTile && this.pickupButton.title !== label) this.pickupButton.title = label;
+    }
+    if (this.doctrine) this.doctrine.hidden = hideTools;
+    if (this.repairButton) {
+      const used = this.world.fieldRepairSpent;
+      this.repairButton.textContent = used ? 'Field repair used' : 'Field repair · 1 charge';
+      this.repairButton.disabled = used || !engineerTarget(this.world, this.me, sel);
+      this.repairButton.hidden = hideTools;
+    }
     if (this.world.beacons) {
       const w = this.world;
       this.beaconView ||= new BeaconView(this.game.scene, 'Land_Model_Name', { colorOf: s => w.colors?.[s] });
@@ -574,7 +800,7 @@ export class LandUI {
     this.fogDirty = true;
   }
 
-  radarGround() {
+  radarGround(chart = false) {
     const w = this.world,
       t = this.game.terrain,
       n = t.size,
@@ -605,7 +831,8 @@ export class LandUI {
         const i = (n - 1 - y) * n + x,
           o = (y * n + x) * 4,
           L = t.layers[t.layerIndex[i]];
-        const c = L && L.texture ? of(w.kind[i]) : [0, 0, 0];
+        const terrain = L && L.texture ? of(w.kind[i]) : null;
+        const c = terrain ? (chart ? chartTerrain(terrain) : terrain) : [0, 0, 0];
         d[o] = c[0];
         d[o + 1] = c[1];
         d[o + 2] = c[2];
@@ -644,6 +871,14 @@ export class LandUI {
 
   radarOn(side) {
     const w = this.world;
+    if (this.radarFor === side && w.time - this.radarAt < 0.25 && w.time >= this.radarAt) return this.radarHas;
+    this.radarFor = side;
+    this.radarAt = w.time;
+    return (this.radarHas = this.radarScan(side));
+  }
+
+  radarScan(side) {
+    const w = this.world;
     for (const u of w.units) {
       if (u.dead || u.side < 0 || !w.ally(u.side, side)) continue;
       const abs = (u.type.radarAbs ??= u.type.sub('Abilities').flatMap(a => a.all('Enable_Radar_Ability')));
@@ -657,28 +892,47 @@ export class LandUI {
     return false;
   }
 
-  drawRadar() {
-    const cv = $('minimap'),
-      g = cv.getContext('2d'),
-      w = this.world,
-      W = cv.width,
-      H = cv.height,
-      me = this.me,
-      game = this.game;
-    this.ground ||= this.radarGround();
+  drawRadar(now) {
+    // The radar is a separate canvas. Keep up on 60 Hz (or slower) displays
+    // without repainting the terrain, contacts and fog on every high-refresh frame.
+    const cv = $('minimap'), due = this.radarDue, interval = 1000 / 60;
+    // Only the turned chart needs a backing store matching the playable aspect.
+    // Restore the original raster when a player switches back to either fallback deck.
+    const turned = diamondRadar(cv), game = this.game, lo = game.map.playMin, hi = game.map.playMax;
+    const spanX = hi[0] - lo[0], spanY = hi[1] - lo[1];
+    const resized = this.radarWidth !== cv.width || this.radarHeight !== cv.height || turned !== this.radarTurned;
+    this.radarTurned = turned;
+    if (!resized && due !== undefined && now + 1 < due) return;
+    this.radarDue = (resized || due === undefined || now - due >= interval ? now : due) + interval;
+    let plane;
+    if (turned) {
+      this.originalRadarSize ||= [cv.width, cv.height];
+      plane = radarPlane(cv.getBoundingClientRect(), spanX, spanY, true);
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.round(plane.width * dpr), height = Math.round(plane.height * dpr);
+      if (width > 0 && height > 0) {
+        if (cv.width !== width) cv.width = width;
+        if (cv.height !== height) cv.height = height;
+      }
+    } else if (this.originalRadarSize) {
+      [cv.width, cv.height] = this.originalRadarSize;
+      this.originalRadarSize = null;
+    }
+    this.radarWidth = cv.width;
+    this.radarHeight = cv.height;
+    const g = cv.getContext('2d'), w = this.world, W = cv.width, H = cv.height, me = this.me;
+    const pixelScale = W / (plane?.width || cv.clientWidth || W);
+    const chart = cv.parentElement.hasAttribute('data-battle-line');
+    const ground = chart ? (this.chartGround ||= this.radarGround(true)) : (this.ground ||= this.radarGround());
     const R = (this.radar ||= new Radar()),
       S = R.settings;
     const side = (game.terrain.size - 1) * CELL,
-      lo = game.map.playMin,
-      hi = game.map.playMax,
-      spanX = hi[0] - lo[0],
-      spanY = hi[1] - lo[1],
       X = x => ((x - lo[0]) / spanX) * W,
       Y = y => (1 - (y - lo[1]) / spanY) * H;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
     g.imageSmoothingEnabled = true;
-    g.drawImage(this.ground, lo[0] / CELL, (side - hi[1]) / CELL, spanX / CELL, spanY / CELL, 0, 0, W, H);
+    g.drawImage(ground, lo[0] / CELL, (side - hi[1]) / CELL, spanX / CELL, spanY / CELL, 0, 0, W, H);
     {
       if (this.fogDirty || this.fogShown === undefined) {
         this.fogDirty = false;
@@ -688,25 +942,36 @@ export class LandUI {
         F = 2 * CELL;
       if (fog && !this.seeAll) g.drawImage(fog, lo[0] / F, fog.height - 1 - hi[1] / F, spanX / F, spanY / F, 0, 0, W, H);
     }
-    if (R.landBackdrop) g.drawImage(R.grid(W, H, R.landBackdrop), 0, 0);
+    if (prefs.radarGrid && (chart || R.landBackdrop)) {
+      g.globalAlpha = chart ? 0.28 : 1;
+      g.drawImage(R.grid(W, H, R.landBackdrop), 0, 0);
+      g.globalAlpha = 1;
+    }
     const tone = s => {
       const c = s >= 0 && w.colors?.[s];
       return c ? R.tone([Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]) : R.tone([127, 149, 171]);
     };
     const radar = this.seeAll || this.radarOn(me),
       done = new Set();
-    const draw = (t, x, y, heading, s) => {
+    const symbolRadius = 3 * prefs.radarScale * pixelScale;
+    const draw = (t, x, y, heading, s, native = false) => {
       const c = tone(s);
+      if (chart || useContactShapes()) {
+        const neutral = s == null || s < 0 || (s === w.wild && !native);
+        contactSymbol(g, X(x), Y(y), symbolRadius, !neutral && w.ally(s, me), neutral, c.rgb);
+        return;
+      }
       if (!t.icon) {
         g.fillStyle = c.rgb;
-        g.fillRect(Math.round(X(x) - t.blip / 2), Math.round(Y(y) - t.blip / 2), t.blip, t.blip);
+        const b = t.blip * prefs.radarScale;
+        g.fillRect(Math.round(X(x) - b / 2), Math.round(Y(y) - b / 2), b, b);
         return;
       }
       let img = c.icons.get(t.icon);
       if (!img && (img = R.icon(t.icon, c.c))) c.icons.set(t.icon, img);
       if (!img) return;
-      const hw = (t.sx * W) / 2,
-        hh = (t.sy * H) / 2,
+      const hw = (t.sx * W * prefs.radarScale) / 2,
+        hh = (t.sy * H * prefs.radarScale) / 2,
         a = (t.facing ? -(heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0);
       if (a) {
         g.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), X(x), Y(y));
@@ -716,7 +981,7 @@ export class LandUI {
     };
     if (S)
       for (const u of w.units) {
-        if (u.dead || u.inside) continue;
+        if (u.dead || u.inside || u.scriptHidden || u.netHidden) continue;
         const q = u.squad,
           many = q && q.members.length > 1;
         if (many && done.has(q)) continue;
@@ -725,15 +990,22 @@ export class LandUI {
         if (!t.show) continue;
         const own = u.side === me || (u.side >= 0 && w.ally(u.side, me)),
           enemy = !own && u.side >= 0;
-        if (enemy && (!t.enemy || u.cloaked || (!radar && !u.captures))) continue;
+        if (enemy && (!t.enemy || u.cloaked || (!radar && !u.capturable && u.seen === false))) continue;
+        if (chart && enemy && !this.seeAll && !landContactVisible(w, me, u)) continue;
         if (!own && !this.seeAll && u.seen === false && !t.fogged) continue;
         if (many) done.add(q);
-        draw(t, u.x, u.y, u.heading || 0, u.side);
+        draw(t, u.x, u.y, u.heading || 0, u.side, q?.native);
       }
     if (S)
       for (const p of w.points) {
         const t = p.type && R.of(p.type);
-        if (t && t.show) draw(t, p.x, p.y, 0, p.side);
+        if (!t?.show) continue;
+        // The native radar may show a point through fog. Do not add live capture
+        // information there; retain its usual contact and visibility rules.
+        if (chart && (this.seeAll || !w.viewFogged(p.x, p.y))) {
+          const r = 5.5 * prefs.radarScale * pixelScale;
+          chartPoint(g, X(p.x), Y(p.y), r, tone(p.side).rgb, p.reinforce ? 'reinforce' : 'capture', p.taker !== -1 && p.progress > 0);
+        } else draw(t, p.x, p.y, 0, p.side);
       }
     if (S && w.beacons)
       R.drawBeacons(
@@ -746,11 +1018,23 @@ export class LandUI {
         tone
       );
     if (S) R.drawEvents(g, X, Y, W, H, w.time);
-    R.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
-    const v = game.view,
-      r = Math.max(8, ((v.dist * 0.55) / spanX) * W);
-    g.strokeStyle = '#fff';
-    g.lineWidth = 1.5;
-    g.strokeRect(X(v.x) - r, Y(v.y) - r * 0.75, r * 2, r * 1.5);
+    if (this.tacticalDesk?.layers.objectives !== false) R.drawStoryBlips(g, X, Y, w.storyBlips, w.time);
+    drawTacticalLayers(g, X, Y, this, true);
+    if (prefs.radarView) {
+      const v = game.view,
+        r = Math.max(8, ((v.dist * 0.55) / spanX) * W);
+      chartView(g, ctx => {
+        if (!turned) return ctx.rect(X(v.x) - r, Y(v.y) - r * 0.75, r * 2, r * 1.5);
+        const yaw = game.viewYaw(), fx = -Math.cos(yaw), fy = -Math.sin(yaw), size = r * spanX / W;
+        let i = 0;
+        for (const [side, fore] of [[-1, 0.75], [1, 0.75], [1, -0.75], [-1, -0.75]]) {
+          const x = X(v.x + (fy * side + fx * fore) * size);
+          const y = Y(v.y + (-fx * side + fy * fore) * size);
+          if (i++) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+        }
+        ctx.closePath();
+      }, 1.5 * prefs.radarLine, chart);
+    }
   }
 }

@@ -2,6 +2,10 @@ import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
 import { stepGambling } from './planetabilities.js';
 import { planetCreditValue } from './planetstats.js';
+import { priorityAt } from './campaign-aftermath.js';
+import { ledgerEntry } from './economy-ledger.js';
+import { stepDeal } from './neutral-deals.js';
+import { activeBlockade } from './campaign-operations.js';
 
 const bonuses = new WeakMap();
 function incomeBonuses(type) {
@@ -62,7 +66,7 @@ export function planetIncome(g, p, owner = p.owner, orbit = null, terms = null) 
   }
   const factor = p.politicalValue === undefined ? 1 : politicalFactor(p.politicalValue);
   if (!db.faction(politicalOwner)?.bool('Is_Neutral') && factor > 0) total += term('TEXT_INCOME_POLITICAL_CONTROL', base * (factor - 1));
-  for (const r of g.routes)
+  if (!activeBlockade(g, p, orbit)) for (const r of g.routes)
     if (r.a === p.index || r.b === p.index) {
       const other = g.planets[r.a === p.index ? r.b : r.a];
       if ((other.politicalOwner || other.owner) === politicalOwner && !db.faction(politicalOwner)?.bool('Is_Neutral'))
@@ -84,11 +88,12 @@ export function planetIncome(g, p, owner = p.owner, orbit = null, terms = null) 
   if (p.station) bonus(p.station, p.stationOwner || p.owner);
   for (const f of orbit ? orbit.get(p.index) || [] : g.fleets)
     if (f.planet === p.index && !f.leg && f.owner === owner) for (const u of f.units) bonus(u.carries || u.type, f.owner);
+  if (owner === g.active && priorityAt(g,p) === 'income') total += term('Reconstruction priority', Math.max(0, total) * 0.25);
   return Math.fround(total);
 }
 
-export function netIncome(g, p, owner = p.owner, orbit = null) {
-  const gross = planetIncome(g, p, owner, orbit),
+export function netIncome(g, p, owner = p.owner, orbit = null, terms = null) {
+  const gross = planetIncome(g, p, owner, orbit, terms),
     siphoner = p.creditSiphonOwner;
   if (!siphoner || siphoner === -1) return gross;
   if ((p.currentCorruption ?? -1) === -1 && (p.creditSiphonEnd || 0) < (g.time || 0)) {
@@ -105,13 +110,21 @@ export function netIncome(g, p, owner = p.owner, orbit = null) {
 
 const corruptionShare = type => (type >= 0 && type < 8 ? db.constants.vec('Corruption_Choice_Income_Percentage', [])[type] || 0 : 0);
 
-export function playerIncome(g, owner, commit = false) {
+export function playerIncome(g, owner, commit = false, record = null) {
   let total = 0,
     orbitIndex = null;
   const benefit = !!db.faction(owner)?.bool('Benefits_From_Corruption'),
     orbit = () => (orbitIndex ||= orbitFleets(g));
   for (const p of g.planets) {
-    if (p.owner === owner) total = Math.fround(total + netIncome(g, p, owner, orbit()));
+    if (p.owner === owner) {
+      const terms = record ? [] : null;
+      const net = netIncome(g, p, owner, orbit(), terms);
+      total = Math.fround(total + net);
+      if (record) {
+        const trade = terms.filter(t => t.label === 'TEXT_ECONOMY_TRADE_ROUTES').reduce((sum, t) => sum + t.value, 0);
+        record.push({ planet: p.index, trade, local: net - trade });
+      }
+    }
     else if (benefit && p.owner && (p.currentCorruption ?? -1) !== -1) {
       const share = corruptionShare(p.currentCorruption),
         gain = Math.fround(planetIncome(g, p, p.owner, orbit()) * share);
@@ -175,16 +188,17 @@ export function planetBreakdown(g, p, viewer, tint = null) {
 
 export function creditCap(g, owner) {
   if (g.creditCapOverride) return g.creditCapOverride;
-  const perPlanet = db.constants.num('Credit_Cap_Per_Planet', 40000);
+  const perPlanet = g.universalRules?.treasury ?? db.constants.num('Credit_Cap_Per_Planet', 40000);
   return perPlanet < 0 ? Infinity : Math.max(1, g.planets.filter(p => p.owner === owner && !p.background).length) * perPlanet;
 }
 
-export function adjustCredits(g, owner, amount, notify = false) {
+export function adjustCredits(g, owner, amount, notify = false, kind = 'other', planet = -1) {
   const p = g.players.find(p => p.faction === owner);
   if (p) {
     if (amount > 0) amount *= p.creditMultiplier ?? 1;
     const before = p.credits;
     p.credits = Math.max(0, Math.min(creditCap(g, owner), Math.fround(p.credits + amount)));
+    if (kind) ledgerEntry(g, owner, p.credits - before, kind, planet);
     g.victoryCreditChange?.(owner);
     g.storyCreditChange?.(owner, Math.trunc(p.credits));
     if (notify) g.budgetCreditChange?.(owner, p.credits - before);
@@ -198,14 +212,31 @@ export function stepIncome(g, seconds) {
   const fiscal = g.fiscal || (g.fiscal = { cycle: 0, previous: 0, next: interval });
   g.time = (g.time || 0) + seconds;
   stepGambling(g, g.time);
-  for (const p of g.players) p.credits = Math.min(p.credits, creditCap(g, p.faction));
+  for (const p of g.players) {
+    const before = p.credits;
+    p.credits = Math.min(before, creditCap(g, p.faction));
+    ledgerEntry(g, p.faction, p.credits - before, 'cap');
+  }
   if (g.time + 1e-7 < fiscal.next) return [];
   const payments = [];
   for (const player of g.players) {
-    const amount = playerIncome(g, player.faction, true);
-    adjustCredits(g, player.faction, amount);
+    const record = g.ledger && player.faction === g.active ? [] : null;
+    const amount = playerIncome(g, player.faction, true, record);
+    const before = player.credits;
+    adjustCredits(g, player.faction, amount, false, null);
+    if (record) {
+      const scale = amount ? (player.credits - before) / amount : 0;
+      let detail = 0;
+      for (const r of record) {
+        ledgerEntry(g, player.faction, r.local * scale, 'planet', r.planet);
+        ledgerEntry(g, player.faction, r.trade * scale, 'trade', r.planet);
+        detail += r.local + r.trade;
+      }
+      ledgerEntry(g, player.faction, (amount - detail) * scale, 'fiscal');
+    }
     payments.push({ owner: player.faction, amount });
   }
+  stepDeal(g, adjustCredits);
   const lo = db.constants.num('Black_Market_Income_Mult_Min', 1),
     hi = db.constants.num('Black_Market_Income_Mult_Max', 1);
   for (const p of g.planets)

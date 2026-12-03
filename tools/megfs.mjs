@@ -32,7 +32,12 @@ function findCaseInsensitive(root, rel) {
 const EXPANSION_DIRS = ['corruption', 'EAWX'],
   GAME_EXES = ['StarWarsG.exe', 'swfoc.exe', 'sweaw.exe'];
 
-export function openGame(gameDir, mods = [], { language = 0, expansion = true } = {}) {
+// `looseIndex` is an optional Map a caller can share between mounts in one pass (for example a
+// plan that opens every installed scope). Each root's loose-file listing is then walked and
+// stat'ed once instead of once per mount; file bytes are still read and hashed on demand. It is a
+// snapshot: a file added or replaced after a root's first mount in this process is not picked up by
+// a later mount, so pass it only for read-only intake runs over a paused installation.
+export function openGame(gameDir, mods = [], { language = 0, expansion = true, packedLayer = null, collectMod = null, looseIndex = null } = {}) {
   language = languageId(language) ?? 0;
   const languages = new Map();
   const layers = [];
@@ -76,6 +81,15 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
     layers.push({ entries });
     apply(index, entries);
   };
+  function looseTree(root, dir = 'Data') {
+    if (!looseIndex) return indexLoose(root, dir);
+    const key = path.resolve(root) + '\0' + dir,
+      cached = looseIndex.get(key);
+    if (cached) return cached;
+    const entries = indexLoose(root, dir);
+    looseIndex.set(key, entries);
+    return entries;
+  }
   function indexLoose(root, dir = 'Data', entries = new Map()) {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = dir + '/' + e.name;
@@ -91,6 +105,7 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
   }
 
   for (const name of ['GameData', ...(expansion ? EXPANSION_DIRS : [])]) {
+    if (!gameDir) break;
     const root = findCaseInsensitive(gameDir, name);
     if (!root || !fs.existsSync(path.join(root, 'Data', 'megafiles.xml'))) continue;
     const archives = megList(root, language);
@@ -102,20 +117,26 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
         apply(index, entries);
       } else if (f) mount(readMegIndex(f));
     }
-    mount(indexLoose(root));
+    mount(looseTree(root));
   }
 
+  const mountMod = entries => {
+    if (collectMod) for (const [key, value] of entries) collectMod.set(key, value);
+    mount(entries);
+  };
   for (const root of mods) {
     const list = findCaseInsensitive(root, 'Data/megafiles.xml');
     if (list)
       for (const m of fs.readFileSync(list, 'latin1').matchAll(/<File>\s*([^<]+?)\s*<\/File>/g)) {
         const f = findCaseInsensitive(root, m[1].replace(/\\/g, '/'));
-        if (f && !fds.has(f)) mount(readMegIndex(f));
+        if (f && !fds.has(f)) mountMod(readMegIndex(f));
       }
-    mount(indexLoose(root, path.basename(findCaseInsensitive(root, 'Data') || 'Data')));
+    mountMod(looseTree(root, path.basename(findCaseInsensitive(root, 'Data') || 'Data')));
   }
+  if (packedLayer) mount(packedLayer);
 
   for (const root of expansion ? [...EXPANSION_DIRS, 'GameData'] : ['GameData']) {
+    if (!gameDir) break;
     const exe = GAME_EXES.map(name => findCaseInsensitive(gameDir, root + '/' + name)).find(Boolean);
     if (!exe) continue;
     const d = fs.readFileSync(exe);
@@ -188,6 +209,7 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
       read(key) {
         const e = index.get(key);
         if (!e) return null;
+        if (e.readBytes) return e.readBytes();
         if (e.file && e.off !== undefined) {
           const fd = fs.openSync(e.file, 'r'),
             b = Buffer.allocUnsafe(e.size);
@@ -204,6 +226,7 @@ export function openGame(gameDir, mods = [], { language = 0, expansion = true } 
         const e = index.get(key);
         if (!e) return null;
         len = Math.max(0, Math.min(len, e.size - start));
+        if (e.readBytes) return e.readBytes(start, len);
         const buf = Buffer.allocUnsafe(len),
           at = (e.off || 0) + start;
         if (e.file) {

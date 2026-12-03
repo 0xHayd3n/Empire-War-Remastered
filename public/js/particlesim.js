@@ -104,7 +104,8 @@ class Batch {
   }
 }
 
-const _v = [0, 0, 0];
+const _v = [0, 0, 0],
+  _t = [0, 0, 0];
 
 export function basisOf(e) {
   const b = [];
@@ -198,14 +199,16 @@ export function windPush(D, near, p, dt) {
   }
 }
 
+import { airborne, gust } from './battlefield.js';
 class System {
-  constructor(sim, def, f, opts) {
+  constructor(sim, def, f, opts, key) {
     this.sim = sim;
     this.def = def;
     this.points = opts.points || null;
     this.basis = opts.basis || null;
     this.scale = opts.scale || 1;
     this.slot = opts.slot ?? -1;
+    this.forecastDust = opts.forecastDust === true;
     this.density = 1;
     this.near = true;
     this.emitting = true;
@@ -219,6 +222,8 @@ class System {
       .map(e => ({
         e,
         time: 0,
+        breeze: airborne(e,key),
+        puff: airborne(e,key) && /smoke|dust|foot[_-]?puff/i.test([key,e.name,e.texture].join(' ')),
         next: e.delay,
         bursts: 0,
         parts: [],
@@ -301,11 +306,13 @@ class System {
     const total = this.sim.total,
       held = s.parts.length;
     const cap = this.sim.cap;
+    const shortEffect = e.shortEffect || this.maxEmit <= SHORT_SYSTEM_SECONDS;
+    const budget = shortEffect ? cap : cap * SUSTAINED_SHARE;
     if (
       held > 1500 ||
-      total > cap ||
+      total > budget ||
       (!this.near && total > cap * 0.5) ||
-      (held >= 24 && total > cap * 0.75 && Math.random() * cap * 0.25 < total - cap * 0.75)
+      (!shortEffect && held >= 24 && total > budget * 0.75 && Math.random() * budget * 0.25 < total - budget * 0.75)
     )
       return;
     const cr = Math.cos(f.rot),
@@ -443,6 +450,34 @@ class System {
       p.vy = vy;
       p.vz = vz;
     } else {
+      const ro = f.roll || 0,
+        pi = f.pitch || 0;
+      if (ro || pi) {
+        const co = Math.cos(ro),
+          so = Math.sin(ro),
+          cq = Math.cos(pi),
+          sq = Math.sin(pi),
+          tilt = (x, y, z, o) => {
+            const ax = x * co + z * so,
+              az = z * co - x * so;
+            o[0] = ax;
+            o[1] = y * cq + az * sq;
+            o[2] = az * cq - y * sq;
+            return o;
+          };
+        tilt(lx, ly, lz, _t);
+        lx = _t[0];
+        ly = _t[1];
+        lz = _t[2];
+        tilt(vx, vy, vz, _t);
+        vx = _t[0];
+        vy = _t[1];
+        vz = _t[2];
+        tilt(rx, ry, rz, _t);
+        rx = _t[0];
+        ry = _t[1];
+        rz = _t[2];
+      }
       p.x = f.x + cr * lx - sr * ly;
       p.y = f.y + sr * lx + cr * ly;
       p.z = f.z + lz;
@@ -483,6 +518,7 @@ class System {
       iy = k * f.vy,
       iz = k * (f.vz || 0);
     const cap = energyCap(e, f.energy ?? 1);
+    const breeze = s.breeze && this.sim.breeze, drift = breeze?.[3] ? gust(f.x,f.y,breeze)*dt : 0;
     const W = e.wind && e.windDisturb && dt > 0 ? windNear(this.sim.wind, parts, f) : null;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
@@ -512,6 +548,7 @@ class System {
         }
       }
       if (p.world) {
+        if(drift){p.x+=breeze[0]*drift;p.y+=breeze[1]*drift;}
         p.x += (p.vx + p.rx + ix) * dt;
         p.y += (p.vy + p.ry + iy) * dt;
         p.z += (p.vz + p.rz + iz) * dt;
@@ -565,14 +602,18 @@ class System {
       sr = Math.sin(f.rot),
       sc = f.scale * this.scale;
     const co = Math.cos(f.roll || 0),
-      so = Math.sin(f.roll || 0);
+      so = Math.sin(f.roll || 0),
+      cq = Math.cos(f.pitch || 0),
+      sq = Math.sin(f.pitch || 0);
     const slot = this.slot;
     for (const s of this.emitters) {
       const e = s.e;
       if (!s.parts.length) continue;
       const batch = this.sim.batch(e);
       const T = e.tracks,
-        cell = 1 / e.grid;
+        // The sign labels forecast dust without separating it from the original alpha draw order.
+        // UV size is the magnitude. Ordinary smoke can use exactly the same atlas cell.
+        cell = (this.forecastDust && e.blend === 2 && !e.heat ? -1 : 1) / e.grid;
       const cap = energyCap(e, this.f.energy ?? 1);
       const wx = e.weather,
         h = e.pos.cube,
@@ -602,9 +643,11 @@ class System {
           if (slot >= 0) at = slot;
           else {
             const lx = p.x * co + p.z * so,
-              lz = p.z * co - p.x * so;
-            x = f.x + cr * lx - sr * p.y;
-            y = f.y + sr * lx + cr * p.y;
+              rz = p.z * co - p.x * so,
+              ly = p.y * cq + rz * sq,
+              lz = rz * cq - p.y * sq;
+            x = f.x + cr * lx - sr * ly;
+            y = f.y + sr * lx + cr * ly;
             z = f.z + lz;
           }
         }
@@ -623,7 +666,8 @@ class System {
           ((idx / e.grid) | 0) % e.grid,
           cell,
           p.flip ? -p.angle : p.angle,
-          at
+          // -2 is still world space; retain the emitter class even when smoke and sparks share an atlas/batch.
+          p.world && s.puff && !fadeRGB && !e.heat && !e.noDepth ? -2 : at
         );
         if (stretch && added) {
           let vx = p.vx + p.rx,
@@ -640,7 +684,7 @@ class System {
   }
 }
 
-export const FRAME = 23;
+export const FRAME = 24;
 export function emitterPoolSize(e) {
   const L = e.weather ? 1 : e.lifetime,
     rate = e.burst ? e.perBurst / Math.max(1e-6, e.burstDelay) : e.perSecond,
@@ -650,6 +694,10 @@ export function emitterPoolSize(e) {
 export const energyCap = (e, energy) =>
   e.weather && energy < 1 ? Math.ceil(Math.max(0, Math.min(1, energy)) * emitterPoolSize(e)) : Infinity;
 export const PARTICLE_CAP = { def: 30000, min: 30000, max: 50000, step: 1000 };
+// Emitters that keep running (engines, beams, ambient smoke) stop at this share of the particle budget, so a full
+// budget still leaves room for short effects such as explosions, impacts and muzzle flashes.
+const SUSTAINED_SHARE = 0.85;
+const SHORT_SYSTEM_SECONDS = 5;
 
 export class ParticleSim {
   constructor() {
@@ -680,7 +728,7 @@ export class ParticleSim {
   create(id, key, f, opts) {
     const def = this.defs.get(key);
     if (!def) return;
-    this.systems.set(id, new System(this, def, f, opts));
+    this.systems.set(id, new System(this, def, f, opts, key));
   }
 
   step(dt, frames) {
@@ -716,6 +764,7 @@ export class ParticleSim {
       s.density = frames[i + 10];
       s.near = frames[i + 21] !== 0;
       f.energy = frames[i + 22];
+      f.pitch = frames[i + 23];
       if (frames[i + 11] !== 1) s.emitting = false;
     }
     for (const b of this.batches.values()) b.count = 0;

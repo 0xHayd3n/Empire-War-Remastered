@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { viewOptions as prefs } from './viewpreferences.js';
 import { db } from '../gamedata.js';
 import { loadALO } from '../alo.js';
 import { loadALA, animName, AnimState } from '../ala.js';
@@ -160,6 +161,7 @@ export class GalacticRadar {
       return;
     }
     this.root.hidden = false;
+    this.root.dataset.component=name;
     this.host = host;
     this.mesh = mesh;
     this.size = c
@@ -204,10 +206,48 @@ export class GalacticRadar {
     this.refresh();
   }
 
+  // Called every frame: blips are rebuilt every 0.1 s or when the selection changes, flashes animate every frame.
+  tick(dt) {
+    if ((this.refreshIn = (this.refreshIn || 0) - dt) <= 0 || this.game.selected !== this.shownSelected) {
+      this.refreshIn = 0.1;
+      this.refresh();
+    } else if (this.flashStates.size || this.flashLive) this.refreshFlashes();
+  }
+
+  refreshFlashes() {
+    if (!this.host) return;
+    const scale = this.comps.get('G_RADAR_BLIP')?.num('Scale', 1) ?? 1;
+    this.flashLive = 0;
+    for (const row of this.blips) this.paintFlash(row, scale);
+  }
+
+  paintFlash(row, scale) {
+    const flash = this.flashStates.get(row.p.index),
+      flashHidden = !flash || flash.timer === 0;
+    if (row.flash.hidden !== flashHidden) row.flash.hidden = flashHidden;
+    if (!flash) return;
+    this.flashLive++;
+    const name = token(this.comps.get('G_RADAR_BLIP'), 'Flash_Texture_Name');
+    if (row.flashName !== name || row.flashScale !== scale) {
+      const rect = iconCanvasRect(name);
+      row.flashName = name;
+      row.flashScale = scale;
+      row.flash.style.backgroundImage = `url("${iconUrl(name)}")`;
+      row.flash.style.width = (rect?.w || 0) * scale + 'px';
+      row.flash.style.height = (rect?.h || 0) * scale + 'px';
+    }
+    const filter = `brightness(${flash.color / 255})`;
+    if (row.flashFilter !== filter) row.flash.style.filter = row.flashFilter = filter;
+  }
+
   refresh() {
     if (!this.host) return;
     const c = this.comps.get('G_RADAR_BLIP'),
-      scale = c?.num('Scale', 1) ?? 1;
+      scale = c?.num('Scale', 1) ?? 1,
+      marks = new Set();
+    for (const m of this.game.tutorialFx?.markers.values() || []) marks.add(m.planet);
+    this.shownSelected = this.game.selected;
+    this.flashLive = 0;
     for (const row of this.blips) {
       const { p, el } = row,
         appearance = radarAppearance(this.game.galaxy, p, this.game),
@@ -224,12 +264,12 @@ export class GalacticRadar {
         this.colorKeys.set(appearance.color, { floats, key: floats.join(',') });
       }
       const color = this.colorKeys.get(appearance.color);
-      row.width = (rect?.w || 0) * scale;
-      row.height = (rect?.h || 0) * scale;
+      row.width = (rect?.w || 0) * scale * prefs.radarScale;
+      row.height = (rect?.h || 0) * scale * prefs.radarScale;
       row.known = appearance.known;
       const key = name + '|' + color.key,
         alpha = appearance.alpha,
-        state = key + '|' + alpha + '|' + selected;
+        state = key + '|' + alpha + '|' + selected + '|' + prefs.radarScale;
       if (row.key !== state) {
         row.key = state;
         if (!this.urls.has(key)) {
@@ -244,7 +284,7 @@ export class GalacticRadar {
         el.setAttribute('aria-disabled', String(!appearance.known));
         el.setAttribute('aria-pressed', String(selected));
       }
-      const marked = [...(this.game.tutorialFx?.markers.values() || [])].some(m => m.planet === p);
+      const marked = marks.has(p);
       if (marked && !row.marker) {
         const m = this.comps.get('RADAR_BLIP'),
           name = token(m, 'Icon_Texture_Name') || 'i_radar_focus.tga',
@@ -254,17 +294,7 @@ export class GalacticRadar {
         el.appendChild(row.marker);
       }
       if (row.marker) row.marker.hidden = !marked;
-      const flash = this.flashStates.get(p.index),
-        flashHidden = !flash || flash.timer === 0;
-      if (row.flash.hidden !== flashHidden) row.flash.hidden = flashHidden;
-      if (flash) {
-        const name = token(c, 'Flash_Texture_Name'),
-          rect = iconCanvasRect(name);
-        row.flash.style.backgroundImage = `url("${iconUrl(name)}")`;
-        row.flash.style.width = (rect?.w || 0) * scale + 'px';
-        row.flash.style.height = (rect?.h || 0) * scale + 'px';
-        row.flash.style.filter = `brightness(${flash.color / 255})`;
-      }
+      this.paintFlash(row, scale);
     }
   }
 
@@ -277,7 +307,7 @@ export class GalacticRadar {
 
   local(clientX, clientY) {
     const r = this.root.getBoundingClientRect();
-    return { x: (clientX - r.left) / this.host.scale, y: (clientY - r.top) / this.host.scale };
+    return { x: (clientX - r.left) * this.mesh.rect.w / r.width, y: (clientY - r.top) * this.mesh.rect.h / r.height };
   }
 
   contains(clientX, clientY) {
@@ -290,8 +320,12 @@ export class GalacticRadar {
 
   pick(clientX, clientY) {
     const at = this.local(clientX, clientY);
-    for (const row of this.blips)
-      if (row.known && Math.abs(at.x - row.x) <= row.width / 2 && Math.abs(at.y - row.y) <= row.height / 2) return row.p.index;
+    for (const row of this.blips) {
+      if (!row.known) continue;
+      if (row.el.hasAttribute('data-geometry-edited')) {
+        const r=row.el.getBoundingClientRect(); if(clientX>=r.left && clientX<r.right && clientY>=r.top && clientY<r.bottom)return row.p.index;
+      } else if (Math.abs(at.x - row.x) <= row.width / 2 && Math.abs(at.y - row.y) <= row.height / 2) return row.p.index;
+    }
     return -1;
   }
 
@@ -333,7 +367,7 @@ export class GalacticRadar {
     }
     const r = this.mesh.rect,
       k = Math.max(1, Math.min(3, Math.ceil(this.host.scale * devicePixelRatio)));
-    const key = k + '|' + points.map(n => n.toFixed(1)).join(',');
+    const key = k + '|' + prefs.radarLine + '|' + points.map(n => n.toFixed(1)).join(',');
     if (key === this.outlineKey) return true;
     this.outlineKey = key;
     const cv = this.outline,
@@ -345,7 +379,7 @@ export class GalacticRadar {
     g.setTransform(k, 0, 0, k, 0, 0);
     g.clearRect(0, 0, r.w, r.h);
     g.strokeStyle = 'rgba(255,255,255,0.8)';
-    g.lineWidth = 1;
+    g.lineWidth = prefs.radarLine;
     g.beginPath();
     for (let i = 0; i < 8; i += 2) (i ? g.lineTo : g.moveTo).call(g, points[i], points[i + 1]);
     g.closePath();
@@ -364,9 +398,9 @@ export class GalacticRadar {
     }
     const v = this.game.view,
       away = !!(this.game.baseLayout?.open || this.game.battle);
-    const outline = !away && this.host && this.drawOutline();
+    const outline = prefs.radarView && !away && this.host && this.drawOutline();
     if (this.outline.hidden !== !outline) this.outline.hidden = !outline;
-    const hidden = !!(outline || v.zoom || v.dir || away);
+    const hidden = !prefs.radarView || !!(outline || v.zoom || v.dir || away);
     if (this.canvas.hidden !== hidden) this.canvas.hidden = hidden;
     if (this.canvas.hidden || !this.host) return;
     const size = this.comps

@@ -2,9 +2,19 @@ import { db, loadFileList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { iconAtlas, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
-import { openDialog } from './dialogs.js';
+import { openDialog, loadDialogs } from './dialogs.js';
 import { loadCampaignData } from './galaxy.js';
-import { campaignLimits, campaignDefaults, creditSteps, creditsAt, techRange } from './campaignsettings.js';
+import { campaignCapOptions } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
+import {
+  campaignLimits,
+  campaignDefaults,
+  creditSteps,
+  creditsAt,
+  techRange,
+  optionBoxes,
+  offersRandomEvents
+} from './campaignsettings.js';
 
 const key = s =>
   String(s || '')
@@ -44,14 +54,38 @@ export function campaignMenuVariant(campaigns, set, faction) {
   );
 }
 
+// Some mods send players into their galactic conquest from the tutorial list, through a menu campaign that supports
+// custom settings. That list has no Advanced button, so one is added on the row of Cancel and Start, or on a row of
+// its own when they leave no room. A dialog that has the button keeps it as it is.
+export function optionsButtonLayout(def) {
+  if (!def?.controls?.length || def.controls.some(c => c.id === 'IDC_SELECT_OPTIONS')) return {};
+  const find = id => def.controls.find(c => c.id === id),
+    cancel = find('IDC_CANCEL_BUTTON'),
+    play = find('IDC_PLAY_BUTTON');
+  if (!cancel || !play) return {};
+  const [a, b] = cancel.x < play.x ? [cancel, play] : [play, cancel],
+    gap = b.x - (a.x + a.w),
+    h = Math.max(a.h, b.h),
+    w = Math.min(Math.max(a.w, b.w), gap - 24),
+    button = { kind: 'PUSHBUTTON', text: 'TEXT_SELECT_OPTIONS', id: 'IDC_SELECT_OPTIONS', style: '', h };
+  if (Math.abs(a.y - b.y) <= 4 && w >= 100) return { extra: [{ ...button, x: Math.round(a.x + a.w + (gap - w) / 2), y: Math.min(a.y, b.y), w }] };
+  const bottom = Math.max(a.y + a.h, b.y + b.h);
+  return { size: { w: def.w, h: def.h + h + 12 }, extra: [{ ...button, x: a.x, y: bottom + 12, w: Math.max(a.w, b.w) }] };
+}
+
 export async function openCampaignMenu({ start, cancel = null, audio = null, tutorial = false, isTutorialComplete = () => false, signal }) {
   const data = await loadCampaignData();
   if (signal?.aborted) return false;
-  const dlg = await openDialog(tutorial ? 'IDD_SELECT_TUTORIAL_DIALOG' : 'IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG', {
+  const id = tutorial ? 'IDD_SELECT_TUTORIAL_DIALOG' : 'IDD_CUSTOM_CAMPAIGN_STAGING_DIALOG',
+    def = (await loadDialogs())?.dialogs.get(id),
+    ownButton = !!def?.controls.some(c => c.id === 'IDC_SELECT_OPTIONS');
+  if (signal?.aborted) return false;
+  const dlg = await openDialog(id, {
     modal: false,
     nativeImages: true,
     nativeLists: tutorial,
-    nativeFonts: true
+    nativeFonts: true,
+    ...optionsButtonLayout(def)
   });
   if (!dlg) return false;
   if (signal?.aborted) { dlg.close(); return false; }
@@ -88,13 +122,15 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
   };
   signal?.addEventListener('abort', close, { once: true });
   const variant = () => selection && (tutorial ? selection.campaign : campaignMenuVariant(data.campaigns, selection.key, faction));
+  // the original tutorials say Supports_Custom_Settings False and a mod's galactic conquest menu entry says True; a
+  // mod that put the button in its tutorial list itself offers it unless the campaign says False
+  const hasOptions = c => !!c && (!tutorial || c.bool('Supports_Custom_Settings', ownButton));
   const refresh = () => {
-    const c = variant(),
-      custom = !!c && campaignLimits(c).custom;
+    const c = variant();
     settings = c ? campaignDefaults(c, c.str('Starting_Active_Player')) : null;
     dlg.enable('IDC_PLAY_BUTTON', !!c);
-    dlg.show('IDC_SELECT_OPTIONS', !!selection && (!c || custom));
-    dlg.enable('IDC_SELECT_OPTIONS', custom);
+    dlg.show('IDC_SELECT_OPTIONS', !!selection && (!tutorial || hasOptions(c)));
+    dlg.enable('IDC_SELECT_OPTIONS', !!c);
   };
   const pick = row => {
     selection = row;
@@ -109,14 +145,22 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
     if (!c) return;
     rememberedFaction = faction;
     close();
+    const chosen = hasOptions(c) ? settings : null;
     start({
       mode: 'galactic',
+      menuFamily: tutorial ? 'tutorial' : 'conquest',
       campaign: c.name,
       faction: c.str('Starting_Active_Player'),
       difficulty,
       players: [],
       teamFactions: [],
-      ...(settings?.custom ? { campaignSettings: { ...settings } } : {})
+      ...(chosen?.custom ? { campaignSettings: { ...chosen } } : {}),
+      // Off unless selected, and never in a tutorial, which teaches ground battles.
+      options: {
+        ...(chosen ? campaignCapOptions(chosen) : {}),
+        groundAutoResolve: chosen?.groundAutoResolve === true,
+        ...(offersRandomEvents() ? { randomEvents: settings?.randomEvents !== false } : {})
+      }
     });
   };
   dlg.show('IDC_DIALOG_CLOSE_BUTTON', false);
@@ -141,16 +185,15 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
     dlg.setText('IDC_CAMPAIGN_DESCRIPTION', '');
     refresh();
   }
-  const image = dlg.ctl('IDC_IMAGE') && (await loadTextureCanvas('Galactic_Back.tga').catch(() => null));
+  await campaignBackdrop(dlg);
   if (closed) return false;
-  if (image) dlg.setImage('IDC_IMAGE', image.toDataURL());
   dlg.on('IDC_CANCEL_BUTTON', back);
   dlg.on('IDC_PLAY_BUTTON', play);
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     const c = variant();
-    if (!c || !settings || !campaignLimits(c).custom) return;
+    if (!c || !settings) return;
     const scratch = { ...settings };
-    if (await campaignOptionsDialog(scratch, c, c.str('Starting_Active_Player'))) settings = scratch;
+    if (await campaignOptionsDialog(scratch, c, c.str('Starting_Active_Player'), { battleLimits: !tutorial })) settings = scratch;
   });
   for (const id of ['IDC_CANCEL_BUTTON', 'IDC_PLAY_BUTTON']) {
     const ctl = dlg.ctl(id);
@@ -172,9 +215,29 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
   return true;
 }
 
-export async function campaignOptionsDialog(st, campaign, faction) {
-  const dlg = await openDialog('IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG', { modal: true, nativeImages: true, nativeFonts: true });
+export async function campaignOptionsDialog(st, campaign, faction, { battleLimits = true, ...dialogOptions } = {}) {
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { modal: true, nativeImages: true, nativeFonts: true, ...(battleLimits ? await campaignCapsLayout(id) : {}), ...dialogOptions });
   if (!dlg) return false;
+  const reset = bindCampaignSettings(dlg, st, campaign, faction);
+  return new Promise(done => {
+    const finish = accepted => {
+      removeEventListener('keydown', escape, true);
+      dlg.close();
+      done(accepted);
+    };
+    const escape = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); finish(false); }
+    };
+    addEventListener('keydown', escape, true);
+    dlg.on('IDC_BUTTON_ACCEPT', () => finish(true));
+    dlg.on('IDC_CANCEL_BUTTON', () => finish(false));
+    dlg.on('IDC_DEFAULTS_BUTTON', reset);
+  });
+}
+
+// Same settings and slot mapping for the authored modal and the inline Universal board.
+export function bindCampaignSettings(dlg, st, campaign, faction) {
   const limits = campaignLimits(campaign),
     { lo, hi, adj } = techRange(limits, faction),
     steps = Math.max(1, hi - lo + 1),
@@ -239,25 +302,15 @@ export async function campaignOptionsDialog(st, campaign, faction) {
         mark();
       }
     );
-    dlg.check('IDC_ALLOW_RANDOM_EVENTS', false, () => {});
+    // not a custom setting: the caps leave credits and tech at the campaign's own values
+    bindCampaignCaps(dlg, st);
+    optionBoxes(dlg, st, 'Auto-resolve all ground battles');
   };
-  dlg.show('IDC_ALLOW_RANDOM_EVENTS', false);
-  dlg.enable('IDC_ALLOW_RANDOM_EVENTS', false);
+  if (!limits.custom)
+    for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER', 'IDC_ALLOW_AUTORESOLVE_COMBO'])
+      dlg.enable(id, false);
   show();
-  return new Promise(done => {
-    dlg.on('IDC_BUTTON_ACCEPT', () => {
-      dlg.close();
-      done(true);
-    });
-    dlg.on('IDC_CANCEL_BUTTON', () => {
-      dlg.close();
-      done(false);
-    });
-    dlg.on('IDC_DEFAULTS_BUTTON', () => {
-      Object.assign(st, campaignDefaults(campaign, faction));
-      show();
-    });
-  });
+  return () => { Object.assign(st, campaignDefaults(campaign, faction), { landPopCap: 0, spacePopCap: 0 }); show(); };
 }
 
 let blipTexture = null;
@@ -290,15 +343,21 @@ function neutralColor() {
   return [c[0] ?? 100, c[1] ?? 100, c[2] ?? 100];
 }
 
-async function drawCampaignPreview(dlg, campaign) {
-  const host = dlg.ctl('IDC_IMAGE');
+export async function campaignBackdrop(dlg) {
+  const image = dlg.ctl('IDC_IMAGE') && (await loadTextureCanvas('Galactic_Back.tga').catch(() => null));
+  if (image && dlg.veil.isConnected) dlg.setImage('IDC_IMAGE', image.toDataURL());
+}
+
+export async function drawCampaignPreview(dlg, campaign) {
+  const ctl = dlg.ctl('IDC_IMAGE'), host = ctl?._image || ctl;
   if (!host || typeof document === 'undefined') return;
+  const request = (host._previewRequest = Symbol());
   host.querySelector(':scope > .campaign-preview')?.remove();
   if (!campaign) return;
   const name = await previewBlipTexture(),
     rect = iconCanvasRect(name),
     atlas = iconAtlas();
-  if (!rect || !atlas) return;
+  if (!rect || !atlas || host._previewRequest !== request || !host.isConnected) return;
   const blip = document.createElement('canvas');
   blip.width = rect.w;
   blip.height = rect.h;

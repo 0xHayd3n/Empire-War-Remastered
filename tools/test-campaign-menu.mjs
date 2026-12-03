@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
+import { readLibrary } from './workshop-library.mjs';
 
 const mod = process.argv.indexOf('--mod');
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
+const game = process.env.SWR_GAME || readLibrary(undefined, null).game || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
+const archive = openGame(game, mod < 0 ? [] : [process.argv[mod + 1]]);
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('api/find?q=')) {
@@ -133,10 +135,12 @@ const openDialog = async (id, options) => {
   });
 };
 const settingsModule = await import('../public/js/game/campaignsettings.js');
-globalThis.__campaignMenuTest = { db, loadCampaignData, openDialog, loadTextureCanvas: async () => null, loadFileList: async () => [], fetchText: async () => '', iconAtlas: () => null, iconCanvasRect: () => null, ...settingsModule };
+const { campaignCapOptions } = await import('../public/js/game/campaigncaps.js');
+const { campaignCapsLayout, bindCampaignCaps } = await import('../public/js/game/campaigncapsdialog.js');
+globalThis.__campaignMenuTest = { db, loadCampaignData, openDialog, loadDialogs: async () => null, loadTextureCanvas: async () => null, loadFileList: async () => [], fetchText: async () => '', iconAtlas: () => null, iconCanvasRect: () => null, campaignCapOptions, campaignCapsLayout, bindCampaignCaps, ...settingsModule };
 const source = (await readFile(new URL('../public/js/game/campaignmenu.js', import.meta.url), 'utf8'))
-  .replace(/^import\s+[^\n]+;\r?\n/gm, '')
-  .replace(/^/, 'const { db, loadFileList, fetchText, iconAtlas, iconCanvasRect, loadCampaignData, openDialog, loadTextureCanvas, campaignLimits, campaignDefaults, creditSteps, creditsAt, techRange } = globalThis.__campaignMenuTest;\n');
+  .replace(/^import\s+[^;]+;\r?\n/gm, '')
+  .replace(/^/, `const { ${Object.keys(globalThis.__campaignMenuTest).join(', ')} } = globalThis.__campaignMenuTest;\n`);
 const { openCampaignMenu } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 let result,
   cancelled = 0;
@@ -164,11 +168,14 @@ assert(
 dialog.callbacks.get('IDC_PLAY_BUTTON')();
 assert.deepEqual(result, {
   mode: 'galactic',
+  menuFamily: 'tutorial',
   campaign: tutorial[0].campaign.name,
   faction: tutorial[0].campaign.str('Starting_Active_Player'),
   difficulty: 'medium',
   players: [],
-  teamFactions: []
+  teamFactions: [],
+  // a tutorial plays its ground battles
+  options: { groundAutoResolve: false }
 });
 assert(dialog.closed);
 assert.equal(listeners.size, 0);
@@ -194,11 +201,14 @@ dialog.callbacks.get('IDC_PLAY_BUTTON')();
 const picked = campaignMenuVariant(data.campaigns, playable.key, faction.name);
 assert.deepEqual(result, {
   mode: 'galactic',
+  menuFamily: 'conquest',
   campaign: picked.name,
   faction: picked.str('Starting_Active_Player'),
   difficulty: 'hard',
   players: [],
-  teamFactions: []
+  teamFactions: [],
+  // a new galactic game prompts for its ground battles (the lobby option is off by default)
+  options: { groundAutoResolve: false }
 });
 await openCampaignMenu({
   tutorial: true,

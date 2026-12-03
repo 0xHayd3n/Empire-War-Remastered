@@ -1,5 +1,6 @@
 import { openOverlay, openStep } from './mods.js';
 import { languageId } from './language.js';
+import { matchTexture, showcaseBytes } from './texture-showcase/store.js';
 import { expansion } from './edition.js';
 import { isLua50Chunk, lua50ToSource } from './lua50.js';
 
@@ -24,6 +25,8 @@ const base = () => globalThis.SWR_BASE || '';
 
 const GAME = expansion() ? '' : 'game=eaw';
 function url(path, language) {
+  const scoped=/^Data\/Art\/(Models|Textures)\/UXA(stock|\d+)_(stock|[0-9a-f]{64})__(.+)$/i.exec(path);
+  if(scoped)return base()+'api/universal/art/'+scoped[2].toLowerCase()+'/'+scoped[3].toLowerCase()+'/asset/Data/Art/'+scoped[1]+'/'+encodeURIComponent(scoped[4]);
   const q = [language === undefined ? '' : 'language=' + language, GAME].filter(Boolean).join('&');
   return base() + 'asset/' + String(path).replace(/[\\/]+/g, '/').split('/').map(encodeURIComponent).join('/') + (q ? '?' + q : '');
 }
@@ -96,6 +99,8 @@ export function fetchBinary(path, { language, keep = true } = {}) {
   if (!p) {
     const own = () => fetchOff(url(path, language));
     p = overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
+    const recipe = matchTexture(path);
+    if (recipe) p = p.then(bytes => showcaseBytes(recipe, bytes));
     cache.set(key, p);
     open.add(path);
     p.finally(() => open.delete(path)).catch(() => {});
@@ -112,6 +117,7 @@ export function fetchBinary(path, { language, keep = true } = {}) {
 }
 
 export async function fetchHead(path, bytes) {
+  if (matchTexture(path)) return (await fetchBinary(path, { keep: false }))?.slice(0, bytes) ?? null;
   const o = await overlay;
   const mine = o ? await o.read(keyOf(path), undefined, bytes) : undefined;
   if (mine !== undefined) return mine ? mine.slice(0, bytes) : null;
@@ -121,23 +127,36 @@ export async function fetchHead(path, bytes) {
   return b.byteLength > bytes ? b.slice(0, bytes) : b;
 }
 
+const totalOf = response => {
+  const match = /\/(\d+)\s*$/.exec(response.headers.get('Content-Range') || '');
+  return match ? +match[1] : null;
+};
+
 export async function fetchPart(path, from, length) {
+  if (matchTexture(path)) {
+    const bytes = await fetchBinary(path, { keep: false });
+    return bytes ? { bytes: bytes.slice(from, from + length), total: bytes.byteLength } : null;
+  }
   const local = await overlay;
   if (local) {
     const mine = local.readPart
       ? await local.readPart(keyOf(path), from, length)
       : await local.read(keyOf(path), undefined, from + length).then(bytes => (bytes ? bytes.slice(from) : bytes));
-    if (mine !== undefined) return mine;
+    if (mine !== undefined) return mine && { bytes: mine, total: null };
   }
   const response = await fetch(url(path), { headers: { Range: `bytes=${from}-${from + length - 1}` } }).catch(() => null);
-  if (response && response.status === 416) return new ArrayBuffer(0);
+  if (response && response.status === 416) return { bytes: new ArrayBuffer(0), total: totalOf(response) };
   if (!response || !there(response)) return null;
   const bytes = await response.arrayBuffer();
-  return response.status === 206 ? bytes : bytes.slice(from, from + length);
+  if (response.status === 206) return { bytes, total: totalOf(response) };
+  return { bytes: bytes.slice(from, from + length), total: bytes.byteLength };
 }
 
+// XML is parsed once into a tree, so its bytes are not kept after the read (a large mod has hundreds of megabytes).
 export async function fetchText(path) {
-  const buf = await fetchBinary(path);
+  return decodeFileText(path, await fetchBinary(path, { keep: !/\.xml$/i.test(path) }));
+}
+export function decodeFileText(path, buf) {
   if (!buf) return null;
   if (/\.lua$/i.test(path) && isLua50Chunk(buf)) return lua50ToSource(buf);
   return new TextDecoder('windows-1252').decode(buf);
@@ -152,6 +171,12 @@ export async function mediaUrl(path) {
 export const loadedMods = () => overlay.then(o => (o ? o.names : []));
 export function fetchGameFile(path) {
   return overlay.then(o => (o ? o.readGame(keyOf(path)) : undefined)).then(b => (b !== undefined ? b : fetchOff(url(path))));
+}
+// The original game's copy of a file, without any mod's (undefined or null when the game has none).
+export function fetchBaseFile(path) {
+  return overlay
+    .then(o => (o ? o.readGame(keyOf(path)) : undefined))
+    .then(b => (b !== undefined ? b : fetchOff(url(path).replace(/(\?|$)/, m => (m ? '?base&' : '?base')))));
 }
 export async function modInfo(path) {
   const o = await overlay,

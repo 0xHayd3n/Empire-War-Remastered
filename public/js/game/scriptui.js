@@ -1,3 +1,4 @@
+import { markPortrait } from './portraitbadge.js';
 import { db } from '../gamedata.js';
 import { loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
 import { drawMesh, uiMeshClipPath, uiBoneTransforms } from './hud.js';
@@ -16,6 +17,7 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
+const VIEW_KEYS = /^B_FILTERS\d$/;
 function boneButton(matrix, bone, component) {
   const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
     scale = component.num('Scale', 1),
@@ -74,6 +76,7 @@ export class ScriptUI {
       );
       el.addEventListener('click', () => {
         if (!this.forcedNativeDepth && !el.disabled && !el.classList.contains('dis')) {
+          if (game.paused && String(name).toUpperCase() !== 'B_PLAY_PAUSE') game.scriptClickAt = performance.now();
           if (game.net) game.order({ c: 'ui', name, native: true });
           else game.story?.clickGUI(name);
         }
@@ -126,8 +129,12 @@ export class ScriptUI {
     if (visible && /^Shell$/i.test(c?.val('Type') || '') && c.val('Model_Name') && !this.shells.has(s.name)) this.loadShell(s.name);
     this.apply(s.name);
   }
+  scriptDisabled(name) {
+    return this.states.get(String(name).toUpperCase())?.enabled === false;
+  }
   enable(name, enabled) {
     const s = this.state(name);
+    if (s.enabled === !!enabled) return;
     s.enabled = !!enabled;
     if (yes(this.comps.get(s.name)?.val('Disable_Darken'))) {
       const v = enabled ? 1 : 128 / 255;
@@ -151,7 +158,11 @@ export class ScriptUI {
     this.resize();
   }
   icon(name, icon, ...tint) {
+    this.setIcon(name, icon, tint, null);
+  }
+  setIcon(name, icon, tint, type) {
     const s = this.state(name);
+    s.portraitType = type;
     s.icon = icon;
     s.tint = tint.length ? tint : [1, 1, 1, 1];
     this.apply(name);
@@ -192,6 +203,7 @@ export class ScriptUI {
           const art = document.createElement('div');
           art.className = 'script-art';
           art.dataset.bone = mesh.bone;
+          art.dataset.component = key;
           Object.assign(art.style, {
             left: r.x + 'px',
             top: -r.y - r.h + 'px',
@@ -293,14 +305,26 @@ export class ScriptUI {
     };
     this.apply(name);
     this.sizeText(rec);
+    if (shell === this.main && !mesh.noCollision && name !== 'RADAR_GALACTIC') this.game.ui.commandDeck?.register(b, name);
     return rec;
+  }
+
+  // A click another player made, being carried out here in lockstep (or a script press it set off): its game effects run
+  // on every machine, but what it shows (a pressed tab, a menu opening) belongs to that player's screen.
+  elsewhere() {
+    const g = this.game,
+      pid = g.uiPid;
+    return !!g.net && pid !== undefined && pid !== g.localPid;
   }
 
   click(name, forced = false, net = false) {
     const key = String(name).toUpperCase(),
       c = this.comps.get(key),
       s = this.state(key);
-    if (!c || (!forced && (!s.visible || !s.enabled))) return false;
+    // shown or hidden is each player's own view; whether the button works (enabled) is shared, so a click arriving from
+    // another player is checked against that alone and runs the same everywhere
+    if (!c || (!forced && ((!net && !s.visible) || !s.enabled))) return false;
+    if (!forced && !net && this.game.paused && key !== 'B_PLAY_PAUSE') this.game.scriptClickAt = performance.now();
     const own = !forced && !net && this.handlers?.get(key);
     if (own) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
@@ -318,11 +342,33 @@ export class ScriptUI {
     ) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
       this.game.order({ c: 'ui', name: key });
+      // The click takes effect a few turns later on every machine; light the button now so it reads as pressed.
+      if (!yes(c.val('Tab'))) {
+        s.selected = true;
+        clearTimeout(s.release);
+        s.release = setTimeout(() => {
+          s.selected = false;
+          this.apply(key);
+        }, 200);
+        this.apply(key);
+      }
+      return true;
+    }
+    // A player on another side clicked (or a script pressed a button for them): the story hears a click on every machine,
+    // but this screen's buttons stay as its own player left them.
+    // A forced press (FORCE_CLICK_GUI) never reaches the story's STORY_CLICK_GUI events, here or anywhere: menu scripts
+    // press their own reset buttons from inside the click handlers those events run (Thrawn's Revenge Reset_Era), and
+    // hearing the press would run the handler a second time and undo what it had just set.
+    if ((net || forced) && this.game.uiPid !== undefined && this.game.sameSide?.(this.game.uiPid) === false) {
+      if (!forced) this.game.story?.clickGUI(key);
       return true;
     }
     const group = c.val('Group'),
-      tab = yes(c.val('Tab'));
-    if (tab) s.selected = !(s.selected && yes(c.val('Toggle')));
+      tab = yes(c.val('Tab')),
+      theirs = this.elsewhere();
+    if (theirs) {
+      // nothing on this screen changes; the click's effects on the game follow below
+    } else if (tab) s.selected = !(s.selected && yes(c.val('Toggle')));
     else {
       s.selected = true;
       clearTimeout(s.release);
@@ -331,7 +377,7 @@ export class ScriptUI {
         this.apply(key);
       }, 200);
     }
-    if (tab && s.selected && group)
+    if (!theirs && tab && s.selected && group)
       for (const [n, t] of this.states) {
         const other = this.comps.get(n);
         if (n === key || !t.selected || other?.val('Group') !== group || !yes(other.val('Tab'))) continue;
@@ -341,19 +387,34 @@ export class ScriptUI {
       }
     this.apply(key);
     const native = forced && this.nativeControls.get(key);
-    if (native) {
+    // A script pressing a view-only button (the galaxy map's display filters) for a player's click presses it on that
+    // player's screen only; the other players keep their own filters.
+    const clicker = this.game.uiPid;
+    if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
+    const pressNative = () => {
       this.forcedNativeDepth++;
+      const silent = this.game.scriptClickSilent;
+      if (this.game.paused) this.game.scriptClickSilent = true;
       try {
         native.click();
       } finally {
         this.forcedNativeDepth--;
+        this.game.scriptClickSilent = silent;
       }
+    };
+    // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: the galaxy stays
+    // paused while the script gets a short trial, and the press is carried out for real if the script does not take it
+    // back (GalacticGame.scriptPauseToggle).
+    if (native && forced && key === 'B_PLAY_PAUSE' && this.game.scriptPauseToggle?.(pressNative)) return true;
+    if (native) {
+      pressNative();
       return true;
     }
     if (!forced && !net) this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
     if (!forced && !net && key === 'B_OPTION_G') this.game.toggleMenu();
     if (key === 'B_FAST_FORWARD' && !net) this.game.setFastForward?.(tab ? s.selected : !this.game.fastForward);
-    this.game.pendingBattle?.click(key);
+    // a vote button casts the clicking player's own vote, from that player's machine
+    if (!theirs) this.game.pendingBattle?.click(key);
     if (key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) this.game.setUserPaused(false);
     if (key === 'B_DROID_HELP' && !net) this.game.galacticLog?.toggle();
     if ((key === 'HACK_CLOSE' || key === 'HACK_HACK') && !this.game.hackPanel?.open) this.visibility('hack_shell', false);
@@ -362,24 +423,34 @@ export class ScriptUI {
       if (this.game.storyDialog?.opened) this.game.storyDialog.close();
       else this.game.storyDialog?.showSummary();
     }
-    this.game.story?.clickGUI(key);
+    if (!forced) this.game.story?.clickGUI(key);
     return true;
   }
 
   pick(clientX, clientY) {
     const scale = this.game.overlayScale(),
       modal = this.modal;
+    const deck = this.game.ui?.commandDeck, target = deck?.panel && document.elementFromPoint(clientX, clientY);
     let best = null,
       depth = -Infinity;
     for (const rec of this.controls.values()) {
       const { shell, mesh, name } = rec,
         s = this.state(name);
       if (!s.visible || !s.enabled || mesh.noCollision || shell.root.hidden || (modal && !shell.dialog)) continue;
+      if (deck?.panel && (rec.b.hasAttribute('data-deck-action') ||
+        (shell === this.main && name === 'RADAR_GALACTIC' && deck.layout.radar === 'opposite'))) {
+        // Reflowed main-shell commands use their actual hit box, not the old ALO triangle.
+        if (rec.b.contains(target)) return rec;
+        continue;
+      }
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const x = (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];
-      const y = (shell.centered ? (parseFloat(shell.root.style.top) - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
+      const edited = rec.b.closest('[data-geometry-edited], [data-hud-placed]');
+      const box=edited && rec.b.getBoundingClientRect();
+      if(box && (!box.width || !box.height))continue;
+      const x = box ? mesh.rect.x+(clientX-box.left)/box.width*mesh.rect.w : (shell.centered ? (clientX - parseFloat(shell.root.style.left)) / scale : clientX / scale) - moved[0];
+      const y = box ? mesh.rect.y+(1-(clientY-box.top)/box.height)*mesh.rect.h : (shell.centered ? (parseFloat(shell.root.style.top) - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
       for (let i = 0; i < mesh.indices.length; i += 3) {
         const a = mesh.verts[mesh.indices[i]],
           b = mesh.verts[mesh.indices[i + 1]],
@@ -464,7 +535,8 @@ export class ScriptUI {
       for (const el of this.game.ui.root.querySelectorAll('[data-control]'))
         if (el.dataset.control.toUpperCase() === key) {
           el.hidden = !s.visible;
-          el.classList.toggle('dis', !s.enabled);
+          // A script lock adds to the command bar's own disabled state (a full queue, too few credits), never clears it.
+          el.classList.toggle('dis', !s.enabled || !!el._barDisabled);
           if ('disabled' in el) el.disabled = !s.enabled;
         }
       return;
@@ -488,7 +560,7 @@ export class ScriptUI {
           : rec.hover
             ? token(c, 'Mouse_Over_Texture_Name')
             : '';
-    const artKey = [normal, overlay, token(c, 'Blank_Texture_Name'), scale, s.enabled, s.tint.join(','), s.layerTint?.join(',')].join('|');
+    const artKey = [normal, overlay, token(c, 'Blank_Texture_Name'), scale, s.enabled, s.tint.join(','), s.layerTint?.join(','), s.portraitType?.name].join('|');
     if (rec.artKey === artKey) return;
     rec.artKey = artKey;
     art.replaceChildren();
@@ -512,6 +584,9 @@ export class ScriptUI {
       const i = document.createElement('span');
       i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(picture)} center / 100% 100% no-repeat`;
       i.style.opacity = String(tint[3] ?? 1);
+      // Let the shared deck reuse this resolved mod icon, including a swapped state.
+      if (kind === 'icon' || (kind === 'overlay' && replaced)) i.dataset.deckGlyph = '';
+      if (kind === 'icon' && s.portraitType) markPortrait(i, s.portraitType);
       if (additive) i.style.mixBlendMode = 'plus-lighter';
       art.appendChild(i);
     }

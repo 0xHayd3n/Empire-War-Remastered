@@ -1,12 +1,13 @@
 import { db } from '../gamedata.js';
 import { carriedCompany, canLand, planetAllowsCompany, landedOnSurface } from './invasion.js';
 import { intelligence } from './galacticfog.js';
+import { surfaceReachable } from './galacticpolitics.js';
+import { isMarkerRole } from './markerrole.js';
 
-const normalized = s => s.toUpperCase().replace(/[_\s]+/g, ' ');
 const compatible = (m, t) => m.type.list('Marker_For_Specific_Object_Type').some(n => n.toUpperCase() === t.name.toUpperCase());
 
 export function layoutMarkerGroups(markers) {
-  const pool = name => markers.filter(m => normalized(m.type.name) === name);
+  const pool = name => markers.filter(m => !m.type.list('Marker_For_Specific_Object_Type').length && isMarkerRole(m.type, name));
   const inside = pool('IN BASE SPECIAL STRUCTURE POSITION');
   if (inside.length) {
     const cx = inside.reduce((n, m) => n + m.x, 0) / inside.length,
@@ -25,7 +26,7 @@ export function layoutMarkerGroups(markers) {
 }
 
 export const canViewBaseLayout = (g, p, viewer) =>
-  !!p && !p.destroyed && p.type.bool('Planet_Surface_Accessible', true) && (p.owner === viewer || !!intelligence(g, p)?.groundContents);
+  !!p && surfaceReachable(p) && (p.owner === viewer || !!intelligence(g, p)?.groundContents);
 
 export function assignBaseLayout(p, markers, persist = false) {
   const groups = layoutMarkerGroups(markers);
@@ -152,7 +153,7 @@ export function landLayoutCompany(g, p, owner, entry, target) {
     entry.fleet.owner !== owner ||
     !g.fleets.includes(entry.fleet) ||
     !target ||
-    normalized(target.marker.type.name) !== 'DEFENDING FORCES POSITION' ||
+    !isMarkerRole(target.marker.type, 'DEFENDING FORCES POSITION') ||
     !canLand(g, entry.fleet, p.index) ||
     !entry.fleet.units.includes(entry.unit) ||
     !planetAllowsCompany(p, entry.type)

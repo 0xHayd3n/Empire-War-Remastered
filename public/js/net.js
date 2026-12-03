@@ -4,11 +4,40 @@ const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com
 const DIRECT_TIMEOUT = 8000;
 const PING_EVERY = 25000;
 const PART = 20000,
+  MAX_PARTS = 4000,
+  MAX_OPEN_PARTS = 4,
   FAST_MAX = 15000;
+// a gated host hears only 'hello' from a peer it has not admitted, and drops it if it isn't admitted in time
+const ADMIT_WAIT = 120000,
+  PASSWORD_TRIES = 5;
+
+const LOCAL = /^(localhost|127\.0\.0\.1)$/;
+let linkLobby;
+// a ?lobby= link picks the lobby server: on a local page that's development, anywhere else the player is
+// asked once, since that server sees their name and password and can feed them any game
+export function lobbyFromLink() {
+  if (linkLobby !== undefined) return linkLobby;
+  linkLobby = null;
+  const q = new URLSearchParams(location.search).get('lobby');
+  let u = null;
+  try {
+    u = q && new URL(q);
+  } catch {}
+  if (!u || !/^https?:$/.test(u.protocol)) return null;
+  const url = u.href.replace(/\/$/, '');
+  if (url === LOBBY || LOCAL.test(location.hostname) || LOCAL.test(u.hostname)) return (linkLobby = url);
+  let ok = false;
+  try {
+    ok = confirm(
+      `This link uses another lobby server:\n\n${u.host}\n\nIt will see your player name and any game password you type. Use it?`
+    );
+  } catch {}
+  return (linkLobby = ok ? url : null);
+}
 
 export function lobbyUrl() {
-  const q = new URLSearchParams(location.search).get('lobby');
-  if (q) return q.replace(/\/$/, '');
+  const q = lobbyFromLink();
+  if (q) return q;
   try {
     const s = localStorage.getItem('swr.lobby');
     if (s) return s.replace(/\/$/, '');
@@ -17,8 +46,8 @@ export function lobbyUrl() {
   return LOBBY;
 }
 
-export async function listGames() {
-  const r = await fetch(lobbyUrl() + '/lobbies', { cache: 'no-store' });
+export async function listGames(signal, relay = lobbyUrl()) {
+  const r = await fetch(relay + '/lobbies', { cache: 'no-store', signal });
   if (!r.ok) throw new Error('lobby service: ' + r.status);
   return r.json();
 }
@@ -48,6 +77,14 @@ export function ticker(ms, fn) {
     };
   }
 }
+
+const parse = text => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 class Emitter {
   constructor() {
@@ -83,8 +120,9 @@ class Link {
     };
     this.pc.onconnectionstatechange = () => {
       const st = this.pc.connectionState;
-      if (st === 'failed' && this.mode === 'connecting') this.useRelay();
-      else if ((st === 'failed' || st === 'closed') && this.mode === 'direct') this.session.lost(this.peer);
+      // A direct link that fails, or that the peer tears down, keeps the session on
+      // the relay: only a closed link drops the peer.
+      if (st === 'failed' || st === 'closed') this.useRelay();
     };
     if (initiator) {
       this.attach(this.pc.createDataChannel('game', { ordered: true }));
@@ -125,15 +163,24 @@ class Link {
     dc.onopen = () => {
       if (this.mode !== 'relay') this.ready('direct');
     };
-    dc.onmessage = e => this.session.receive(this.peer, JSON.parse(e.data));
+    dc.onmessage = e => {
+      const m = parse(e.data);
+      if (m !== undefined) this.session.receive(this.peer, m);
+    };
     dc.onclose = () => {
-      if (this.mode === 'direct') this.session.lost(this.peer);
+      // The channel dying is not the player leaving: a failure can be one-sided, and
+      // dropping the peer here strands the other side, which may still hold a working
+      // socket. Fall back to the relay and let the lobby report a real departure.
+      this.useRelay();
     };
   }
 
   attachFast(dc) {
     this.fast = dc;
-    dc.onmessage = e => this.session.receive(this.peer, JSON.parse(e.data));
+    dc.onmessage = e => {
+      const m = parse(e.data);
+      if (m !== undefined) this.session.receive(this.peer, m);
+    };
   }
 
   sendFast(msg) {
@@ -142,8 +189,12 @@ class Link {
     else this.send(msg);
   }
 
+  // Fall back to the lobby relay. This is also the recovery path for a direct link
+  // that dies mid-game, so it accepts a live direct link, not just a pending one.
   useRelay() {
-    if (this.mode !== 'connecting') return;
+    if (this.mode !== 'connecting' && this.mode !== 'direct') return;
+    if (this.session.roomless) return this.session.lost(this.peer);
+    this.mode = 'connecting';
     this.session.out({ t: 'to', to: this.peer, d: { relay: true } });
     this.ready('relay');
   }
@@ -193,11 +244,13 @@ class Link {
 
   close() {
     clearTimeout(this.timer);
+    // before the channel and peer connection report back: a session that is closing
+    // must not read those events as a link that needs the relay
+    this.mode = 'closed';
     try {
       this.dc?.close();
       this.pc.close();
     } catch {}
-    this.mode = 'closed';
   }
   direct() {
     return this.mode === 'direct' && this.dc?.readyState === 'open' && this.pc.connectionState === 'connected';
@@ -212,22 +265,30 @@ export class NetSession extends Emitter {
     this.host = false;
     this.parts = 0;
     this.pieces = new Map();
+    this.admitted = new Set();
+    this.waits = new Map();
+    this.tries = new Map();
   }
 
-  connect(gameId, { host, name }) {
+  connect(gameId, { host, name, relay, gated = false, resume = null }) {
     this.host = !!host;
+    this.gated = this.host && !!gated;
     this.gameId = gameId;
+    this.relay = relay || lobbyUrl();
     this.name = name || 'Player';
     this.outbox = [];
-    this.onHide = () => this.close();
+    this.resume = resume;
+    this.onHide = () => this.close({ preserve: !!this.keepSupport });
     addEventListener('pagehide', this.onHide);
     return new Promise((resolve, reject) => this.open(resolve, reject));
   }
 
   open(resolve = null, reject = null) {
-    const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
+    const base = (this.relay ?? lobbyUrl()).replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
     const url =
-      base + (this.token ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token) : '&role=' + (this.host ? 'host' : 'join'));
+      base + (this.token || this.resume
+        ? '&resume=' + (this.id ?? this.resume.peer) + '&token=' + encodeURIComponent(this.token ?? this.resume.token)
+        : '&role=' + (this.host ? 'host' : 'join'));
     const ws = (this.ws = new WebSocket(url));
     ws.onmessage = e => {
       const msg = JSON.parse(e.data);
@@ -240,7 +301,12 @@ export class NetSession extends Emitter {
         this.ping = ticker(PING_EVERY, () => ws.readyState === 1 && ws.send('{"t":"ping"}'));
         for (const m of this.outbox.splice(0)) ws.send(JSON.stringify(m));
         if (first) {
-          if (!this.host) this.links.set(0, new Link(this, 0, true));
+          if (!this.host) {
+            const link = new Link(this, 0, !this.resume);
+            this.links.set(0, link);
+            if (this.resume) link.forceRelay();
+          }
+          this.resume = null;
           this.emit('open', this.id);
           resolve?.(this.id);
         } else this.emit('back');
@@ -255,7 +321,7 @@ export class NetSession extends Emitter {
         return;
       }
       if (this.closing) return;
-      if (e.code === 4004 || e.code === 4000) {
+      if (e.code === 4004 || e.code === 4000 || e.code === 4003) {
         this.roomGone();
         return;
       }
@@ -286,31 +352,54 @@ export class NetSession extends Emitter {
   control(msg) {
     if (msg.t === 'join' && this.host) {
       this.links.set(msg.id, new Link(this, msg.id, false));
+      if (this.gated)
+        this.waits.set(
+          msg.id,
+          setTimeout(() => !this.admitted.has(msg.id) && this.kick(msg.id), ADMIT_WAIT)
+        );
       this.emit('join', msg.id, msg.name);
+    } else if ((msg.t === 'peer-away' || msg.t === 'peer-back') && this.host && this.links.get(msg.id)?.mode === 'relay') {
+      this.emit(msg.t, msg.id);
     } else if (msg.t === 'leave' && this.host) {
       if (msg.bye || !this.links.get(msg.id)?.direct()) this.lost(msg.id);
     } else if (msg.t === 'closed') this.roomGone();
+    else if (msg.t === 'watch-config' && this.host) this.emit('watch-config', msg.ok === true);
+    else if (msg.t === 'listing') this.emit('listing', !!msg.ok, String(msg.why || ''));
     else if (msg.t === 'from') {
       const link = this.links.get(msg.from),
         d = msg.d || {};
       if (!link) return;
       if (d.rtc) link.onSignal(d.rtc);
       else if (d.relay) link.forceRelay();
-      else if (d.m !== undefined) this.receive(msg.from, JSON.parse(d.m));
+      else if (typeof d.m === 'string') {
+        const m = parse(d.m);
+        if (m !== undefined) this.receive(msg.from, m);
+      }
     }
   }
 
   receive(from, msg) {
+    if (this.gated && !this.admitted.has(from) && (!msg || msg._part !== undefined || msg.k !== 'hello')) return;
     if (msg && msg._part !== undefined) {
-      const key = from + ':' + msg._part,
-        got = this.pieces.get(key) || [];
-      got.push(msg.s);
-      if (got.length < msg.n) {
-        this.pieces.set(key, got);
-        return;
+      // a peer's split message: bound its size and how many are open at once, so a bad peer can't eat memory
+      const n = msg.n,
+        key = from + ':' + msg._part;
+      const i = msg.i;
+      if (!Number.isInteger(n) || n < 2 || n > MAX_PARTS || !Number.isInteger(i) || i < 0 || i >= n) return;
+      if (typeof msg.s !== 'string' || msg.s.length > PART) return;
+      let got = this.pieces.get(key);
+      if (!got) {
+        const open = [...this.pieces.keys()].filter(k => k.startsWith(from + ':'));
+        if (open.length >= MAX_OPEN_PARTS) this.pieces.delete(open[0]);
+        this.pieces.set(key, (got = { n, have: 0, s: new Array(n) }));
       }
+      // each piece once, by its index: a repeated or out-of-range piece can't grow the buffer
+      if (got.n !== n || got.s[i] !== undefined) return;
+      got.s[i] = msg.s;
+      if (++got.have < n) return;
       this.pieces.delete(key);
-      msg = JSON.parse(got.join(''));
+      msg = parse(got.s.join(''));
+      if (msg === undefined) return;
     }
     this.emit('message', from, msg);
   }
@@ -320,6 +409,10 @@ export class NetSession extends Emitter {
     if (!link) return;
     link.close();
     this.links.delete(peer);
+    this.admitted.delete(peer);
+    this.tries.delete(peer);
+    clearTimeout(this.waits.get(peer));
+    this.waits.delete(peer);
     if (this.host) this.emit('leave', peer);
     else if (!this.closing) {
       this.closing = true;
@@ -334,7 +427,28 @@ export class NetSession extends Emitter {
     this.links.get(peer)?.sendFast(msg);
   }
   broadcast(msg, except = null) {
-    for (const [p, l] of this.links) if (p !== except) l.send(msg);
+    for (const [p, l] of this.links) if (p !== except && (!this.gated || this.admitted.has(p))) l.send(msg);
+  }
+
+  // the host let this peer in (right game, right password, a seat): from now on it hears and is heard
+  admit(peer) {
+    if (!this.links.has(peer)) return;
+    this.admitted.add(peer);
+    clearTimeout(this.waits.get(peer));
+    this.waits.delete(peer);
+  }
+
+  askPassword(peer, wrong) {
+    const n = (this.tries.get(peer) || 0) + (wrong ? 1 : 0);
+    this.tries.set(peer, n);
+    if (n < PASSWORD_TRIES) return this.send(peer, { k: 'password', wrong });
+    this.send(peer, { k: 'refuse', why: 'The password was wrong too many times.' });
+    setTimeout(() => this.kick(peer), 300);
+  }
+
+  // refuse new players once the game has started (players already in can still reconnect)
+  lock(on) {
+    if (this.host) this.out({ t: 'lock', on: !!on });
   }
 
   setListing(meta) {
@@ -343,24 +457,31 @@ export class NetSession extends Emitter {
 
   kick(peer) {
     this.send(peer, { k: 'kicked' });
-    setTimeout(() => this.lost(peer), 200);
+    setTimeout(() => {
+      this.lost(peer);
+      this.out({ t: 'kick', id: peer });
+    }, 200);
   }
 
   linkMode(peer) {
     return this.links.get(peer)?.mode;
   }
 
-  close() {
-    if (this.closing && !this.links.size) return;
+  close({ preserve = false } = {}) {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (!preserve) this.forgetSupport?.();
     this.closing = true;
     this.ping?.stop();
     this.ping = null;
     if (this.onHide) removeEventListener('pagehide', this.onHide);
     for (const l of this.links.values()) l.close();
     this.links.clear();
+    for (const t of this.waits.values()) clearTimeout(t);
+    this.waits.clear();
     try {
-      if (this.ws?.readyState === 1) this.ws.send('{"t":"bye"}');
-      this.ws?.close(1000, 'bye');
+      if (!preserve && this.ws?.readyState === 1) this.ws.send('{"t":"bye"}');
+      this.ws?.close(1000, preserve ? 'away' : 'bye');
     } catch {}
   }
 }

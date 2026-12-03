@@ -1,23 +1,29 @@
 import { retreatDestination } from './fleetretreat.js';
 import { db } from '../gamedata.js';
-import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
+import { rescueDeath } from './universalrescue.js';
+import { applyTransportLosses, autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
+import { chronicleOwnership } from './campaign-operations.js';
+import { activeCeasefire } from './galaxy-desk.js';
+import { noteYardCapture } from './quartermaster-rules.js';
 import { enteredOrbit } from './galaxy.js';
 import { retreatFleet } from './fleets.js';
 import { enemy, hidden, conflictAt } from './galacticrelation.js';
 import { groundLevel } from './galacticproduction.js';
 import { galacticBounty } from './galacticbounty.js';
+import { shipOwner } from './galacticowner.js';
 
 const key = x => String(x || '').toUpperCase();
 export const battleHostile = (owner, other) => enemy(owner, other);
 const raiding = f => f.units.length > 0 && f.units.every(u => u.raiding);
 const defenderOf = (g, planet, attacker, skip = () => false) => {
   const other = g.fleets.find(
-    b => b.planet === planet.index && !b.leg && b.units.some(u => !u.dead) && !hidden(b) && !skip(b) && key(b.owner) !== key(attacker)
+    b => b.planet === planet.index && !b.leg && b.units.some(u => !u.dead) && !hidden(b) && !skip(b) && key(b.owner) !== key(attacker) && enemy(attacker, b.owner)
   );
   if (other) return other.owner;
+  // with three or more factions in orbit, an ally of the attacker is never its opponent
   const owner = planet.station && (planet.spaceLevel || 0) > 0 ? planet.stationOwner || planet.owner : null;
-  return owner && key(owner) !== key(attacker) ? owner : null;
+  return owner && key(owner) !== key(attacker) && enemy(owner, attacker) ? owner : null;
 };
 export class GalacticBattles {
   constructor(game) {
@@ -25,6 +31,41 @@ export class GalacticBattles {
     this.dirty = new Set(game.galaxy.planets.map(p => p.index));
     this.attackers = new Map();
     this.history = [];
+  }
+  // who arrived where, and the battle waiting for the player's answer: without them a load
+  // picks the long-standing defender as the attacker
+  snapshot() {
+    const game = this.game,
+      g = game.galaxy,
+      out = { attackers: [...this.attackers].filter(([, l]) => l.length).map(([p, l]) => [p, l.slice()]) };
+    const pb = game.pendingBattle,
+      r = !game.net && !game.battle && (pb?.request || pb?.deferred || game.launchingBattle);
+    if (r) {
+      const live = g.fleets.filter(f => f.units.length),
+        gid = u => {
+          const fi = live.findIndex(f => f.units.includes(u));
+          return fi >= 0 ? fi + ':' + live[fi].units.indexOf(u) : null;
+        },
+        o = r.options || {},
+        ids = (o.leads || o.records || []).map(gid).filter(Boolean);
+      out.request = {
+        p: r.p,
+        attacker: r.attacker,
+        defender: r.defender,
+        mode: r.mode || 'space',
+        ...(o.raid ? { raid: true } : {}),
+        ...(ids.length ? { ids } : {}),
+        ...(o.opening && gid(o.opening) ? { opening: gid(o.opening) } : {})
+      };
+    }
+    return out;
+  }
+  restore(s) {
+    for (const [p, owners] of s?.attackers || []) this.attackers.set(+p, owners.slice());
+    const r = s?.request;
+    if (!r || !this.game.galaxy.planets[r.p]) return;
+    this.resume = r;
+    if (r.mode === 'space') this.attackers.set(r.p, [r.attacker, ...(this.attackers.get(r.p) || []).filter(o => o !== r.attacker)]);
   }
   arrive(fleet, p) {
     if (fleet.units.length) {
@@ -42,8 +83,9 @@ export class GalacticBattles {
       add = (type, record, extra = {}) => rows.push(autoCombatant(type, owner, { record, space, tech, ...extra }));
     if (space) {
       for (const fleet of g.fleets)
-        if (fleet.planet === p && !fleet.leg && key(fleet.owner) === key(owner))
-          for (const u of fleet.units) if (!u.dead) add(u.carries || u.type, u, { transport: !!carriedCompany(u) });
+        if (fleet.planet === p && !fleet.leg)
+          for (const u of fleet.units)
+            if (!u.dead && key(shipOwner(u, fleet)) === key(owner)) add(u.carries || u.type, u, { transport: !!carriedCompany(u) });
       if (planet.station && key(planet.stationOwner || planet.owner) === key(owner)) add(planet.station, null, { station: true });
     } else {
       if (records) {
@@ -71,6 +113,14 @@ export class GalacticBattles {
         space,
         bombardment: space ? null : landBomber(this.game.galaxy, p, attacker)
       });
+    const g = this.game.galaxy;
+    if (
+      space &&
+      !this.game.net &&
+      g.universalRules?.transportLosses !== undefined &&
+      this.game.pendingBattle?.allowed({ p, attacker, defender, mode: 'space' })
+    )
+      applyTransportLosses(result, sides, g.active, g.universalRules.transportLosses);
     planet[space ? 'lastSpaceConflict' : 'lastGroundConflict'] = this.game.galaxy.time;
     const player = this.game.galaxy.players.find(p => key(p.faction) === key(defender));
     if (player) player[space ? 'lastSpaceDefense' : 'lastGroundDefense'] = this.game.galaxy.time;
@@ -126,14 +176,16 @@ export class GalacticBattles {
               }
             }
           } else if (!result.sides[i].alive.has(u)) {
+            if (i !== result.winner) rescueDeath(this.game, u.record, planet, u.owner, [attacker, defender][result.winner]);
             this.game.story?.combatDeath(u.record, planet, u.owner, [attacker, defender][1 - i]);
             u.record.dead = true;
           }
         }
     });
     for (const fleet of g.fleets)
-      if (fleet.planet === p && !fleet.leg && [attacker, defender].includes(fleet.owner)) {
+      if (fleet.planet === p && !fleet.leg) {
         fleet.units = fleet.units.filter(u => !u.dead);
+        if (!fleet.units.length || ![attacker, defender].includes(fleet.owner)) continue;
         fleet.path = [];
         fleet.dest = -1;
       }
@@ -195,8 +247,11 @@ export class GalacticBattles {
     const died = () => {
       for (const i of [1, 0])
         for (const u of sides[i])
-          if (!u.groundBase && (!result.sides[i].alive.has(u) || (i === 1 && result.winner === 0 && !escaping.includes(u.record))))
+          if (!u.groundBase && (!result.sides[i].alive.has(u) || (i === 1 && result.winner === 0 && !escaping.includes(u.record)))) {
+            if (i !== result.winner && !result.sides[i].alive.has(u))
+              rescueDeath(this.game, u.record, planet, u.owner, [attacker, defender][result.winner]);
             this.game.story?.combatDeath(u.record, planet, u.owner, [attacker, defender][1 - i], !result.sides[i].alive.has(u));
+          }
     };
     if (this.game.story?.deaths) this.game.story.deaths(died);
     else died();
@@ -204,6 +259,8 @@ export class GalacticBattles {
     const oldOwner = planet.owner;
     if (result.winner === 0) this.game.story?.captureBaseCleanup(planet, attacker);
     applyInvasionResult(g, { ...row, sides: [attacker, defender], participants: [...ids.values()], alive });
+    chronicleOwnership(this.game, planet, oldOwner);
+    noteYardCapture(g,planet,oldOwner);
     this.game.story?.planetCaptured(planet, oldOwner);
     if (escaping.length) {
       for (const u of escaping) {
@@ -226,7 +283,7 @@ export class GalacticBattles {
   }
   engage(p, attacker, defender, mode = 'space', options = {}) {
     const game = this.game;
-    if (game.busy || !game.pendingBattle) return false;
+    if (game.busy || !game.pendingBattle || activeCeasefire(game.galaxy, p, attacker, defender)) return false;
     if (options.invasionIds && !options.records) options = { ...options, records: this.landRecords(options.invasionIds) };
     if (mode === 'land' && options.records && !options.leads) options = this.landForces(p, attacker, options);
     return game.pendingBattle.begin({ p, attacker, defender, mode, options });
@@ -281,6 +338,20 @@ export class GalacticBattles {
     const game = this.game,
       g = game.galaxy;
     if (game.paused || game.battle) return;
+    if (this.resume && !game.busy) {
+      const r = this.resume;
+      this.resume = null;
+      const opening = !game.net && r.opening ? this.landRecords([r.opening])[0] : null;
+      const options = { ...(r.ids ? { invasionIds: r.ids } : {}), ...(r.raid ? { raid: true } : {}), ...(opening ? { opening } : {}) };
+      if (r.mode === 'space' || options.invasionIds) {
+        this.dirty.delete(r.p);
+        if (this.engage(r.p, r.attacker, r.defender, r.mode, options)) {
+          this.attackers.delete(r.p);
+          return;
+        }
+        this.dirty.add(r.p);
+      }
+    }
     if (!game.busy) for (const f of g.fleets) for (const u of f.units) if (u.raiding) delete u.raiding;
     for (const p of [...this.dirty]) {
       this.dirty.delete(p);

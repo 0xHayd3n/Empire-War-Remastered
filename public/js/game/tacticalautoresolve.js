@@ -1,10 +1,10 @@
 import { db } from '../gamedata.js';
-import { openDialog } from './dialogs.js';
-import { autoCombatant, resolveAutoBattle, unpackContrast } from './galacticautoresolve.js';
+import { markPassengers } from './universalpassengers.js';
+import { applyTransportLosses, autoCombatant, resolveAutoBattle, unpackContrast } from './galacticautoresolve.js';
 
 const key = s => String(s || '').toUpperCase();
 
-export function spaceRosters(world, campaign) {
+export function spaceRosters(world, campaign, book) {
   const side = teamIndex => {
     const team = world.teams[teamIndex],
       out = [];
@@ -16,14 +16,16 @@ export function spaceRosters(world, campaign) {
     }
     for (const p of team.players || [])
       if (p.id >= 0)
-        for (const type of p.reinforcements || []) {
+        for (const [i, type] of (p.reinforcements || []).entries()) {
           const c = autoCombatant(type, p.factionName, { space: true });
-          c.entity = { reserve: p, type, dead: false };
+          c.entity = { reserve: p, type, dead: false, ...(p.reserveTickets?.[i] ? { reserveGid: p.reserveTickets[i] } : {}) };
           out.push(c);
         }
     return out;
   };
-  return [side(campaign.attacker.team), side(campaign.defender.team)];
+  const rosters = [side(campaign.attacker.team), side(campaign.defender.team)];
+  markPassengers(rosters, book, campaign);
+  return rosters;
 }
 
 export function landRosters(world, factions, sides, waiting = []) {
@@ -50,6 +52,8 @@ export function resolveTactical(rosters, campaign, { space = true, random = Math
   const contrast = unpackContrast(campaign.autoResolve?.contrast);
   const scale = Math.fround(db.constants.num('Auto_Resolve_Tactical_Multiplier', 1));
   const result = resolveAutoBattle(rosters[0], rosters[1], contrast, { space, random, scale });
+  if (space && campaign.autoResolve?.allowed)
+    applyTransportLosses(result, rosters, campaign.autoResolve.transportOwner, campaign.autoResolve.transportLosses);
   const doomed = [];
   rosters.forEach((roster, i) => {
     for (const u of roster) if (!result.sides[i].alive.has(u)) doomed.push(u.entity);
@@ -57,16 +61,39 @@ export function resolveTactical(rosters, campaign, { space = true, random = Math
   return { winner: result.winner, doomed };
 }
 
-export async function openRetreatDialog({ retreat, autoResolve }) {
-  const dlg = await openDialog('IDD_RETREAT_DIALOG').catch(() => null);
-  if (!dlg) return false;
-  dlg.setText('IDC_RETREAT_HEADER', db.t('TEXT_RETREAT_DIALOG'));
-  const close = then => () => {
-    dlg.close();
-    then?.();
-  };
-  dlg.on('IDC_RETREAT', close(retreat));
-  dlg.on('IDC_RETRY_CANCEL', close());
-  dlg.on('IDC_AUTORESOLVE', close(autoResolve));
-  return dlg;
+// The battle-resolution prompt has the same pause and focus ownership as the game menu.
+export async function openRetreatDialog(game, { retreat, autoResolve }) {
+  const menus = game.menus;
+  if (game.setup?.net || !menus || menus.open || menus.openingRetreat) return false;
+  menus.openingRetreat = true;
+  try {
+    const dlg = await menus.push('IDD_RETREAT_DIALOG').catch(() => null);
+    if (!dlg) return false;
+    if (game.canRetreat?.() === false) {
+      menus.pop();
+      return false;
+    }
+    menus.holdPause();
+    dlg.setText('IDC_RETREAT_HEADER', db.t('TEXT_RETREAT_DIALOG'));
+    const close = action => () => {
+      if (menus.stack.at(-1) !== dlg) return;
+      menus.pop();
+      action?.();
+    };
+    dlg.on('IDC_RETREAT', close(retreat));
+    dlg.on('IDC_RETRY_CANCEL', close());
+    dlg.on('IDC_AUTORESOLVE', close(autoResolve));
+    return dlg;
+  } finally {
+    menus.openingRetreat = false;
+  }
+}
+
+export function checkRetreat(game, coordinator, player) {
+  const code = coordinator.canRetreat(player);
+  if (!code) return true;
+  game.message(coordinator.refusalText(code), 'bad');
+  const sfx = coordinator.refusal(player, code);
+  if (sfx) game.audio?.play(sfx);
+  return false;
 }

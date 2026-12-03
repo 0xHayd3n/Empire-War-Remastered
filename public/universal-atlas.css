@@ -1,0 +1,1088 @@
+dialog.uc-atlas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  background: #000;
+  color: #ebedee;
+  color-scheme: dark;
+  font: 400 15px/1.35 var(--ui-font);
+  text-align: left;
+}
+.uc-opening-size {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  visibility: hidden;
+  pointer-events: none;
+}
+dialog.uc-atlas[open], .uc-opening-size[data-kind='conquest'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 420px);
+}
+.uc-atlas * {
+  box-sizing: border-box;
+}
+.uc-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  /* Visible from dialog construction, even while the atlas/index is unavailable.
+     Decorative light only: no previous campaign, planets, ownership or lanes. */
+  background-color: #0a101a;
+  background-image: radial-gradient(1px 1px at 22px 28px, #b9c8d6 60%, transparent),
+    radial-gradient(1px 1px at 63px 47px, #74879e 70%, transparent), radial-gradient(1.4px 1.4px at 77px 81px, #c3c9d1 56%, transparent),
+    radial-gradient(ellipse at 42% 49%, #263443 0%, #141e2a 37%, #090e16 77%);
+  background-size:
+    103px 127px,
+    173px 149px,
+    233px 197px,
+    100% 100%;
+  overflow: hidden;
+}
+.uc-map,
+.uc-plane,
+.uc-plane canvas,
+.uc-worlds {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.uc-map {
+  overflow: hidden;
+  touch-action: none;
+  cursor: default;
+  user-select: none;
+}
+.uc-route-detail {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.uc-active-globes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.uc-context {
+  /* Composite once: an overlapping inactive dot, name and outline still have only 20% opacity. */
+  opacity: 0.2;
+  filter: grayscale(1);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.uc-context-note {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: #090d12b5;
+  color: #b8bcc2;
+  border-radius: 3px;
+  padding: 3px 6px;
+  font: 11px/1.25 var(--ui-font);
+  pointer-events: none;
+}
+.uc-map[data-zoomed] {
+  cursor: grab;
+}
+.uc-map[data-zoomed]:active {
+  cursor: grabbing;
+}
+.uc-plane,
+.uc-worlds {
+  transform-origin: 0 0;
+}
+.uc-name-window {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  /* Fade only the names crossing a viewport edge, never dim the entire atlas on input. */
+  mask-image: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent),
+    linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+  mask-composite: intersect;
+}
+.uc-worlds {
+  /* The last map layer: context can never cover or intercept an active name. */
+  pointer-events: none;
+}
+.uc-worlds span {
+  pointer-events: auto;
+  position: absolute;
+  white-space: nowrap;
+  transform-origin: 0 0;
+  transform: translate(var(--name-gap, 4px), -50%);
+  font:
+    var(--planet-size, 10px) / 1 var(--planet-type, 'EmpireAtWar-Bold'),
+    Arial,
+    sans-serif;
+  text-transform: uppercase;
+  color: var(--ink, var(--owner));
+  text-shadow: none;
+}
+.uc-worlds span::before {
+  content: '';
+  position: absolute;
+  right: calc(100% + var(--name-gap, 4px) - var(--name-ring, 8.5px) / 2);
+  top: 50%;
+  width: var(--name-ring, 8.5px);
+  height: var(--name-ring, 8.5px);
+  transform: translateY(-50%);
+  border: 1px solid var(--owner);
+  border-radius: 50%;
+}
+.uc-canvas[data-scene='native'] .uc-worlds span::before {
+  display: none;
+}
+.uc-key {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  max-height: 20%;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  padding: 5px 8px;
+  background: #050609b5;
+  font: 13px/1.3 var(--ui-font);
+  color: #eef0f1;
+  scrollbar-width: thin;
+}
+.uc-key:empty,
+.uc-panel [role='status']:empty {
+  display: none;
+}
+.uc-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.uc-key .uc-crest {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  background: #11151b;
+  border-bottom: 2px solid var(--owner);
+}
+.uc-monogram {
+  display: inline-grid;
+  place-items: center;
+  font: 600 10px/1 var(--ui-font);
+  color: white;
+  background: var(--faction, #303639);
+}
+.uc-panel {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid #4b4e50;
+  background: #242729;
+  color: #eceeef;
+}
+.uc-map-heading {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin: 8px;
+  padding-right: 12px;
+  background: linear-gradient(90deg, #0a101aeb, #0a101ac7 82%, transparent);
+  pointer-events: none;
+}
+:is(.uc-atlas, .op-setup, #instantBattle.op-setup) .uc-map-heading h1 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #f4f2ec;
+  font: 500 clamp(20px, 1.9vw, 31px) / 1.16 var(--ui-font);
+  letter-spacing: 0;
+  text-transform: none;
+  text-shadow: 0 1px 3px #000;
+}
+.uc-map-back {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  color: #f4f2ec;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.uc-map-back::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateX(2px) rotate(45deg);
+}
+.uc-map-back:hover {
+  background: #ffffff1c;
+}
+.uc-map-heading ~ .uc-context-note:not([hidden]) {
+  position: relative;
+  top: auto;
+  left: 8px;
+}
+.uc-content {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: 42px;
+  flex: 1;
+  min-height: 0;
+}
+.uc-roster {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 8px 8px;
+}
+.uc-era-strip {
+  display: flex;
+  flex-shrink: 0;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 8px 2px 4px;
+}
+.uc-roster .uc-era-card {
+  flex: 1 0 55px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 2px;
+  color: #f2ede1;
+  border: 1px solid color-mix(in srgb, var(--era-left), var(--era-right));
+  border-radius: 4px;
+  background: linear-gradient(to top, #11151bd9, transparent 75%),
+    linear-gradient(to right, var(--era-left) var(--left-stop, 0%), var(--era-right) var(--right-stop, 100%));
+  font: 500 13px/1.12 var(--ui-font);
+}
+.uc-era-card[data-era='Old Republic'] {
+  --era-left: #235882;
+  --era-right: #862e41;
+  --crest-left: #9bddff;
+  --crest-right: #ff8997;
+}
+.uc-era-card[data-era='Clone Wars'] {
+  --left-stop: 40%;
+  --right-stop: 60%;
+  --era-left: #f6f6f5;
+  --era-right: #205782;
+  --crest-left: #a52032;
+  --crest-right: #78c3ff;
+}
+.uc-era-card:is([data-era='Galactic Civil War'], [data-era='New Republic']) {
+  --era-right: #060606;
+  --crest-right: #ffffff;
+  --right-stop: 68%;
+}
+.uc-era-card[data-era='Galactic Civil War'] {
+  --era-left: #98452d;
+  --crest-left: #ff9770;
+}
+.uc-era-card[data-era='New Republic'] {
+  --era-left: #896127;
+  --crest-left: #ffdb88;
+}
+.uc-era-crest {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  filter: drop-shadow(0 1px 2px #0b0c10);
+}
+.uc-roster .uc-era-card[aria-pressed='true'] {
+  border-color: #f1c370;
+  box-shadow: 0 0 3px 1px #deb26590;
+}
+.uc-roster .uc-era-card:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+.uc-atlas [role='tabpanel'][hidden],
+.uc-atlas[data-await-map] .uc-setup-tabs,
+.uc-atlas[data-await-map] .uc-fields,
+.uc-atlas[data-await-map] .uc-reset {
+  display: none;
+}
+.uc-atlas[data-await-map] .uc-map {
+  cursor: default;
+}
+.uc-sidebar-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 4px 0;
+  border-bottom: 1px solid #ffffff28;
+}
+.uc-panel .uc-sidebar-tabs button {
+  min-height: 30px;
+  padding: 4px 2px;
+  font-size: 13px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+.uc-panel .uc-sidebar-tabs [aria-selected='true'] {
+  color: #ffe3ae;
+  border-bottom-color: #dfb365;
+  background: #36332c;
+}
+.uc-setup-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-top: 1px solid #bb9d66;
+  padding: 5px 8px;
+  background: #242729;
+}
+.uc-calendar {
+  padding-top: 5px;
+  text-align: center;
+}
+.uc-map-table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+}
+.uc-map-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: #242729;
+  padding: 6px 4px;
+  color: #c4cbd1;
+  font-size: 11px;
+  font-weight: 600;
+  border-bottom: 1px solid #ffffff38;
+}
+.uc-roster .uc-map-table th button {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  min-height: 24px;
+  text-align: inherit;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+.uc-map-table th button::after {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  transform: translateY(-2px) rotate(45deg);
+  margin-left: 3px;
+  opacity: 0.4;
+}
+.uc-map-table th:not([aria-sort]) button::after {
+  width: 3px;
+  height: 3px;
+  border: 1px solid;
+}
+.uc-map-table th[aria-sort] button {
+  color: #ffe0a0;
+}
+.uc-map-table th[aria-sort] button::after {
+  opacity: 1;
+}
+.uc-map-table th[aria-sort='ascending'] button::after {
+  transform: rotate(225deg);
+}
+.uc-map-table thead th:nth-child(2) {
+  width: 32%;
+}
+.uc-map-table thead th:last-child {
+  width: 19%;
+  text-align: right;
+}
+.uc-map-table td {
+  padding: 4px;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  border-bottom: 1px solid #ffffff12;
+}
+.uc-map-table td:nth-child(2) {
+  font-size: 12px;
+  color: #bcc2c8;
+}
+.uc-panel .uc-scenario-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 1px;
+  width: 100%;
+}
+.uc-panel .uc-scenario-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uc-map-table tbody[hidden] {
+  display: none;
+}
+.uc-count-low {
+  color: #ffa29a;
+}
+.uc-count-mid {
+  color: #f1ca77;
+}
+.uc-count-high {
+  color: #95dda6;
+}
+.uc-locked-row {
+  color: #a4a8ac;
+  background: #212426;
+  cursor: pointer;
+}
+.uc-panel .uc-locked-choice {
+  border: 0;
+  text-align: left;
+  color: inherit;
+  font-size: 13px;
+  width: 100%;
+  padding: 2px;
+  overflow-wrap: anywhere;
+}
+.uc-locked-family {
+  position: relative;
+}
+.uc-panel .uc-locked-family .uc-locked-choice {
+  padding-inline-start: 19px;
+}
+.uc-roster .uc-locked-disclosure {
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  padding: 0;
+}
+.uc-unindexed {
+  color: #aeb3b8;
+  font-size: 12px;
+}
+.uc-locked-choice::before {
+  content: '◇ ';
+  color: #92989f;
+}
+.uc-discovery-era {
+  filter: grayscale(1);
+}
+.uc-submod-page {
+  box-sizing: border-box;
+  width: min(360px, 92%);
+  padding: 22px;
+  color: #e5e7e9;
+  border: 1px solid #827152;
+  background: #25282b;
+  font: 15px/1.4 var(--ui-font);
+}
+.uc-submod-page h2 {
+  font-size: 22px;
+  margin: 6px 0;
+}
+.uc-submod-page small {
+  color: #edcf94;
+}
+.uc-submod-page button {
+  padding: 5px 16px;
+  cursor: pointer;
+}
+.uc-submod-page::backdrop {
+  background: #0009;
+}
+.uc-map-table tbody tr:has(:is(.uc-map-choice, .uc-size-group)) {
+  cursor: pointer;
+}
+.uc-map-table tbody tr:has(:is(.uc-map-choice, .uc-size-group)):hover {
+  background: #33373a;
+}
+.uc-map-table .uc-selected-map,
+.uc-map-table .uc-contains-selection:has([aria-expanded='false']) {
+  background: #34393c;
+  box-shadow: inset 2px 0 #efc372;
+}
+.uc-map-span {
+  display: block;
+}
+.uc-planet-count {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.uc-map-choice,
+.uc-size-group {
+  scroll-margin-block: 32px 4px;
+}
+.uc-roster :is(.uc-map-choice, .uc-size-group) {
+  display: block;
+  overflow-wrap: anywhere;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 1px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.uc-roster .uc-size-group {
+  position: relative;
+  padding-inline-start: 15px;
+}
+.uc-size-group::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 10px;
+  border-block: 4px solid transparent;
+  border-left: 5px solid #d6c39e;
+}
+.uc-size-group[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+.uc-roster .uc-size-child :is(.uc-map-choice, .uc-locked-choice) {
+  position: relative;
+  padding-inline-start: clamp(29px, 2.4vw, 36px);
+}
+.uc-size-child :is(.uc-map-choice, .uc-locked-choice)::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 0;
+  height: 50%;
+  width: 8px;
+  border-inline-start: 1px solid #77766b;
+  border-bottom: 1px solid #77766b;
+}
+@media (max-width: 650px) {
+  .uc-panel .uc-scenario-tabs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(62px, 100%), 1fr));
+  }
+}
+.uc-size-group[aria-expanded='true'] .uc-size-summary,
+.uc-size-summary:empty {
+  display: none;
+}
+.uc-size-child td:nth-child(2) {
+  color: #a5acb0;
+}
+:is(.uc-map-choice, .uc-size-group) small {
+  color: #bec3c6;
+  font-size: 11px;
+}
+
+.uc-periods button:hover,
+.uc-branches button:hover {
+  background: #41474b;
+}
+.uc-periods,
+.uc-branches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 7px 6px;
+  color: #d6dadb;
+  font-size: 12px;
+}
+.uc-periods {
+  flex-shrink: 0;
+  padding: 1px 4px 4px;
+}
+.uc-year-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 5px;
+  font-size: 13px;
+  color: #c4cbd1;
+}
+.uc-year-value {
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #f6d995;
+}
+.uc-year-scale {
+  position: relative;
+  width: 100%;
+  height: 40px;
+  flex: none;
+}
+.uc-year-ruler {
+  position: absolute;
+  inset: 0 8px;
+  pointer-events: none;
+}
+.uc-year-tick {
+  position: absolute;
+  top: 8px;
+  height: 14px;
+  width: 1px;
+  background: #bac3c7;
+}
+.uc-year-tick small {
+  position: absolute;
+  top: 14px;
+  white-space: nowrap;
+  left: 50%;
+  transform: translateX(-50%);
+  font: 12px/1 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  color: #d5d8d8;
+}
+.uc-year-tick:first-child small {
+  left: -4px;
+  transform: none;
+}
+.uc-year-tick:last-child small {
+  left: auto;
+  right: -4px;
+  transform: none;
+}
+.uc-year-range {
+  appearance: none;
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.uc-year-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, #ddb668 var(--elapsed), #839298 var(--elapsed));
+}
+.uc-year-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6.5px;
+  border: 2px solid #ffe2a5;
+  border-radius: 50%;
+  background: #825e2c;
+  box-shadow: 0 0 6px #e0b05780;
+}
+.uc-year-range[data-on-track='false']::-webkit-slider-thumb {
+  background: transparent;
+  border-style: dashed;
+  border-color: #b6c0c0;
+  box-shadow: none;
+}
+.uc-year-range:focus-visible {
+  outline: 2px solid #f0f3f2;
+  outline-offset: 1px;
+}
+.uc-roster .uc-periods button,
+.uc-roster .uc-branches button {
+  font-size: 12px;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+.uc-periods button[aria-pressed='true'],
+.uc-branches button[aria-pressed='true'] {
+  background: #dbe0e1;
+  color: #17191b;
+}
+.uc-fields {
+  min-width: 0;
+  scroll-margin-block-start: 42px;
+  padding: 12px 10px;
+}
+.uc-fields > label {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 10px;
+  color: #c5c9cc;
+  font: 13px/1.2 var(--ui-font);
+}
+.uc-fields > label[hidden] {
+  display: none;
+}
+.uc-fields select {
+  width: 100%;
+  min-width: 0;
+  background: #17191b;
+  color: #f4f4f3;
+  border: 1px solid #505355;
+  border-radius: 3px;
+  padding: 5px 7px;
+  font: 15px/1.25 var(--ui-font);
+  text-overflow: ellipsis;
+}
+.uc-setting {
+  padding: 0;
+  margin: 0 0 14px;
+  border: 0;
+  min-inline-size: 0;
+}
+.uc-setting legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font: 500 15px/1.25 var(--ui-font);
+  color: #f1eee8;
+}
+.uc-cards .uc-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(89px, 100%), 1fr));
+  gap: 6px;
+}
+.uc-choice {
+  position: relative;
+  cursor: pointer;
+  min-width: 0;
+}
+.uc-choice input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.uc-face {
+  display: flex;
+  pointer-events: none;
+}
+.uc-cards .uc-face {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  align-items: flex-end;
+  min-height: 104px;
+  border: 1px solid #ffffff38;
+  border-radius: 4px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--faction) 57%, #192331),
+    color-mix(in srgb, var(--faction) 21%, #10131a) 60%,
+    #080b10
+  );
+}
+.uc-cards .uc-face:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.2;
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.83' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23888' filter='url(%23n)' d='M0 0h96v96H0z'/%3E%3C/svg%3E");
+}
+.uc-cards .uc-crest {
+  position: absolute;
+  left: 4%;
+  top: 5%;
+  width: 55%;
+  height: 57%;
+  object-fit: contain;
+  mix-blend-mode: screen;
+  opacity: 0.64;
+  filter: saturate(0.6);
+}
+.uc-cards .uc-portrait {
+  position: absolute;
+  right: -3%;
+  top: -2px;
+  width: 86%;
+  height: 86px;
+  object-fit: contain;
+  object-position: top right;
+  mask-image: linear-gradient(to left, black 72%, transparent), linear-gradient(to bottom, black 64%, transparent 100%);
+  mask-composite: intersect;
+}
+.uc-cards .uc-choice-label {
+  z-index: 1;
+  flex: 1;
+  padding: 17px 6px 6px;
+  color: white;
+  background: linear-gradient(transparent, #080b10e6);
+  font: 500 14px/1.12 var(--ui-font);
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px #000;
+}
+.uc-cards .uc-choice:has(input:disabled), .uc-cards input:disabled { cursor:not-allowed; }
+.uc-cards input:disabled + .uc-face { filter:grayscale(1); background:#23272a; border-color:#ffffff1c; }
+.uc-cards input:disabled + .uc-face :is(.uc-crest,.uc-portrait) { opacity:.36; }
+.uc-cards .uc-locked-note { display:block; margin-top:3px; font-size:11px; font-weight:400; color:#c2c6c8; }
+.uc-cards input:checked + .uc-face {
+  border-color: #ffd779;
+  box-shadow:
+    0 0 0 1px #e8bb62,
+    0 0 9px #f3bd4c8c;
+}
+.uc-choice input:focus-visible + .uc-face {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.uc-checks .uc-values {
+  display: grid;
+  gap: 2px;
+}
+.uc-checks .uc-face {
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px;
+  color: #d0d4d7;
+  font: 14px/1.3 var(--ui-font);
+}
+.uc-checks .uc-face:before {
+  content: '';
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #818789;
+  border-radius: 2px;
+  background: #141719;
+  color: #17191b;
+  font: bold 12px/1 system-ui;
+}
+.uc-checks input:checked + .uc-face:before {
+  content: '✓';
+  background: #e7ebeb;
+  border-color: #e7ebeb;
+}
+.uc-checks .uc-choice:hover,
+.uc-checks .uc-choice:has(:checked) {
+  background: #ffffff0b;
+}
+.uc-slider .uc-values {
+  display: grid;
+  gap: 4px;
+}
+.uc-slider input {
+  appearance: none;
+  margin: 0;
+  width: 100%;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+.uc-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(to right, #deb969 var(--fill), #555c5f var(--fill));
+  border-radius: 4px;
+}
+.uc-slider input::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  border: 2px solid #f2d699;
+  background: #473923;
+  box-shadow: 0 1px 4px #0009;
+}
+.uc-slider input:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.uc-readout {
+  font: 14px/1.25 var(--ui-font);
+  color: #d5d9db;
+}
+.uc-panel footer {
+  padding: 12px 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid #ffffff21;
+}
+.uc-panel [role='status'] {
+  width: 100%;
+  font: 13px/1.25 var(--ui-font);
+  color: #cbd1d3;
+}
+.uc-panel button {
+  padding: 6px 12px;
+  min-height: 36px;
+  font: 15px/1.2 var(--ui-font);
+  color: #e4e7e9;
+  border: 1px solid #ffffff40;
+  border-radius: 3px;
+  background: transparent;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+.uc-panel .uc-start {
+  flex: 1;
+  background: #dadcda;
+  color: #17191a;
+  border-color: transparent;
+}
+.uc-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.uc-atlas :is(select, button, .uc-map):focus-visible {
+  outline: 2px solid #f0f3f2;
+  outline-offset: 1px;
+}
+@media (max-width: 650px) {
+  dialog.uc-atlas[open], .uc-opening-size[data-kind='conquest'] {
+    grid-template-columns: minmax(0, 1fr) clamp(138px, 42vw, 245px);
+  }
+  .uc-fields,
+  .uc-panel footer {
+    padding: 10px;
+  }
+  .uc-era-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .uc-roster .uc-era-card {
+    min-height: 40px;
+    padding: 3px 2px;
+    font-size: 12px;
+  }
+  .uc-era-crest {
+    width: 28px;
+    height: 28px;
+  }
+  .uc-panel .uc-sidebar-tabs button {
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+  .uc-map-table th,
+  .uc-map-table td {
+    padding: 3px 2px;
+  }
+  .uc-map-table td:nth-child(2),
+  .uc-map-table .uc-planet-count {
+    font-size: 11px;
+  }
+  .uc-map-table thead th:last-child {
+    width: 25%;
+  }
+  .uc-roster .uc-map-table th button {
+    position: relative;
+    white-space: normal;
+    padding: 0 0 4px;
+    min-width: 0;
+  }
+  .uc-map-table th button::after {
+    position: absolute;
+    bottom: 1px;
+    left: 50%;
+    margin: 0;
+  }
+  .uc-roster :is(.uc-map-choice, .uc-size-group) {
+    font-size: 12px;
+  }
+  .uc-roster {
+    padding-inline: 4px;
+  }
+  .uc-roster .uc-periods button {
+    font-size: 11px;
+    min-height: 23px;
+    padding: 2px 4px;
+  }
+  .uc-panel footer {
+    gap: 4px;
+  }
+  .uc-panel button {
+    padding: 4px 6px;
+    font-size: 13px;
+  }
+  .uc-key {
+    left: 4px;
+    bottom: 4px;
+    max-width: calc(100% - 8px);
+    font-size: 11px;
+  }
+}
+
+/* Campaign-first pilot: keep the chart stationary and hand the sidebar
+   from map selection to setup. Stock staging and the default atlas are unchanged. */
+.uc-atlas[data-campaign-step] [hidden],
+.uc-atlas[data-campaign-step='survey'] .uc-fields,
+.uc-atlas[data-campaign-step='survey'] .uc-survey-brief:not([hidden]) ~ [role='status'] {
+  display: none !important;
+}
+.uc-atlas[data-campaign-step] .uc-panel {
+  background: #10151b;
+  border-color: #526472;
+}
+.uc-atlas[data-campaign-step] .uc-map-back,
+.uc-atlas[data-campaign-step] footer button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.uc-atlas[data-campaign-step] footer .uc-configure {
+  flex: 1;
+  background: #e8eef2;
+  color: #121820;
+  border-color: transparent;
+}
+.uc-atlas[data-campaign-step] footer .uc-configure:disabled {
+  background: transparent;
+  border-color: #ffffff40;
+  color: #d5dde3;
+  opacity: 1;
+}
+.uc-survey-brief {
+  flex: 1 0 100%;
+  padding-top: 9px;
+  border-top: 1px solid #70818c;
+  color: #f2f6f8;
+  overflow-wrap: anywhere;
+}
+.uc-survey-brief strong { font-size: 1.14em; }
+.uc-survey-brief p { margin: 2px 0 0; color: #c6d2db; }
+@media (max-width: 650px) {
+  dialog.uc-atlas[data-campaign-step][open] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(145px, 34dvh, 290px) minmax(0, 1fr);
+  }
+  .uc-atlas[data-campaign-step] .uc-panel {
+    border-left: 0;
+    border-top: 1px solid #526472;
+  }
+}

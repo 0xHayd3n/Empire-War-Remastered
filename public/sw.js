@@ -179,7 +179,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== location.origin || !url.pathname.startsWith(SCOPE)) return;
   // No shell/pack fallback for a photograph bound to the server's exact mount.
-  if (url.pathname.slice(SCOPE.length) === 'api/battle-photo') {
+  if (['api/battle-photo','api/planet-dossier-photo'].includes(url.pathname.slice(SCOPE.length))) {
     event.respondWith(loadPack().then(p => p ? new Response(null, {status:204}) : network(req)));
     return;
   }

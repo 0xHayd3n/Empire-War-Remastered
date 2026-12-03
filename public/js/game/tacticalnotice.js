@@ -20,7 +20,10 @@ export function installTacticalNotices(game) {
       text = db.t(f?.str('Default_Transmission_Message'));
     if (text) {
       if (game.advisor?.message) game.advisor.message(text, f?.str('SFXEvent_HUD_Advisor_Urgent'));
-      else game.message?.(text);
+      else if (game.ui?.bar?.commandDeck?.hologram?.active) {
+        game.audio?.play(f?.str('SFXEvent_HUD_Advisor_Urgent'));
+        game.ui.bar.showHint(text, 10, true);
+      } else game.message?.(text);
     }
     if (sound) game.audio?.play(f?.str('SFXEvent_Mission_Added'));
     const button = game.ui?.bar?.bStory;

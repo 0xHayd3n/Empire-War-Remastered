@@ -1,4 +1,5 @@
 import { allied as routeAllied } from './humanroute.js';
+import { recoveryAuto, missRecovery } from './derelictrecovery.js';
 import { db } from '../gamedata.js';
 import { setComponentText } from './componenttext.js';
 import { snapNativeText } from '../nativefont.js';
@@ -8,9 +9,15 @@ import { battleHostile } from './galacticbattles.js';
 import { openDialog } from './dialogs.js';
 import { intelligence, VIS } from './galacticfog.js';
 import { fleetsVisibleAt } from './orbitpanes.js';
+import { fleetReadiness, mountFleetReadiness } from './fleet-readiness.js';
+import { battleRisk, paintBattleRisk } from './battle-risk.js';
+import { landingChoices, mountLandingWave } from './landing-wave.js';
+import { reliefStage } from './relief-operation.js';
 
 const key = x => String(x || '').toUpperCase();
-const SHELLS = ['PENDING_BATTLE_SHELL', 'STORY_PENDING_BATTLE_SHELL'];
+const shellParent = (ui, name) => ui.shells.get(name).root;
+export const PENDING_SHELLS = ['PENDING_BATTLE_SHELL', 'STORY_PENDING_BATTLE_SHELL'];
+const SHELLS = PENDING_SHELLS;
 const color = s => {
   const v = String(s || '')
     .split(/[\s,]+/)
@@ -20,6 +27,18 @@ const color = s => {
 };
 const pendingTimeout = () => db.constants.num('Battle_Pending_Timeout_Seconds', 10);
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
+
+// the auto-resolve result line, "<faction> major space victory at <planet>. Ships lost: n", seen from side me;
+// recent events use it for battles that were fought out too
+export function battleLine(me, won, space, planetName, mineLost, theirsLost) {
+  const a = mineLost,
+    b = theirsLost,
+    verdict = won ? (b > a * 3 ? 'WIN_MAJOR' : b > a ? 'WIN_REGULAR' : 'WIN_MINOR') : b * 3 < a ? 'LOSS_MAJOR' : a > b ? 'LOSS_REGULAR' : 'LOSS_MINOR';
+  return [nameOf(db.faction(me)) || me, planetName, String(a)].reduce(
+    (s, v, i) => s.replace('##' + i, v),
+    String(db.t(`TEXT_AR_${space ? 'SPACE' : 'LAND'}_${verdict}`))
+  );
+}
 
 export class PendingBattle {
   constructor(game) {
@@ -67,16 +86,20 @@ export class PendingBattle {
     return !!p.station && sides.has(key(p.owner)) && flagged(p.station);
   }
   allowed(request) {
-    return !this.restricted(request.p) && !this.forbidden(request);
+    return !this.restricted(request.p) && !this.forbidden(request) && !reliefStage(this.game.galaxy, request);
   }
   single(request) {
     return (
       db.constants.bool('AlwaysBypassAutoResolve') ||
-      this.restricted(request.p) ||
-      this.forbidden(request) ||
+      !this.allowed(request) ||
       this.tutorial() ||
       !!this.game.pendingLinkedTactical
     );
+  }
+  // the shared "auto-resolve all ground battles" option: land battles settle without the prompt unless a script or
+  // the campaign rules out auto-resolve there
+  groundAuto(request) {
+    return request.mode === 'land' && !!this.game.galaxy?.groundAutoResolve && !this.single(request);
   }
   tutorial() {
     return !!this.game.galaxy?.players?.find(p => key(p.faction) === key(this.game.me))?.tutorial;
@@ -91,7 +114,7 @@ export class PendingBattle {
       return true;
     }
     if (!db.constants.bool('Strategic_Queue_Tactical_Battles', true)) return this.fight(request);
-    if (game.autoResolveOption || game.galaxy.campaignAutoResolve === 0) return this.resolve(request);
+    if (game.autoResolveOption || game.galaxy.campaignAutoResolve === 0 || this.groundAuto(request)) return this.resolve(request);
     if (!this.restricted(request.p) && game.battles.overrun(request)) return this.resolve(request, false, true);
     return this.show(request);
   }
@@ -100,17 +123,19 @@ export class PendingBattle {
     const game = this.game,
       C = db.constants,
       humans = [request.attacker, request.defender].filter(f => game.isHuman(f));
-    if (!game.playable(humans) || (game.setup.options?.autoResolve ?? 2) === 0) return this.resolve(request);
+    if (!game.playable(humans) || (game.setup.options?.autoResolve ?? 2) === 0 || this.groundAuto(request)) return this.resolve(request);
     request.id = this.netCount = (this.netCount || 0) + 1;
     const sides = [request.attacker, request.defender].map(key);
     request.voters = (game.setup.players || [])
       .map((p, i) => (p.human && !p.left && sides.includes(key(p.faction)) ? i : -1))
       .filter(i => i >= 0);
     request.humans = humans;
+    // the campaign or a story script can rule out auto-resolve here: the vote only offers the tactical battle
+    request.locked = !this.allowed(request);
     request.answers = new Map();
     request.steps = 0;
     request.timeout = Math.max(1, C.num('AutoResolveVoteDefaultTimeOut', 10)) * 30;
-    request.fallback = C.bool('AutoResolveVoteDefaultToTactical') ? 'fight' : 'resolve';
+    request.fallback = request.locked || C.bool('AutoResolveVoteDefaultToTactical') ? 'fight' : 'resolve';
     this.request = request;
     if (request.voters.includes(game.localPid)) this.openVote(request).catch(error => console.error(error));
     return true;
@@ -139,7 +164,7 @@ export class PendingBattle {
 
   cast(choice) {
     const r = this.request;
-    if (!r?.voters || r.sent) return;
+    if (!r?.voters || r.sent || (r.locked && choice !== 'fight')) return;
     r.sent = choice;
     this.game.order({ c: 'battle', id: r.id, choice });
     const ui = this.game.scriptUI;
@@ -151,6 +176,7 @@ export class PendingBattle {
     const r = this.request,
       who = this.game.actingPid;
     if (!r?.voters || r.id !== id || !r.voters.includes(who) || r.answers.has(who) || !['fight', 'resolve'].includes(choice)) return;
+    if (r.locked && choice !== 'fight') return;
     r.answers.set(who, choice);
     if (this.vote) this.paintVote();
     this.tally();
@@ -159,7 +185,7 @@ export class PendingBattle {
   tally() {
     const r = this.request;
     if (!r?.voters || !r.voters.every(v => r.answers.has(v))) return;
-    const fight = [...r.answers.values()].includes('fight');
+    const fight = r.locked || !this.allowed(r) || [...r.answers.values()].includes('fight');
     this.closeVote();
     this.request = null;
     if (fight) this.fight(r);
@@ -202,8 +228,9 @@ export class PendingBattle {
     dlg.setText('IDC_CAPTION', db.t('TEXT_ASK_AUTO_RESOLVE'));
     dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', db.t('TEXT_ASK_BUTTON_TACTICAL'));
     dlg.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', db.t('TEXT_ASK_BUTTON_AUTO_RESOLVE'));
+    if (request.locked) dlg.enable('IDC_DIALOG_BOX_BUTTON_RIGHT', false);
     const cast = choice => {
-      if (request.sent || this.request !== request) return;
+      if (request.sent || this.request !== request || (request.locked && choice !== 'fight')) return;
       request.sent = choice;
       game.order({ c: 'battle', id: request.id, choice });
       dlg.enable('IDC_DIALOG_BOX_BUTTON_LEFT', false);
@@ -244,6 +271,7 @@ export class PendingBattle {
   }
 
   fight(request) {
+    if (request.options?.opening && !landingChoices(this.game, request).includes(request.options.opening)) delete request.options.opening;
     this.game.startBattle(request.p, request.attacker, request.defender, request.mode, request.options);
     if (request.linked && this.game.battle) this.game.battle.linked = request.linked;
     return true;
@@ -289,6 +317,17 @@ export class PendingBattle {
     }
     ui.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
     this.paint();
+    this.readiness?.remove();
+    this.preview?.remove();
+    if (!game.net && game.galaxy.universalPath) {
+      const shell = shellParent(ui, this.name);
+      const data = fleetReadiness(game.galaxy, request, game.me);
+      const label = t => nameOf(t) || 'Unknown unit';
+      if (data) this.readiness = mountFleetReadiness(shell, data, label);
+      if (request.mode === 'space' && this.name === SHELLS[0] && this.allowed(request) && !request.linked)
+        this.preview = paintBattleRisk(shell, battleRisk(game, request), label);
+      else if (request.mode === 'land') this.preview = mountLandingWave(shell, game, request);
+    }
     ui.play(this.name);
     return true;
   }
@@ -414,6 +453,10 @@ export class PendingBattle {
     const game = this.game,
       request = this.request;
     this.generation++;
+    this.readiness?.remove();
+    this.readiness = null;
+    this.preview?.remove();
+    this.preview = null;
     if (request) {
       for (const n of SHELLS) game.scriptUI?.visibility(n, false);
       game.radar?.flash(request.p, false);
@@ -454,11 +497,16 @@ export class PendingBattle {
       return true;
     }
     if (!held) game.pauseGalactic(true);
+    const skipRecovery = game.galaxy.recovery?.state === 'search' && recoveryAuto(game.galaxy, request);
     for (const p of game.galaxy.players) p.bounty = 0;
     const outcome = game.battles.resolveFor(request);
     if (!outcome) {
       game.pauseGalactic(false);
       return this.fight(request);
+    }
+    if (skipRecovery) {
+      missRecovery(game.galaxy);
+      game.galacticLog?.message('Auto-resolve ended the recovery attempt. No prize was boarded.');
     }
     this.resolution = { request, outcome };
     this.present(request, outcome, silent)
@@ -536,28 +584,13 @@ export class PendingBattle {
           ?.list('Allies')
           ?.some(n => key(n) === key([attacker, defender][winnerIndex]));
     const log = game.galacticLog,
-      red = [255, 24, 39],
-      faction = nameOf(db.faction(me)) || me;
+      red = [255, 24, 39];
     const token = (text, ...values) => values.reduce((s, v, i) => s.replace('##' + i, v), text);
     for (const type of [...theirs, ...mine])
       if (type.bool('Is_Named_Hero') || [...type.categories()].some(c => c.includes('HERO')))
-        log?.message(token(db.t('TEXT_AR_HERO_LOSS'), nameOf(type), planetName), { color: red });
-    const a = mine.length,
-      b = theirs.length,
-      kind = space ? 'SPACE' : 'LAND';
-    const verdict = won
-      ? b > a * 3
-        ? 'WIN_MAJOR'
-        : b > a
-          ? 'WIN_REGULAR'
-          : 'WIN_MINOR'
-      : b * 3 < a
-        ? 'LOSS_MAJOR'
-        : a > b
-          ? 'LOSS_REGULAR'
-          : 'LOSS_MINOR';
-    const line = token(db.t(`TEXT_AR_${kind}_${verdict}`), faction, planetName, String(a));
-    log?.message(line, { color: red });
+        log?.message(token(db.t('TEXT_AR_HERO_LOSS'), nameOf(type), planetName), { color: red, planet: p, kind: 'battle' });
+    const line = battleLine(me, won, space, planetName, mine.length, theirs.length);
+    log?.message(line, { color: red, planet: p, kind: 'battle' });
     if (silent || !fighting) return;
     if (game.net) return this.netResult(line);
     const dlg = await openSummary();

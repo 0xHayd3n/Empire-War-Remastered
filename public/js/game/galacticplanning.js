@@ -1,6 +1,6 @@
-import { heroAttachRefused } from './heroattach.js';
+import { typesPresent } from './evaluatetypelist.js';
 import { simRandom } from './simrandom.js';
-import { db } from '../gamedata.js';
+import { db, isCategoryList } from '../gamedata.js';
 import { forceKind, placeStartingForce } from './galaxy.js';
 import {
   aiProductionBlock,
@@ -77,7 +77,7 @@ function forceDefinition(def) {
         .split('|')
         .map(n => n.trim())
         .filter(Boolean),
-      types = [...new Set(names.flatMap(n => baseLevels(db.type(n))))];
+      types = isCategoryList(names) ? [] : [...new Set(names.flatMap(n => baseLevels(db.type(n))))];
     force.specs.push({
       types: types.length ? types : null,
       cats: types.length ? null : names.map(key),
@@ -222,15 +222,19 @@ export class GalacticPlanning {
   weighted() {
     const types = [],
       kinds = [],
+      order = [],
       add = (name, weight) => {
-        const t = name?.__type || db.type(String(name));
-        (t ? types : kinds).push([t || key(name), +weight || 0]);
+        const t = name?.__type || db.type(String(name)),
+          value = +weight || 0;
+        (t ? types : kinds).push([t || key(name), value]);
+        order.push(t ? { type: t, weight: value } : { category: key(name), weight: value });
       };
     return {
       __wrap: true,
       __name: 'WeightedTypeList',
       __weighted: types,
       __kinds: kinds,
+      __order: order,
       Is_Valid: () => true,
       Add_Type: add,
       Parse: (names, weights) => {
@@ -256,6 +260,8 @@ export class GalacticPlanning {
       WeightedTypeList: { __wrap: true, Create: () => this.weighted() },
       EvaluatePerception: (name, owner, target) =>
         this.ai.evaluate(name, owner?.__faction || inst.ai?.player.faction, target?.__planet || target?.__object?.planet),
+      EvaluateTypeList: (owner, target, list) =>
+        typesPresent(game.galaxy, owner?.__faction || inst.ai?.player.faction, target?.__planet || target?.__object?.planet, list),
       GetCurrentTime: {
         __wrap: true,
         __name: 'GetCurrentTime',
@@ -271,7 +277,7 @@ export class GalacticPlanning {
         __call: (owner, equation, flags, probability, range) =>
           this.ai.findTarget(owner?.__faction || inst.ai?.player.faction, equation, flags, probability, null, null, range),
         Reachable_Target: (owner, equation, flags, reach, probability, target, range) =>
-          this.ai.findTarget(owner?.__faction, equation, flags, probability, target?.__planet, reach, range),
+          this.ai.findTarget(owner?.__faction, equation, flags, probability, target?.__planet || target?.__object?.planet, reach, range),
         Best_Of: (force, list, equation) => {
           const owner = force?.__force?.inst?.ai?.player.faction || inst.ai?.player.faction;
           let best,
@@ -315,7 +321,7 @@ export class GalacticPlanning {
         const c = this.ai.controllers.get(key(player?.__faction));
         if (!c) return;
         for (const other of [...this.live])
-          if (other !== inst && other.ai === c && other.state !== 'over' && other.removable !== false) this.stop(other, true);
+          if (other !== inst && other.ai === c && other.state !== 'over' && other.removable !== false) this.stop(other);
       }
     };
     return this.host.environment(inst, values);
@@ -810,7 +816,7 @@ export class GalacticPlanning {
           cache.contexts.set(p, context);
         }
         const kind = strategicProductionKind(type),
-          time = productionTime(g, p, owner, type, context) * (controller.adjustment?.build[kind] ?? 1),
+          time = productionTime(g, p, owner, type, context) * (controller.adjustment?.build?.galactic ?? 1),
           cost = productionCost(g, p, owner, type, context),
           base = productionCost(g, p, owner, type, []);
         const required = type.num('Required_Ground_Base_Level', 0) || type.num('Required_Star_Base_Level', 0),
@@ -905,13 +911,15 @@ export class GalacticPlanning {
       ),
       candidates = [];
     const heroes = def.forces.some(f => !f.flags.has('DENYHEROATTACH')),
-      hero = t => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero');
+      hero = t => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'),
+      // a hero whose own type carries a Lua script joins only magic plans, as in the original game
+      ownScript = t => !!t.str('Lua_Script').trim();
     const existing = cache.entries.filter(
       e =>
         (e.type.bool('Is_Named_Hero') || (def.freeStore && !def.magic)) &&
         (heroes || !hero(e.type)) &&
         !(hero(e.type) && this.reservations.get(e.record)?.def?.magic) &&
-        !options.refused?.has(e.type) &&
+        !(hero(e.type) && ownScript(e.type) && !def.magic) &&
         (!this.reservations.has(e.record) || options.all)
     );
     for (const e of existing) {
@@ -1151,9 +1159,6 @@ export class GalacticPlanning {
     for (const T of [main, escort])
       if (T && picked.length && (!sat(T) || [...T.domains].some(d => T.total[d] > 0 && T.left[d] / T.total[d] > threshold))) return null;
     if (!def.magic && !controller.budget.admits(category, cost, horizon, limit)) return null;
-    const refused = picked.filter(e => !e.production && hero(e.type) && heroAttachRefused(e.type, allCost)).map(e => e.type);
-    if (refused.length && !options.refused) return this.solve(controller, name, target, { ...options, refused: new Set(refused) });
-    if (refused.length) return null;
     if (!def.magic && goal?.buildDelay > 0) {
       const base = picked.reduce((n, e) => n + (e.production ? e.type.num('Build_Time_Seconds', 0) : 0), 0),
         tolerance = base * (controller.adjustment?.build?.galactic ?? 1) * goal.buildDelay;
@@ -1586,7 +1591,7 @@ export class GalacticPlanning {
       Test_Target_Contrast: value => {
         inst.testContrast = value !== false;
       },
-      Get_Goal_Type_Name: () => inst.goal,
+      Get_Goal_Type_Name: () => inst.ai.brain.defs.get(inst.goal)?.typeName ?? inst.goal,
       Get_Planet: () => this.host.planet(planet()),
       Add_Force: wrapped => {
         const object = wrapped?.__object,
@@ -1872,8 +1877,8 @@ export class GalacticPlanning {
             force,
             'Original_Target_Owner_Changed',
             force.wrapper,
-            this.host.player(force.lastOwner),
-            this.host.player(inst.thing?.owner)
+            this.host.ownerPlayer(force.lastOwner),
+            this.host.ownerPlayer(inst.thing?.owner)
           );
           force.lastOwner = inst.thing?.owner;
         }
@@ -1913,6 +1918,15 @@ export class GalacticPlanning {
     }
     for (const job of this.jobs) if (job.complete && job.inst.state === 'over') this.jobs.delete(job);
     this.live = this.live.filter(inst => inst.state !== 'over');
+  }
+  desireBonus(owner, goal, planet) {
+    let sum = 0;
+    const now = this.game.galaxy.time;
+    for (const s of this.bonuses || []) {
+      if (now >= s.end) this.bonuses.delete(s);
+      else if (s.p === planet && key(s.owner) === key(owner) && key(s.name) === key(goal)) sum += s.amount;
+    }
+    return sum;
   }
   stop(inst, kill = false) {
     if (inst.state === 'over') return;
@@ -2092,21 +2106,8 @@ export class GalacticPlanning {
       case 'unallocated':
         return [() => s.inst.budget.requested - s.amount >= -0.0001, () => true];
       case 'bonus':
-        return [
-          () => {
-            if (s.applied) return true;
-            const plan = this.live.find(
-              p => p.state === 'run' && key(p.ai.player.faction) === key(s.owner) && p.goal === key(s.name) && p.thing === s.p
-            );
-            if (plan) {
-              plan.gd = Math.fround((plan.gd || 0) + s.amount);
-              s.applied = true;
-              return true;
-            }
-            return this.game.galaxy.time >= s.end;
-          },
-          () => true
-        ];
+        (this.bonuses ||= new Set()).add(s);
+        return [() => this.game.galaxy.time >= s.end, () => true];
       default:
         return [() => true, () => true];
     }

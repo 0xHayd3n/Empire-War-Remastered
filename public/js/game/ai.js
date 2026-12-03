@@ -3,6 +3,9 @@ import { orderMove, orderAttack, orderGuard } from './orders.js';
 import { aiUseAbilities } from './abilities.js';
 import { loadSpaceBrain, SpaceMind, target } from './spacebrain.js';
 import { simRandom } from './simrandom.js';
+import { scoutCounter } from './scout-response.js';
+import { commanderOrders } from './commander-style.js';
+import { decoyInvestigation } from './tactical-support.js';
 
 const DIFFICULTY = {
   easy: { think: 3.0, income: 0.8, waveBase: 7000, waveGrowth: 1.25, plans: new Set(['pad', 'destroy', 'defend']) },
@@ -44,6 +47,7 @@ export class SkirmishAI {
     this.waveSize = this.cfg.waveBase;
     this.lastCredits = player.credits;
     this.plans = [];
+    this.mineKept = null;
     const foe = world.teams.find(t => t !== player.team && t.station);
     const own = player.spawn || player.team.spawnPoints[0] || { x: 0, y: 0 };
     const entry = world.teams
@@ -52,6 +56,8 @@ export class SkirmishAI {
       .sort((a, b) => Math.hypot(a.x - own.x, a.y - own.y) - Math.hypot(b.x - own.x, b.y - own.y))[0];
     this.enemyStart = foe ? { x: foe.station.x, y: foe.station.y } : entry ? { x: entry.x, y: entry.y } : { x: 0, y: 0 };
     this.brain = null;
+    // A donor's script names and goal tables do not describe the projected roster.
+    if(player.faction.detachment) brain=null;
     this.brainReady =
       brain !== undefined
         ? Promise.resolve((this.brain = brain))
@@ -93,7 +99,7 @@ export class SkirmishAI {
   update(dt) {
     const p = this.player;
     if (p.defeated) return;
-    const goals = this.world.goals,
+    const goals = !p.faction.detachment && this.world.goals,
       h = this.world.scripts,
       leads = !!goals && !(h && h.plansOff);
     if (!goals) {
@@ -112,13 +118,31 @@ export class SkirmishAI {
     this.think();
     this.economy();
     this.production();
-    this.military();
+    if (this.world.sensorDecoys) {
+      const d = decoyInvestigation(this.world, p, this.mine(), this.enemies);
+      if (d) orderMove([d.scout], d.x, d.y);
+    }
+    if (this.world.commanderStyle) {
+      this.personalityOrder = commanderOrders(this.world.commanderStyle, this.world, p, this.mine());
+      if (!this.personalityOrder) this.military();
+    } else this.military();
     this.lastCredits = p.credits;
   }
 
+  // The AI's own squadrons and mobile units. Plans, the free store and goal scoring ask for this list
+  // many times a step and each walk covers every object in the battle, so one walk is kept per step
+  // and battle size; every caller gets its own copy because some add to it.
   mine() {
+    const w = this.world,
+      kept = this.mineKept;
+    if (!kept || kept.time !== w.time || kept.units !== w.units.length || kept.squads !== w.squads.length) {
+      const list = [];
+      for (const e of w.selectablesInto((this.scratch ||= []))) if (e.player === this.player && (e.isSquad || e.isMobile) && !e.hyper && !e.noAI) list.push(e);
+      this.mineKept = { time: w.time, units: w.units.length, squads: w.squads.length, list };
+      return list.slice();
+    }
     const out = [];
-    for (const e of this.world.selectablesInto((this.scratch ||= []))) if (e.player === this.player && (e.isSquad || e.isMobile) && !e.hyper && !e.noAI) out.push(e);
+    for (const e of kept.list) if (!e.hyper && !e.noAI) out.push(e);
     return out;
   }
 
@@ -133,6 +157,7 @@ export class SkirmishAI {
   }
 
   scripted() {
+    if(this.player.faction.detachment)return null;
     const h = this.world.scripts;
     return h && !h.plansOff && h.plans && h.plans.ready ? h.plans : null;
   }
@@ -184,6 +209,7 @@ export class SkirmishAI {
     if (queued >= 3) return;
     const list = w.buildOptions(st, p);
     const options = list.filter(t => !w.cantBuild(st, t, p));
+    if (w.scoutCounters && scoutCounter(w, p, st, options, (this.scoutMemo ||= {}))) return;
     const raises = t =>
       isUpgradeType(t) &&
       (t.bool('Tactical_Build_Increments_Tech_Level') ||

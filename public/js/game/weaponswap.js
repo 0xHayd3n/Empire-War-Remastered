@@ -34,11 +34,15 @@ export function startingWeapon(type, campaign, bought) {
 }
 
 export function fireSound(type, proj) {
-  return (type.list('Projectile_Types').length > 1 && proj && proj.str('SFXEvent_Fire')) || type.str('SFXEvent_Fire');
+  const shot = proj?.str('SFXEvent_Fire').trim() || '';
+  // The weapon swap's authored sound takes precedence. A single-projectile
+  // weapon still inherits its projectile's cue if the unit has no fire event.
+  if (shot && type.list('Projectile_Types').length > 1) return shot;
+  return type.str('SFXEvent_Fire').trim() || shot;
 }
 
 export function weaponFireSound(type, weapon) {
-  return (weapon && weapon.fireSfx) || fireSound(type, weapon && weapon.proj);
+  return weapon?.fireSfx?.trim() || fireSound(type, weapon?.proj);
 }
 
 export function thrownReach(proj) {

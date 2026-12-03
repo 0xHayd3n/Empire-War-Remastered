@@ -2,10 +2,14 @@ import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
 import { BUILD } from '../build.js';
-import { expansion } from '../edition.js';
+import { LS, dir, meta, canPack, readSlot } from './savearchive.js';
+export { listSaves } from './savearchive.js';
 import { contentNow } from '../content.js';
+import { restoreStationOrder } from './stationsupport.js';
+import { restoreBoarding } from './derelicttactical.js';
+import { conditionOf, assignCrewBonus } from './campaignvessels.js';
 import { snapshotGalaxy } from './galaxy.js';
-import { saveBattleScripts } from './tacticalsave.js';
+import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
 import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
 
@@ -39,6 +43,10 @@ export function snapshot(game, name = '') {
 export function withMultiplayer(game, s) {
   const setup = game.setup,
     net = setup.net;
+  if (s.summary) s.summary.family = game.galactic ? setup.menuFamily : setup.campaign?.menuFamily || (setup.instant ? 'instant' : setup.campaign ? undefined : 'skirmish');
+  if (setup.instant && s.setup) { s.setup.instant = setup.instant; s.setup.type = 'instant'; }
+  if (setup.skirmishRosters && s.setup) s.setup.skirmishRosters=setup.skirmishRosters;
+  if (setup.planetBattle && s.setup) s.setup.planetBattle = setup.planetBattle;
   if (s.setup) delete s.setup.net;
   if (!net || (setup.campaign && !game.galactic)) return s;
   const players = setup.players || [];
@@ -78,20 +86,32 @@ export function campaignSetup(game) {
 
 function spaceCampaign(game, ref) {
   const book = game.campaignBook,
-    gone = e => ({ dead: true, retreated: !!e.retreated });
+    gone = e => ({ dead: true, retreated: !!e.retreated, ...(e.vesselId && e.retreated ? { savedCondition: conditionOf(e) } : {}) });
   return {
     setup: campaignSetup(game),
     destroyedBy: game.tacticalCampaign?.destroyedBy || null,
     book: {
+      ...(book.support ? { support: { ...book.support } } : {}),
+      ...(game.setup.campaign.relief === 'supported' ? { reliefYard: book.reliefYard && !book.reliefYard.dead ? ref(book.reliefYard) : null } : {}),
+      ...(book.boarding ? { boarding: { ...game.setup.campaign.recovery, ticks: book.boarding.ticks, void: book.boarding.void } } : {}),
       entity: [...book.entity].map(([gid, e]) => [gid, (!e.dead && ref(e)) || gone(e)]),
+      ...(game.setup.campaign.vesselBattle
+        ? {
+            tickets: game.world.players.filter(p => p.reserveTickets).map(p => [p.id, p.reserveTickets.slice()]),
+            vesselBindings: [...book.entity].filter(([, e]) => e.vesselId).map(([gid, e]) => [gid, e.vesselId])
+          }
+        : {}),
       waiting: book.waiting.map(u => ({
+        ...(u.vessel ? { vessel: u.vessel } : {}),
         gid: u.gid,
         type: u.type.name,
         team: u.team,
         ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {})
       })),
+      ...(book.lostReserve?.length ? { lostReserve: book.lostReserve.slice() } : {}),
       absent: book.absent.slice(),
       station: book.station ? (!book.station.dead && ref(book.station)) || gone(book.station) : null,
+      orbital: [...(book.orbital || [])].map(([gid, e]) => [gid, e && ((!e.dead && ref(e)) || gone(e))]),
       called: [...(book.called || new Map())].map(([team, list]) => [team, list.map(e => (!e.dead && ref(e)) || gone(e))])
     }
   };
@@ -101,13 +121,48 @@ export function restoreSpaceCampaign(game, save, refs) {
   const c = save.campaign,
     book = game.campaignBook;
   if (!c || !book) return;
-  const get = r => (typeof r === 'string' ? refs.get(r) || { dead: true } : { dead: true, retreated: !!(r && r.retreated) });
+  const get = r =>
+    typeof r === 'string'
+      ? refs.get(r) || { dead: true }
+      : { dead: true, retreated: !!r?.retreated, ...(r?.savedCondition ? { savedCondition: r.savedCondition } : {}) };
   book.entity = new Map(c.book.entity.map(([gid, r]) => [gid, get(r)]));
   book.waiting = c.book.waiting
     .map(u => ({ ...u, type: db.type(u.type), ...(u.companyType ? { companyType: db.type(u.companyType) } : {}) }))
     .filter(u => u.type);
+  if (game.setup.campaign?.vesselBattle) {
+    const roster = new Map(
+      [...game.setup.campaign.attacker.units, ...game.setup.campaign.defender.units].filter(r => r.vessel).map(r => [r.gid, r.vessel])
+    );
+    for (const [gid, id] of c.book.vesselBindings || []) {
+      const e = book.entity.get(gid);
+      const vessel = roster.get(gid);
+      if (!e || vessel?.id !== id || (!e.dead && e.type?.name !== 'Calamari_Cruiser')) throw new Error('Inconsistent saved vessel binding');
+      e.vesselId = id;
+      if (vessel.service) assignCrewBonus(e, vessel);
+    }
+    for (const p of game.world.players.filter(p => p.reserveBook === book)) {
+      const slots = c.book.tickets?.find(([id]) => id === p.id)?.[1],
+        waiting = new Map(book.waiting.filter(r => r.team === p.team.id).map(r => [r.gid, r.type]));
+      if (
+        !Array.isArray(slots) ||
+        slots.length > p.reinforcements.length ||
+        !slots.every((gid, i) => gid === null || (waiting.get(gid) === p.reinforcements[i] && waiting.delete(gid))) ||
+        waiting.size
+      )
+        throw new Error('Inconsistent saved reserve tickets');
+      p.reserveTickets = slots.slice();
+    }
+  }
+  if (book.support) book.support = restoreStationOrder(c.book.support);
+  if (book.boarding) restoreBoarding(game.setup.campaign, book, c.book.boarding);
+  book.lostReserve = c.book.lostReserve?.slice();
   book.absent = c.book.absent.slice();
   book.station = c.book.station ? get(c.book.station) : null;
+  if (game.setup.campaign.relief === 'supported') {
+    book.reliefYard = c.book.reliefYard ? get(c.book.reliefYard) : null;
+    if (book.reliefYard) book.reliefYard.reliefSupport = true;
+  }
+  book.orbital = new Map((c.book.orbital || []).map(([gid, r]) => [gid, r && get(r)]));
   book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(get)]));
   if (game.tacticalCampaign && c.destroyedBy) game.tacticalCampaign.destroyedBy = c.destroyedBy;
 }
@@ -120,11 +175,16 @@ function spaceSnapshot(game, name) {
   const ref = e => (e ? (refs.get(e.squad || e) ?? null) : null);
   const order = o => {
     const out = { kind: o.kind };
+    if (o.recovery && w.carrierRecovery) out.recovery = true;
     if (o.x !== undefined) {
       out.x = r1(o.x);
       out.y = r1(o.y);
     }
     if (o.pace !== undefined && o.pace < 1) out.pace = +o.pace.toFixed(3);
+    if (o.guard) {
+      const g = ref(o.guard);
+      if (g) out.guard = g;
+    }
     if (o.target) {
       const t = ref(o.target);
       if (t) out.target = t;
@@ -156,6 +216,8 @@ function spaceSnapshot(game, name) {
     const o = { x: r1(x), y: r1(y), z: r1(u.z), h: +u.heading.toFixed(3), hu: r1(u.health), sh: r1(u.shield) };
     if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
     if (u.energy) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
+    const fl = scriptFlags(u);
+    if (fl) o.fl = fl;
     return o;
   };
   const unit = u => {
@@ -188,6 +250,7 @@ function spaceSnapshot(game, name) {
     if (u.limbo) o.limbo = 1;
     if (u.noOpportunity) o.nof = 1;
     if (u.flagship) o.flag = 1;
+    if (u.playerHoldFire) o.holdFire = true;
     const riders = w.flagshipRiders?.get(u);
     if (riders?.length) o.riders = riders.map(t => t.name);
     const carry = w.carriedBy ? w.carriedBy(u) : [];
@@ -205,7 +268,11 @@ function spaceSnapshot(game, name) {
       order: order(s.order),
       f: s.fighters.map(body)
     };
+    if (s.mapIndex !== undefined) o.m = s.mapIndex;
     if (s.alone) o.alone = 1;
+    if (s.playerHoldFire) o.holdFire = true;
+    const fl = scriptFlags(s);
+    if (fl) o.fl = fl;
     if (s.queue && s.queue.length) o.way = s.queue.map(order);
     if (s.target) {
       const t = ref(s.target);
@@ -239,6 +306,8 @@ function spaceSnapshot(game, name) {
       const q = queues(u);
       if (q.length) o.q = q;
       if (u.everSeenBy) o.seen = u.everSeenBy;
+      const fl = scriptFlags(u);
+      if (fl) o.fl = fl;
     }
     if (Object.keys(o).length) map[u.mapIndex] = o;
   }
@@ -246,29 +315,27 @@ function spaceSnapshot(game, name) {
   const setup = game.setup;
   const campaign = setup.campaign && game.campaignBook ? spaceCampaign(game, ref) : undefined;
   const thingRef = u => (u.squad ? (r => (r ? r + '.' + u.squad.fighters.indexOf(u) : null))(ref(u.squad)) : ref(u));
-  let scripts = null;
-  try {
-    scripts = saveBattleScripts(game, thingRef);
-  } catch (error) {
-    console.warn('the battle is saved without its scripts (they start over when it is loaded):', error.message || error);
-  }
+  const { scripts, lost } = trySaveBattleScripts(game, thingRef);
   return {
     format: 'sw-revival-save',
     version: SAVE_VERSION,
     build: BUILD,
     saved: new Date().toISOString(),
     ...(campaign ? { campaign } : {}),
+    ...(lost ? { scriptsLost: lost } : {}),
     name:
       name ||
       `${game.map.planet || db.t(game.map.textId) || 'Skirmish'} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
     setup: {
+      ...(w.carrierRecovery ? { carrierRecovery: true } : {}),
+      ...(w.sensorDecoys ? { sensorDecoys: true } : {}),
       mapFile: setup.mapFile,
       credits: setup.credits,
       popCap: setup.popCap,
       fog: setup.fog,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
-      players: setup.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty }))
+      players: setup.players.map(p => ({ human: !!p.human, team: p.team, ...(p.skirmishFaction ? {skirmishFaction:p.skirmishFaction} : {}), color: p.color, difficulty: p.difficulty, ...(p.human && p.livery ? { livery: p.livery } : {}) }))
     },
     mode: 'space',
     summary: {
@@ -280,6 +347,8 @@ function spaceSnapshot(game, name) {
     },
     battle: {
       kind: 'space',
+      ...(w.sensorDecoys && w.decoy ? { decoy: { ...w.decoy } } : {}),
+      physicsRule: w.battlePhysicsRule || game.setup.battlePhysicsRule || 0,
       time: r1(w.time),
       environment: game.map.activeEnvironment,
       speed: game.speed,
@@ -292,6 +361,7 @@ function spaceSnapshot(game, name) {
         ...(p.manualSpan ? { manual: [p.manualStart, p.manualSpan] } : {})
       })),
       entities: ents.map(e => (e.isSquad ? squad(e) : unit(e))),
+      ...(w.ramImpacts?.held.size ? {ramContacts:w.ramImpacts.snapshot(thingRef)} : {}),
       ...(w.carried && w.carried.length
         ? { carried: w.carried.map(c => ({ p: c.owner.id, type: c.type.name, company: c.company.name })) }
         : {}),
@@ -414,7 +484,10 @@ export function validate(s) {
 export function restore(game, save) {
   const snap = upgrade(save).battle;
   const w = game.world;
-  const P = id => w.players.find(p => p.id === id) || null;
+  // a squadron the map puts down for the neutral side (AotR Zhar's Tydirium shuttle) is saved with its owner -1: it
+  // has to come back, or the battle thread starts without it
+  const P = id =>
+    w.players.find(p => p.id === id) || (id === w.neutral?.id ? w.neutral : (w.bystanders || []).find(p => p.id === id)) || null;
   const missing = [];
 
   const upgradeStation = w.upgradeStation;
@@ -456,6 +529,7 @@ export function restore(game, save) {
           h.alive = false;
           h.health = 0;
           h.smoke = true;
+          u.smokingPoints++;
           if (h.part) h.part.visible = false;
           if (h.decal) h.decal.visible = true;
         } else h.health = Math.min(h.maxHealth, o.hps[i] * k);
@@ -499,6 +573,7 @@ export function restore(game, save) {
     if (o.seen) u.everSeenBy = o.seen;
     if (o.limbo) u.limbo = true;
     if (o.nof) u.noOpportunity = true;
+    applyScriptFlags(u, o.fl);
   }
   w.units = w.units.filter(u => !u.dead);
   w.unitGridN = Infinity;
@@ -524,6 +599,11 @@ export function restore(game, save) {
     if (o.carry) w.carry?.(o.carry, p, e);
     if (o.flag) e.flagship = true;
     if (o.riders?.length) (w.flagshipRiders ||= new Map()).set(e, o.riders.map(n => db.type(n)).filter(Boolean));
+    if (e.isSquad && o.m !== undefined) {
+      // a squadron the map placed keeps its place, so the mission's Find_Hint still finds it
+      e.mapIndex = o.m;
+      w.mapObjects?.set(o.m, [e]);
+    }
     if (e.isSquad) {
       while (e.fighters.length > o.f.length) {
         const f = e.fighters.pop();
@@ -532,7 +612,12 @@ export function restore(game, save) {
       e.fighters.forEach((f, k) => {
         place(f, o.f[k]);
         damage(f, o.f[k]);
+        if (o.f[k].limbo) f.limbo = true;
+        if (o.f[k].nof) f.noOpportunity = true;
+        applyScriptFlags(f, o.f[k].fl);
       });
+      applyScriptFlags(e, o.fl);
+      if (e.scriptSelectable === false) for (const f of e.fighters) f.selectable = false;
       e.x = o.x;
       e.y = o.y;
       e.heading = o.h;
@@ -554,6 +639,10 @@ export function restore(game, save) {
       if (o.inc !== undefined && e.income) e.income.timer = o.inc;
       if (o.sw) e.swarm = { ...o.sw };
       if (o.seen) e.everSeenBy = o.seen;
+      // a script's Hide_Object / Prevent_Opportunity_Fire survives the reload
+      if (o.limbo) e.limbo = true;
+      if (o.nof) e.noOpportunity = true;
+      applyScriptFlags(e, o.fl);
     }
     made.push(e);
     refs.set('e' + i, e);
@@ -574,11 +663,13 @@ export function restore(game, save) {
   const order = o => {
     if (!o) return { kind: 'idle' };
     const out = { kind: o.kind };
+    if (o.recovery === true && w.carrierRecovery && o.kind === 'guard') out.recovery = true;
     if (o.x !== undefined) {
       out.x = o.x;
       out.y = o.y;
     }
     if (o.pace !== undefined) out.pace = o.pace;
+    if (o.guard) out.guard = get(o.guard) || undefined;
     if (o.target) {
       out.target = get(o.target);
       if (!out.target && (o.kind === 'attack' || o.kind === 'guard')) return { kind: 'idle' };
@@ -609,7 +700,8 @@ export function restore(game, save) {
     const e = made[i];
     if (!e) return;
     e.setOrder(order(o.order));
-    if (o.alone) e.alone = true;
+    if (o.holdFire === true) e.playerHoldFire = true;
+    e.alone = !!o.alone;
     if (o.way) e.queue = o.way.map(order);
     const t = get(o.target);
     if (t) e.target = e.isSquad ? t : t.isSquad ? t.fighters[0] || null : t;
@@ -672,38 +764,7 @@ export function restore(game, save) {
       else if (!r) w.storyBlips.set(n, { x, y });
     }
   }
-  if (snap.superweapons && w.tacticalSuperweapons) {
-    const t = w.tacticalSuperweapons,
-      o = snap.superweapons;
-    t.disableDepth = o.depth || 0;
-    t.destroyed = !!o.destroyed;
-    t.frame = o.frame || 0;
-    for (const saved of o.records || []) {
-      const unit = get(saved.unit);
-      if (!unit) continue;
-      t.add(unit);
-      const r = t.record(unit);
-      if (!r) continue;
-      const type = saved.targetType ? db.type(saved.targetType) : null;
-      let target = saved.target ? get(saved.target) : null;
-      if (!target && saved.at && type)
-        target =
-          t.targets
-            .filter(x => x.type === type || x.type?.name === type.name)
-            .sort((a, b) => Math.hypot(a.x - saved.at[0], a.y - saved.at[1]) - Math.hypot(b.x - saved.at[0], b.y - saved.at[1]))[0] || null;
-      Object.assign(r, {
-        state: saved.state,
-        initialized: !!saved.initialized,
-        target,
-        targetType: type,
-        speed: saved.speed || 0,
-        acceleration: saved.acceleration || 0,
-        left: saved.left || 0,
-        previousDistance: saved.previousDistance || 0,
-        transform: saved.transform || null
-      });
-    }
-  }
+  restoreTacticalSuperweapons(w, snap.superweapons, get);
   if (Array.isArray(snap.specialWeapons))
     w.specialWeapons = snap.specialWeapons.flatMap(o => {
       const t = db.type(o.type),
@@ -720,7 +781,14 @@ export function restore(game, save) {
       if (sw.left > 0 && (!sw.proj || !sw.target)) sw.left = 0;
       return [sw];
     });
+  w.ramImpacts?.restore(snap.ramContacts,r=>{
+    const [id,slot]=String(r).split('.'), e=refs.get(id);
+    return slot===undefined ? e : e?.fighters?.[+slot];
+  });
   w.time = snap.time || 0;
+  const d = snap.decoy;
+  if (w.sensorDecoys && d && w.players[d.owner]?.human && [d.x, d.y, d.until].every(Number.isFinite))
+    w.decoy = { owner: d.owner, x: d.x, y: d.y, until: Math.min(w.time + 25, d.until), investigated: d.investigated === true };
   w.recountPop();
   w.updateVisibility();
   return { refs, missing: [...new Set(missing)] };
@@ -750,63 +818,54 @@ export function restoreView(game, save, refs) {
   if (sel.length) game.ui.select(sel, false);
 }
 
-const OWN = expansion() ? '' : '-eaw';
-const LS = 'swr-save' + OWN + ':';
-async function dir() {
-  try {
-    if (!navigator.storage || !navigator.storage.getDirectory) return null;
-    const root = await navigator.storage.getDirectory();
-    const d = await root.getDirectoryHandle('saves' + OWN, { create: true });
-    return 'createWritable' in FileSystemFileHandle.prototype ? d : null;
-  } catch {
-    return null;
-  }
-}
-const meta = (id, s) => ({
-  id,
-  name: s.name,
-  saved: s.saved,
-  summary: s.summary || {},
-  build: s.build,
-  ...(s.multiplayer ? { mp: s.multiplayer } : {})
-});
-
-const canPack = () => typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
 const pack = async text =>
   new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
-const unpack = async blob => new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text();
-
-export async function listSaves() {
-  const out = [];
-  const d = await dir();
-  if (d) {
-    const listed = new Set();
-    for await (const [fname, h] of d.entries()) {
-      if (h.kind !== 'file' || !fname.endsWith('.meta')) continue;
-      try {
-        out.push(JSON.parse(await (await h.getFile()).text()));
-        listed.add(fname.slice(0, -5));
-      } catch {}
+// a save from another player: a few hundred KB of gzip can stand for gigabytes, so stop reading past a limit
+const PEER_SAVE_MAX = 128 * 1024 * 1024;
+const TOO_LARGE = 'The saved game is too large.';
+async function unpackCapped(blob, limit) {
+  const reader = blob.stream().pipeThrough(new DecompressionStream('gzip')).getReader(),
+    text = new TextDecoder(),
+    parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if ((size += value.length) > limit) {
+      reader.cancel().catch(() => {});
+      throw new Error(TOO_LARGE);
     }
-    for await (const [fname, h] of d.entries()) {
-      if (h.kind !== 'file' || !fname.endsWith('.json') || listed.has(fname.slice(0, -5))) continue;
-      try {
-        out.push(meta(fname.slice(0, -5), JSON.parse(await (await h.getFile()).text())));
-      } catch {}
-    }
-  } else {
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k.startsWith(LS)) {
-          try {
-            out.push(meta(k.slice(LS.length), JSON.parse(localStorage.getItem(k))));
-          } catch {}
-        }
-      }
-    } catch {}
+    parts.push(text.decode(value, { stream: true }));
   }
-  return out.sort((a, b) => (a.saved < b.saved ? 1 : -1));
+  parts.push(text.decode());
+  return parts.join('');
+}
+
+// One write at a time per slot (across tabs where the browser has Web Locks): two overlapping
+// saves could otherwise each delete the payload the other one just wrote.
+const slotQueue = new Map();
+function inSlot(id, fn) {
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) return navigator.locks.request(LS + id, fn);
+  const run = (slotQueue.get(id) || Promise.resolve()).then(fn, fn);
+  const tail = run.catch(() => {});
+  slotQueue.set(id, tail);
+  tail.then(() => slotQueue.get(id) === tail && slotQueue.delete(id));
+  return run;
+}
+
+async function writeFile(d, name, data) {
+  const existed = !!(await d.getFileHandle(name).catch(() => null));
+  let w = null;
+  try {
+    w = await (await d.getFileHandle(name, { create: true })).createWritable();
+    await w.write(data);
+    await w.close();
+  } catch (error) {
+    // the old contents stay until close(); a file made for this write goes again
+    await w?.abort().catch(() => {});
+    if (!existed) await d.removeEntry(name).catch(() => {});
+    throw error;
+  }
 }
 
 export async function putSave(snap, id = null) {
@@ -815,13 +874,22 @@ export async function putSave(snap, id = null) {
   const d = await dir();
   if (d) {
     const packed = text.length > 262144 && canPack();
-    const w = await (await d.getFileHandle(id + (packed ? '.swz' : '.json'), { create: true })).createWritable();
-    await w.write(packed ? await pack(text) : text);
-    await w.close();
-    await d.removeEntry(id + (packed ? '.json' : '.swz')).catch(() => {});
-    const m = await (await d.getFileHandle(id + '.meta', { create: true })).createWritable();
-    await m.write(JSON.stringify(meta(id, snap)));
-    await m.close();
+    try {
+      await inSlot(id, async () => {
+        const data = packed ? await pack(text) : text;
+        // without a .meta the list reads the data itself, so a cut-off write never shows the old name
+        await d.removeEntry(id + '.meta').catch(() => {});
+        await writeFile(d, id + (packed ? '.swz' : '.json'), data);
+        await d.removeEntry(id + (packed ? '.json' : '.swz')).catch(() => {});
+        await writeFile(d, id + '.meta', JSON.stringify(meta(id, snap))).catch(() => {});
+      });
+    } catch (error) {
+      if (error?.name === 'QuotaExceededError')
+        throw new Error(
+          'This browser has no room to keep a game of this size (' + Math.round(text.length / 1048576) + ' MB): download it instead.'
+        );
+      throw error;
+    }
   } else {
     try {
       localStorage.setItem(LS + id, text);
@@ -831,17 +899,13 @@ export async function putSave(snap, id = null) {
       );
     }
   }
+  if (id !== 'resume') globalThis.window?.dispatchEvent?.(new Event('swr-save-list-changed'));
   return id;
 }
 
 export async function getSave(id) {
   try {
-    const d = await dir();
-    let text;
-    if (d) {
-      const packed = await d.getFileHandle(id + '.swz').catch(() => null);
-      text = packed ? await unpack(await packed.getFile()) : await (await (await d.getFileHandle(id + '.json')).getFile()).text();
-    } else text = localStorage.getItem(LS + id);
+    const text = await readSlot(id, inSlot);
     return text ? upgrade(JSON.parse(text)) : null;
   } catch {
     return null;
@@ -850,12 +914,16 @@ export async function getSave(id) {
 
 export async function deleteSave(id) {
   const d = await dir();
-  if (d) for (const ext of ['.json', '.swz', '.meta']) await d.removeEntry(id + ext).catch(() => {});
+  if (d)
+    await inSlot(id, async () => {
+      for (const ext of ['.json', '.swz', '.meta']) await d.removeEntry(id + ext).catch(() => {});
+    });
   else {
     try {
       localStorage.removeItem(LS + id);
     } catch {}
   }
+  if (id !== 'resume') globalThis.window?.dispatchEvent?.(new Event('swr-save-list-changed'));
 }
 
 export function downloadSave(snap) {
@@ -884,15 +952,21 @@ export async function packSave(snap) {
   return { gz: btoa(bin) };
 }
 
-export async function unpackSave(p) {
-  if (p.json) return upgrade(JSON.parse(p.json));
+export async function unpackSave(p, limit = PEER_SAVE_MAX) {
+  if (!p || typeof p !== 'object') throw new Error('The saved game could not be read.');
+  if (typeof p.json === 'string' && p.json) {
+    if (p.json.length > limit) throw new Error(TOO_LARGE);
+    return upgrade(JSON.parse(p.json));
+  }
+  if (typeof p.gz !== 'string') throw new Error('The saved game could not be read.');
+  if (p.gz.length > Math.ceil(limit / 3) * 4) throw new Error(TOO_LARGE);
   const bin = atob(p.gz),
     bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return upgrade(JSON.parse(await unpack(new Blob([bytes]))));
+  return upgrade(JSON.parse(await unpackCapped(new Blob([bytes]), limit)));
 }
 
-export async function importSaveFile(file) {
+export async function readSaveFile(file) {
   if (file.size > 20 * 1024 * 1024) throw new Error('That file is too large to be a save.');
   let snap;
   try {
@@ -902,5 +976,45 @@ export async function importSaveFile(file) {
   }
   const why = validate(snap);
   if (why) throw new Error(why);
+  return snap;
+}
+
+export async function importSaveFile(file) {
+  const snap = await readSaveFile(file);
   return { id: await putSave(snap), snap };
+}
+
+// Puts a battle's tactical superweapons back: depth, frame and each weapon's record. `get` maps a save reference to
+// its entity.
+export function restoreTacticalSuperweapons(w, o, get) {
+  if (!o || !w.tacticalSuperweapons) return;
+  const t = w.tacticalSuperweapons;
+  t.disableDepth = o.depth || 0;
+  t.destroyed = !!o.destroyed;
+  t.frame = o.frame || 0;
+  for (const saved of o.records || []) {
+    const unit = get(saved.unit);
+    if (!unit) continue;
+    t.add(unit);
+    const r = t.record(unit);
+    if (!r) continue;
+    const type = saved.targetType ? db.type(saved.targetType) : null;
+    let target = saved.target ? get(saved.target) : null;
+    if (!target && saved.at && type)
+      target =
+        t.targets
+          .filter(x => x.type === type || x.type?.name === type.name)
+          .sort((a, b) => Math.hypot(a.x - saved.at[0], a.y - saved.at[1]) - Math.hypot(b.x - saved.at[0], b.y - saved.at[1]))[0] || null;
+    Object.assign(r, {
+      state: saved.state,
+      initialized: !!saved.initialized,
+      target,
+      targetType: type,
+      speed: saved.speed || 0,
+      acceleration: saved.acceleration || 0,
+      left: saved.left || 0,
+      previousDistance: saved.previousDistance || 0,
+      transform: saved.transform || null
+    });
+  }
 }

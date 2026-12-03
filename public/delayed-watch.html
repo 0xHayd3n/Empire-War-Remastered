@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Delayed tactical view · Universal</title>
+    <link rel="stylesheet" href="delayed-watch.css" />
+    <script type="module" src="./js/game/delayed-watch-page.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Delayed tactical view</h1>
+      <p>Host team vision · 60 seconds behind the match · Read-only</p>
+      <p id="status" role="status">Waiting for the host…</p>
+      <canvas
+        width="900"
+        height="560"
+        aria-label="Delayed map of contacts; friendly units are circles, observed opponents are diamonds."
+      ></canvas>
+      <p>Large markers are stations. Small markers are fighter squadrons. Hidden contacts are not displayed.</p>
+    </main>
+  </body>
+</html>

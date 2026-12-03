@@ -1,4 +1,5 @@
 import { cpSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
+import { buildFiberAssets } from './build-fiber-assets.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -17,15 +18,17 @@ execFileSync(process.execPath, [path.join(web, 'tools', 'test-module-graph.mjs')
 const commit = run('git', ['rev-parse', '--short', 'HEAD']);
 const build = commit + (run('git', ['status', '--porcelain', '--', 'public']) ? '-dirty' : '');
 
-const skip = new Set([path.join('vendor', 'ffmpeg')]);
+const skip = new Set([path.join('vendor', 'ffmpeg'), path.join('vendor', 'fiber')]);
 rmSync(dist, { recursive: true, force: true });
 cpSync(pub, dist, { recursive: true, filter: src => !skip.has(path.relative(pub, src)) });
+
+buildFiberAssets(web, dist);
 
 writeFileSync(path.join(dist, 'js', 'build.js'), `export const BUILD = '${build}';\n`);
 writeFileSync(path.join(dist, 'build.json'), JSON.stringify({ build }) + '\n');
 writeFileSync(
   path.join(dist, 'js', 'deploy.js'),
-  `export const LOBBY = ${JSON.stringify(LOBBY)};\nexport const FFMPEG = ${JSON.stringify(FFMPEG)};\n`
+  `export const LOBBY = ${JSON.stringify(LOBBY)};\nexport const SITE = 'https://playeaw.com';\nexport const FFMPEG = ${JSON.stringify(FFMPEG)};\n`
 );
 writeFileSync(path.join(dist, '_headers'), '/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n');
 writeFileSync(path.join(dist, '404.html'), '<!doctype html><meta charset="utf-8"><title>Not found</title><p>Not found.</p>\n');
@@ -42,4 +45,5 @@ run('node', [
     .map(f => path.join('dist', f))
 ]);
 
+execFileSync(process.execPath, [path.join(web, 'tools', 'test-rapier-runtime.mjs'), dist], { stdio: 'inherit' });
 console.log(`built dist/ (${build})`);

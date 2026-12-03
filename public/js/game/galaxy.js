@@ -1,3 +1,10 @@
+import { restorePaint } from './appearancechoices.js';
+import { localRebels, restoreHire } from './mercenarycontract.js';
+import { restoreRecovery } from './derelictrecovery.js';
+import { restoreConvoy } from './convoycontract.js';
+import { restoreVessels } from './campaignvessels.js';
+import { restoreUniversalRules } from './universalrules.js';
+import { campaignCapOptions, restoreCampaignCaps } from './campaigncaps.js';
 import { db, ObjType, loadFileList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -7,6 +14,14 @@ import { strategicStealth } from './galacticfog.js';
 import { setDiplomacy } from './galacticrelation.js';
 import { overrideState } from './abilityoverride.js';
 import { unlockBelowTech } from './galacticproduction.js';
+import { surfaceReachable } from './galacticpolitics.js';
+import { unitNameFor, unitNamesState, restoreUnitNames } from './unitnames.js';
+import { readPatrol } from './fleet-patrol.js';
+import { readLedger } from './economy-ledger.js';
+import { readDeal } from './neutral-deals.js';
+import { restoreOperations } from './campaign-operations.js';
+import { restoreGalaxyDesk } from './galaxy-desk.js';
+import { localQuartermaster, readQuartermaster, readRecon, safeCallsign } from './quartermaster-rules.js';
 
 let orbitListener = null;
 export function onOrbit(fn) {
@@ -97,8 +112,8 @@ function newFleet(fleets, planet, owner) {
 
 export function placeStartingForce(p, owner, type, fleets, depth = 0, seen = new Set()) {
   const kind = forceKind(type),
-    open = !p.destroyed && p.type.bool('Planet_Surface_Accessible', true);
-  if (seen.has(type) || (!open && ['skip', 'ground structure'].includes(kind)) || (p.destroyed && kind === 'station')) return undefined;
+    open = surfaceReachable(p);
+  if (seen.has(type) || (!open && ['skip', 'ground structure'].includes(kind))) return undefined;
   seen.add(type);
   let record;
   if (kind === 'station') {
@@ -297,6 +312,47 @@ export function isHumanFaction(g, faction) {
   return !!id && (g.humans ? g.humans.includes(id) : id === String(g.active || '').toUpperCase());
 }
 
+const visibilitySnapshot = v => ({
+  viewer: v.viewer,
+  clock: v.clock,
+  planets: v.planets.map(p => ({
+    discovered: p?.discovered,
+    revealFrames: p?.revealFrames,
+    rememberedOwner: p?.rememberedOwner,
+    mask: p?.mask || 0,
+    ...(Number.isFinite(p?.surveyed) && p.surveyed >= 0 ? { surveyed: p.surveyed } : {})
+  }))
+});
+const visibilityState = v => ({ viewer: v.viewer, clock: v.clock || 0, planets: (v.planets || []).map(p => ({ ...p })) });
+
+// every fleet and unit record gets an id that multiplayer orders name, since array positions shift before an order runs;
+// called from the lockstep simulation only, so all peers hand out the same ids
+export function stampIds(g) {
+  const seen = new Set();
+  let next = Math.max(1, g.nextId || 1);
+  const stamp = x => {
+    if (!Number.isInteger(x.nid) || x.nid <= 0 || seen.has(x.nid)) x.nid = next++;
+    else if (x.nid >= next) next = x.nid + 1;
+    seen.add(x.nid);
+  };
+  for (const f of g.fleets) {
+    stamp(f);
+    for (const u of f.units) stamp(u);
+  }
+  for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) stamp(u);
+  g.nextId = next;
+}
+
+// Every galactic object of a type with a name list gets its name once, the first step it exists, in the same order
+// on every machine; null marks one that was looked at and has none.
+export function nameGalacticUnits(g) {
+  const name = x => {
+    if (x.unitName === undefined) x.unitName = unitNameFor(x.type);
+  };
+  for (const f of g.fleets) for (const u of f.units) name(u);
+  for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) name(u);
+}
+
 export function snapshotGalaxy(g) {
   const n = t => (t ? t.name : null),
     list = l =>
@@ -306,41 +362,70 @@ export function snapshotGalaxy(g) {
         x.markerId ?? -1,
         {
           checkContestedSpace: x.checkContestedSpace,
+          ...(x.nid ? { nid: x.nid } : {}),
+          ...(x.unitName ? { unitName: x.unitName } : {}),
           ...(x.detectNext ? { detectNext: { ...x.detectNext } } : {}),
-          ...(Number.isInteger(x.guiIndex) ? { guiIndex: x.guiIndex } : {})
+          ...(Number.isInteger(x.guiIndex) ? { guiIndex: x.guiIndex } : {}),
+          ...(x.speedScale ? { speedScale: x.speedScale } : {}),
+          ...(x.noAI ? { noAI: true } : {})
         }
       ]);
   return {
     campaign: g.campaign.name,
+    ...campaignCapOptions(g),
+    ...(g.universalPath ? { universalPath: 1 } : {}),
+    ...(g.vessels ? { vessels: { ...g.vessels } } : {}),
+    ...(g.convoy ? { convoy: { ...g.convoy } } : {}),
+    ...(g.recovery ? { recovery: { ...g.recovery } } : {}),
+    ...(g.hire ? { hire: { ...g.hire } } : {}),
+    ...(g.fighterSupport ? { fighterSupport: true } : {}),
+    ...(g.paintKeys ? { paintPolicy: { keys: [...g.paintKeys], ...(g.paint ? { orders: structuredClone(g.paint) } : {}) } } : {}),
+    ...(g.universalRules ? { universalRules: structuredClone(g.universalRules) } : {}),
     ...(g.humans ? { humans: g.humans.slice() } : {}),
     time: g.time || 0,
+    ...(g.nextId ? { nextId: g.nextId } : {}),
+    unitNames: unitNamesState(),
     sabotageOff: !!g.sabotageOff,
     victoryMovies: !!g.victoryMovies,
     fiscal: g.fiscal ? { ...g.fiscal } : null,
     ai: g.aiSnapshot?.() ?? g.aiSaved ?? null,
     story: g.storySnapshot?.() ?? g.storySaved ?? null,
-    storyLua: g.storyLuaSnapshot?.() ?? g.storyLuaSaved ?? null,
+    storyLua: g.storyLuaReady ?? g.storyLuaSnapshot?.() ?? g.storyLuaSaved ?? null,
     scriptUI: g.scriptUISnapshot?.() ?? g.scriptUISaved ?? null,
+    screenText: g.screenTextSnapshot?.() ?? g.screenTextSaved ?? null,
     hostState: g.hostSnapshot?.() ?? g.hostSaved ?? null,
     storyFlags: g.storyFlagSnapshot?.() ?? g.storyFlagsSaved ?? null,
     retreatDisabled: retreatDisabledList(),
     victory: g.victorySnapshot?.() ?? g.victorySaved ?? null,
     log: g.log ? structuredClone(g.log) : null,
+    ...(g.ledger?.length ? { ledger: readLedger(g.ledger) } : {}),
+    ...(g.neutralDeal ? { neutralDeal: { ...g.neutralDeal } } : {}),
+    ...(g.dockRepair ? { dockRepair: { ...g.dockRepair } } : {}),
+    ...(g.blockade != null ? { blockade: g.blockade } : {}),
+    ...(g.warChronicle?.length ? { warChronicle: g.warChronicle.map(e => ({ ...e })) } : {}),
+    ...(g.worldPins?.length ? { worldPins: [...g.worldPins] } : {}),
+    ...(g.yardRallies && Object.keys(g.yardRallies).length ? { yardRallies: { ...g.yardRallies } } : {}),
+    ...(g.frontTruce ? { frontTruce: { ...g.frontTruce } } : {}),
+    ...(g.quartermaster && localQuartermaster(g) ? { quartermaster: readQuartermaster(g,g.quartermaster) } : {}),
     displayFilters: g.displayFilters || 0,
     autoReveal: g.autoReveal,
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
+    ...(g.groundAutoResolve !== undefined ? { groundAutoResolve: !!g.groundAutoResolve } : {}),
+    ...(g.randomEvents !== undefined ? { randomEvents: !!g.randomEvents } : {}),
     aiPathfinders: !!g.aiPathfinders,
     ...(g.diplomacy ? { diplomacy: { ...g.diplomacy } } : {}),
     visibility: g.visibility
       ? {
-          viewer: g.visibility.viewer,
-          clock: g.visibility.clock,
-          planets: g.visibility.planets.map(v => ({
-            discovered: v.discovered,
-            revealFrames: v.revealFrames,
-            rememberedOwner: v.rememberedOwner,
-            mask: v.mask || 0
-          }))
+          ...visibilitySnapshot(g.visibility),
+          ...(g.visibilityByFaction
+            ? {
+                byFaction: Object.fromEntries(
+                  Object.entries(g.visibilityByFaction)
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => [k, visibilitySnapshot(v)])
+                )
+              }
+            : {})
         }
       : null,
     players: g.players.map(p => ({
@@ -399,6 +484,7 @@ export function snapshotGalaxy(g) {
       piracy: p.piracy || 0,
       ...(p.politicalEffects?.length ? { politicalEffects: p.politicalEffects.map(e => ({ ...e })) } : {}),
       sabotageCount: p.sabotageCount || 0,
+      ...(p.fleetSeq ? { fleetSeq: p.fleetSeq } : {}),
       incomeHaltUntil: p.incomeHaltUntil || 0,
       incomeMult: p.incomeMult ?? 1,
       gambling: p.gambling ? { ...p.gambling } : null,
@@ -435,6 +521,7 @@ export function snapshotGalaxy(g) {
       production: Object.fromEntries(['space', 'ground'].map(k => [k, p.production[k].map(q => ({ ...q, type: n(q.type) }))]))
     })),
     fleets: g.fleets.map(f => ({
+      ...(f.nid ? { nid: f.nid } : {}),
       owner: f.owner,
       planet: f.planet,
       ...(f.slot !== undefined ? { slot: f.slot } : {}),
@@ -445,17 +532,33 @@ export function snapshotGalaxy(g) {
       ...(f.raid !== undefined ? { raid: f.raid } : {}),
       ...(f.landOn !== undefined ? { landOn: f.landOn } : {}),
       ...(f.departSlot !== undefined ? { departSlot: f.departSlot } : {}),
+      ...(f.patrol ? { patrol: f.patrol.slice(), patrolAfter: f.patrolAfter || 0 } : {}),
+      ...(f.callsign ? { callsign: safeCallsign(f.callsign) } : {}),
+      ...(f.recon ? { recon: { ...f.recon } } : {}),
+      ...(f.lift ? { lift: { ...f.lift } } : {}),
       units: f.units.map(u => [
         u.type.name,
         n(u.carries),
         u.markerId ?? -1,
         {
           checkContestedSpace: u.checkContestedSpace,
+          ...(g.vessels && u.vessel ? { vessel: structuredClone(u.vessel) } : {}),
+          ...(g.convoy?.id && u.charter === g.convoy.id ? { charter: u.charter } : {}),
+          ...(g.recovery?.id && u.salvageId === g.recovery.id ? { salvageId: u.salvageId } : {}),
+          ...(g.hire?.id && u.hireId === g.hire.id ? { hireId: u.hireId } : {}),
+          ...((g.vessels?.open || g.convoy?.open || g.recovery?.open || g.hire?.open || g.universalRules?.relief?.open) && u.battleSlot
+            ? { battleSlot: u.battleSlot }
+            : {}),
+          ...(u.nid ? { nid: u.nid } : {}),
+          ...(u.unitName ? { unitName: u.unitName } : {}),
           ...(u.raiding ? { raiding: true } : {}),
+          ...(u.owner ? { owner: u.owner } : {}),
           ...(u.pathfinder ? { pathfinder: true } : {}),
           ...(Number.isInteger(u.guiIndex) ? { guiIndex: u.guiIndex } : {}),
           ...(u.speedScale ? { speedScale: u.speedScale } : {}),
+          ...(u.group !== undefined ? { group: u.group } : {}),
           ...(u.pendingAbility !== undefined ? { pendingAbility: u.pendingAbility } : {}),
+          ...(u.noAI ? { noAI: true } : {}),
           ...(u.detectNext ? { detectNext: { ...u.detectNext } } : {})
         }
       ]),
@@ -470,7 +573,16 @@ export function snapshotGalaxy(g) {
 export function applyGalaxy(g, s) {
   const t = name => (name ? db.type(name) || null : null),
     list = l => l.map(([n, owner, markerId = -1, flags = {}]) => ({ type: t(n), owner, markerId, ...flags })).filter(x => x.type);
+  restoreCampaignCaps(g, s);
+  if (s.universalPath === 1) g.universalPath = 1;
+  else delete g.universalPath;
+  const rules = s.universalPath === 1 && restoreUniversalRules(s.universalRules);
+  if (rules) g.universalRules = rules;
+  else delete g.universalRules;
   g.time = s.time || 0;
+  restoreUnitNames(s.unitNames);
+  if (s.nextId) g.nextId = s.nextId;
+  else delete g.nextId;
   g.diplomacy = s.diplomacy ? { ...s.diplomacy } : undefined;
   setDiplomacy(g.diplomacy);
   g.sabotageOff = !!s.sabotageOff;
@@ -480,19 +592,25 @@ export function applyGalaxy(g, s) {
   g.storySaved = s.story || null;
   g.storyLuaSaved = s.storyLua || null;
   g.scriptUISaved = s.scriptUI || null;
+  g.screenTextSaved = s.screenText || null;
   g.hostSaved = s.hostState || null;
   g.storyFlagsSaved = s.storyFlags || null;
   setRetreatDisabledList(s.retreatDisabled);
   g.victorySaved = s.victory || null;
   g.fiscal = s.fiscal ? { ...s.fiscal } : null;
   g.log = s.log ? structuredClone(s.log) : null;
+  if (g.universalPath === 1 && !s.humans && Array.isArray(s.ledger)) g.ledger = readLedger(s.ledger);
+  else delete g.ledger;
   g.displayFilters = s.displayFilters || 0;
   if (Object.hasOwn(s, 'autoReveal')) g.autoReveal = s.autoReveal;
   if (Object.hasOwn(s, 'campaignAutoResolve')) g.campaignAutoResolve = s.campaignAutoResolve;
+  if (Object.hasOwn(s, 'groundAutoResolve')) g.groundAutoResolve = !!s.groundAutoResolve;
+  if (Object.hasOwn(s, 'randomEvents')) g.randomEvents = !!s.randomEvents;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;
-  g.visibility = s.visibility
-    ? { viewer: s.visibility.viewer, clock: s.visibility.clock || 0, planets: s.visibility.planets.map(v => ({ ...v })) }
-    : null;
+  g.visibility = s.visibility ? visibilityState(s.visibility) : null;
+  g.visibilityByFaction = s.visibility?.byFaction
+    ? Object.fromEntries(Object.entries(s.visibility.byFaction).map(([k, v]) => [k, visibilityState(v)]))
+    : undefined;
   for (const saved of s.players || []) {
     const player = g.players.find(p => p.faction === saved.faction);
     if (player) {
@@ -580,6 +698,7 @@ export function applyGalaxy(g, s) {
     p.piracy = sp.piracy || 0;
     p.politicalEffects = (sp.politicalEffects || []).map(e => ({ ...e }));
     p.sabotageCount = sp.sabotageCount || 0;
+    if (sp.fleetSeq) p.fleetSeq = sp.fleetSeq;
     p.incomeHaltUntil = sp.incomeHaltUntil || 0;
     p.incomeMult = sp.incomeMult ?? 1;
     p.gambling = sp.gambling ? { ...sp.gambling } : null;
@@ -594,6 +713,7 @@ export function applyGalaxy(g, s) {
   });
   g.fleets = s.fleets
     .map(f => ({
+      ...(f.nid ? { nid: f.nid } : {}),
       owner: f.owner,
       planet: f.planet,
       ...(f.slot !== undefined ? { slot: f.slot } : {}),
@@ -604,6 +724,12 @@ export function applyGalaxy(g, s) {
       ...(f.raid !== undefined ? { raid: f.raid } : {}),
       ...(f.landOn !== undefined ? { landOn: f.landOn } : {}),
       ...(f.departSlot !== undefined ? { departSlot: f.departSlot } : {}),
+      ...(localQuartermaster(g) && f.owner===g.active ? {
+        callsign:safeCallsign(f.callsign), recon:readRecon(g,f.recon),
+        ...(Number.isInteger(f.lift?.to) && g.planets[f.lift.to] ? { lift:{to:f.lift.to,evacuation:f.lift.evacuation===true} } : {})
+      } : {}),
+      ...(g.universalPath && !g.humans && f.owner === g.active && readPatrol(f.patrol, g.planets.length)
+        ? { patrol: f.patrol.slice(), patrolAfter: Number.isFinite(f.patrolAfter) ? Math.max(0, f.patrolAfter) : 0 } : {}),
       units: f.units
         .map(([a, b, markerId = -1, flags = {}]) => ({ type: t(a), carries: t(b) || undefined, markerId, ...flags }))
         .filter(u => u.type),
@@ -613,4 +739,15 @@ export function applyGalaxy(g, s) {
       pos: f.pos
     }))
     .filter(f => f.units.length);
+  restoreConvoy(g, s.convoy);
+  restoreRecovery(g, s.recovery);
+  restoreHire(g, s.hire);
+  g.neutralDeal = readDeal(g, s.neutralDeal);
+  if (s.paintPolicy || g.paintKeys) restorePaint(g, s.paintPolicy);
+  if (localRebels(g) && s.fighterSupport === true) g.fighterSupport = true;
+  else delete g.fighterSupport;
+  if (s.vessels || g.vessels) restoreVessels(g, s.vessels);
+  restoreOperations(g, s);
+  restoreGalaxyDesk(g, s);
+  g.quartermaster = readQuartermaster(g,s.quartermaster);
 }

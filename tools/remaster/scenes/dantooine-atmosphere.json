@@ -1,0 +1,10 @@
+{
+  "job":"5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4","map":"_MP_LAND_DANTOOINE.TED","stamp":"8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "skies":["Sunrise_Clear","Sunrise_Rain","Dantooine_Morning"],"motion":"other-bank",
+  "references":["4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590","3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"],
+  "views":[
+    {"id":"squad","note":"Use the deployed formation and its cast shadows to check readability at eye level; the near ground, ledge and skyline should not get the same tint.","probes":{"near":[[0.66,0.60],[0.78,0.41]],"unit":[[0.398,0.417],[0.413,0.416]]}},
+    {"id":"ruin-crossing","note":"Read the stone face against the worn route at command height; check that the far shelves recede without losing the nearer ruin.","probes":{"near":[[0.42,0.43],[0.65,0.48]],"wet":[0.62,0.48,0.11,0.14]}},
+    {"id":"other-bank","note":"Read the bank, bright water and reflected sky together. A strong display highlight is not proof of high reflectance.","probes":{}}
+  ]
+}

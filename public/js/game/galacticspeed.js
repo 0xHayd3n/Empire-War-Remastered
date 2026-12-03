@@ -14,18 +14,19 @@ export function saveStrategicIndex(index) {
     localStorage.setItem(KEY, String(index));
   } catch {}
 }
+// Keep the HUD fast-forward shortcut independent of Universal's saved solo battle speed.
+export const FAST_FORWARD = 2;
 const TACTICAL_KEY = 'swr-tactical-game-speed';
 export function tacticalSpeed() {
   try {
-    const s = parseFloat(localStorage.getItem(TACTICAL_KEY));
-    if (s >= 0.5 && s <= 2) return s;
+    const speed = Number.parseFloat(localStorage.getItem(TACTICAL_KEY));
+    if (speed >= 0.5 && speed <= 2) return speed;
   } catch {}
   return 1;
 }
 export function saveTacticalSpeed(speed) {
-  try {
-    localStorage.setItem(TACTICAL_KEY, String(speed));
-  } catch {}
+  if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) return;
+  try { localStorage.setItem(TACTICAL_KEY, String(speed)); } catch {}
 }
 export const strategicMultiplier =index => STRATEGIC_FRAMES[index] / 30;
 export const strategicIndexOf = speed => {

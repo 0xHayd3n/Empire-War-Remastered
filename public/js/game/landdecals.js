@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadTexture } from '../dds.js';
 import { lighting } from '../model.js';
+import { MovementDust } from '../groundrain.js';
 import { heightAt, CELL } from './terrain.js';
 
 const MAX = 2400,
@@ -89,6 +90,7 @@ export class Decals {
     this.mesh.renderOrder = 1;
     scene.add(this.mesh);
     this.marks = [];
+    this.seated = [];
     this.trails = [];
     this.next = 0;
     this.m = new THREE.Matrix4();
@@ -102,28 +104,79 @@ export class Decals {
     this.lastTime = world.time;
   }
 
-  put(x, y, w, h, angle, { uv, strength, bump, tex = 0 }, fade) {
-    const T = this.world.terrain,
-      i = this.next;
-    this.next = (this.next + 1) % MAX;
-    this.mesh.count = Math.max(this.mesh.count, i + 1);
+  // One mark on the drawn ground: the plane is tilted to the slope under it and lifted
+  // just clear of the surface. Kept separate from the fade record so a mark can be
+  // re-seated on a surface that moved after it was laid.
+  seat(i, x, y, w, h, angle) {
+    const T = this.world.terrain;
     const d = Math.max(4, Math.min(w, h) * 0.35);
-    const gx = (heightAt(T, x + d, y) - heightAt(T, x - d, y)) / (2 * d),
-      gy = (heightAt(T, x, y + d) - heightAt(T, x, y - d)) / (2 * d);
+    const sample = this.heightAt || ((px, py) => heightAt(T, px, py));
+    const gx = (sample(x + d, y) - sample(x - d, y)) / (2 * d),
+      gy = (sample(x, y + d) - sample(x, y - d)) / (2 * d);
     this.up.set(-gx, -gy, 1).normalize();
     this.q.setFromUnitVectors(this.Z, this.up).multiply(this.qz.setFromAxisAngle(this.Z, angle));
-    this.mesh.setMatrixAt(i, this.m.compose(this.p.set(x, y, heightAt(T, x, y) + 0.35), this.q, this.s.set(w, h, 1)));
+    this.mesh.setMatrixAt(i, this.m.compose(this.p.set(x, y, sample(x, y) + 0.35), this.q, this.s.set(w, h, 1)));
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  put(x, y, w, h, angle, { uv, strength, bump, tex = 0 }, fade) {
+    const i = this.next;
+    this.next = (this.next + 1) % MAX;
+    this.mesh.count = Math.max(this.mesh.count, i + 1);
+    this.seat(i, x, y, w, h, angle);
+    this.seated[i] = { x, y, w, h, angle };
     this.uvRect.setXYZW(i, uv[0], uv[1], uv[2], uv[3]);
     this.look.setXYZ(i, strength, bump ? 1 : 0, tex);
     this.marks[i] = { strength, ...fade };
-    this.mesh.instanceMatrix.needsUpdate = this.uvRect.needsUpdate = this.look.needsUpdate = true;
+    this.uvRect.needsUpdate = this.look.needsUpdate = true;
   }
 
-  stamp(name, x, y, heading = 0) {
+  // The ground was dug out around (x, y): marks inside the bowl are blown away, marks
+  // near it settle on the new ground. Reads the seated record, not the fade record,
+  // so a mark re-seated after a moved surface keeps its own place.
+  dug(x, y, R) {
+    let moved = false,
+      faded = false;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const p = this.seated[i],
+        m = this.marks[i];
+      if (!p || !m || m.gone) continue;
+      // the blast's own scorch (stamped just now) stays
+      if (m.born !== undefined && this.world.time - m.born < 1.5) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d - Math.max(p.w, p.h) / 2 > R * 1.4) continue;
+      if (d < R * 0.85) {
+        m.gone = true;
+        this.look.setX(i, 0);
+        faded = true;
+      } else {
+        this.seat(i, p.x, p.y, p.w, p.h, p.angle);
+        moved = true;
+      }
+    }
+    if (moved) this.mesh.instanceMatrix.needsUpdate = true;
+    if (faded) this.look.needsUpdate = true;
+  }
+
+  // A mark is laid on the ground, not welded to the height it sampled. A crater that
+  // opens under it (or a rim that rises through it) has to re-seat it, exactly like the
+  // soot and crater fields already do, or the tracks hang over the new bowl for the rest
+  // of the battle. Only the marks inside the changed patch are resampled.
+  settle(x, y, r) {
+    if (!(r > 0) || !Number.isFinite(x + y + r)) return;
+    const rr = r * r;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const p = this.seated[i];
+      if (!p || (p.x - x) ** 2 + (p.y - y) ** 2 > rr) continue;
+      this.seat(i, p.x, p.y, p.w, p.h, p.angle);
+    }
+  }
+
+  stamp(name, x, y, heading = 0, maxSpan = Infinity) {
     const d = this.world.tables && this.world.tables.decals.get(String(name || '').toUpperCase());
     if (!d || d.additive) return;
     const [c, r] = d.slots[Math.floor(Math.random() * d.slots.length)],
-      k = 1 + (Math.random() * 2 - 1) * d.vary,
+      k = Math.min(1 + (Math.random() * 2 - 1) * d.vary, maxSpan / Math.max(1,d.w,d.h)),
       e = d.span / SHEET;
     this.put(
       x,
@@ -136,11 +189,11 @@ export class Decals {
     );
   }
 
-  surface(group, x, y, heading = 0) {
+  surface(group, x, y, heading = 0, maxSpan = Infinity) {
     const g = this.world.tables && this.world.tables.surface.get(String(group || '').toUpperCase());
     if (!g) return null;
     const e = g.get(groundKind(this.world, x, y)) || g.get('default');
-    if (e && e.decal) this.stamp(e.decal, x, y, heading);
+    if (e && e.decal) this.stamp(e.decal, x, y, heading, maxSpan);
     return e || null;
   }
 
@@ -170,8 +223,13 @@ export class Decals {
     if (!tabs || !tabs.tracks) return;
     for (const u of units) {
       if (u.dead && !u.anim) continue;
-      if (u.structure || u.inside || u.flies || u.bomber || u.seen === false) continue;
-      if (look && (u.x - look.x) ** 2 + (u.y - look.y) ** 2 > look.r * look.r) {
+      if (u.structure || u.inside || u.flies || u.bomber) continue;
+      // Ground the player cannot see, or cannot draw, is not ground to draw a trail on. The
+      // unit keeps driving, so its anchor has to travel with it: dropping the frame without
+      // re-anchoring banks the whole concealed/long-range drive and lays it in one frame as a
+      // backwards burst of up to eight segments (and expires the tracks already behind it).
+      const unseen = u.seen === false;
+      if (unseen || (look && (u.x - look.x) ** 2 + (u.y - look.y) ** 2 > look.r * look.r)) {
         u.evAnim = null;
         if (u.markAt) {
           u.markAt[0] = u.x;
@@ -274,7 +332,10 @@ export class Decals {
       const e = this.surface(ev.surface, x, y, u.heading);
       if (!e) continue;
       if (e.sound && audio && (!u.foot || (this.stepAt = this.stepAt + 1) % 5 === 0)) audio.play(e.sound, x, y);
-      if (e.particle && fx && !u.foot) fx(e.particle, x, y);
+      if (e.particle && fx && !u.foot) {
+        const show = !this.groundWet || (this.dust ||= new MovementDust()).emit(u, e.particle, this.groundWet);
+        fx(e.particle, x, y, show); // A modded particle type can carry a separate authored scorch mark.
+      }
     }
   }
 }
@@ -282,5 +343,7 @@ export class Decals {
 export function scorch(decals, particleType, x, y) {
   const t = db.type(particleType),
     mark = t && t.str('Explosion_Scorch_Mark');
-  if (mark) decals.surface(mark, x, y);
+  // An FX-only script may provide a painted mark but no damage footprint.
+  // Keep its material and aspect ratio, without drawing a building-sized hole.
+  if (mark) decals.surface(mark, x, y, 0, 32);
 }

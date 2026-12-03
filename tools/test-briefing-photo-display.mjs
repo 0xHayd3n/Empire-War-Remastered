@@ -1,16 +1,16 @@
 // Synthetic parsed TED and decoder; no installed game, browser profile or private photos.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { loadMap } from '../public/js/ted.js';
-import { mountBattleArt } from '../public/js/game/battleart.js';
+import { loadMap, mapPhotoReference } from '../public/js/ted.js';
+import { mountBattleArt, mountDossierArt } from '../public/js/game/battleart.js';
 
 const ted = new Uint8Array(8), hash = bytes => createHash('sha256').update(bytes).digest('hex');
-let approved = hash(ted), status = 200, decode;
+let approved = hash(ted), status = 200, decode, endpoint='/api/battle-photo';
 globalThis.location = new URL('http://127.0.0.1/');
 globalThis.fetch = async input => {
   const url = new URL(input, location);
   if (url.pathname.startsWith('/asset/')) return new Response(ted);
-  assert.equal(url.pathname, '/api/battle-photo');
+  assert.equal(url.pathname, endpoint);
   assert.deepEqual(Object.fromEntries(url.searchParams), {map: 'Data/Art/Maps/PORT.TED', kind: 'space', planet: 'Port'});
   return new Response(status === 200 ? new Uint8Array([1]) : null, {status, headers: {'content-type': 'image/jpeg', 'X-Map-SHA256': approved}});
 };
@@ -42,4 +42,8 @@ gone.isConnected = false;
 finish.resolve();
 await pending;
 assert.equal(gone.images.length, 0);
+endpoint='/api/planet-dossier-photo';decode=undefined;
+const ref=mapPhotoReference(setup.map), archive=scene();
+await mountDossierArt(archive,{...setup,map:ref});assert.equal(archive.images.length,1);
+approved=hash(Buffer.from('different bytes'));const mismatch=scene();await mountDossierArt(mismatch,{...setup,map:ref});assert.equal(mismatch.images.length,0);
 console.log('Briefing frame: parsed bytes match, changed bytes, absent attestation, no reviewed entry, and decode after dismissal OK');

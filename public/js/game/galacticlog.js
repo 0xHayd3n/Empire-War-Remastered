@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { viewOptions as prefs } from './viewpreferences.js';
 import { iconUrl } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { openDialog, loadDialogs } from './dialogs.js';
@@ -13,10 +14,29 @@ import {
   techTreeDialog,
   updateHistory
 } from './galacticlogdata.js';
+import { finderEnabled, finderRows } from './shipyardfinder.js';
+import { blueprintRows } from './fleetblueprints.js';
+import { patrolRows } from './fleet-patrol.js';
+import { afterRows } from './campaign-aftermath.js';
+import { ledgerRows } from './economy-ledger.js';
+import { dealRows, signDeal } from './neutral-deals.js';
+import { operationsAllowed, operationsRows } from './operations-board.js';
+import { mountGalaxyDesk } from './galaxy-desk.js';
+import { mountQuartermaster } from './quartermaster-desk.js';
+import { adjustCredits } from './galacticeconomy.js';
+import { logisticsRows } from './conquest-logistics.js';
+import { hireRows, hireEscort } from './mercenarycontract.js';
+import { assignCrew, recoveryRows, settlePrize } from './derelictrecovery.js';
+import { acceptConvoy, convoyRows } from './convoycontract.js';
+import { flagshipRows } from './flagshipcommission.js';
+import { objectiveRows } from './universalobjectives.js';
 import { renderHistory } from './galactichistory.js';
 import { renderTechTree } from './galactictechtree.js';
 import { renderSummary } from './galacticsummary.js';
 import { GalacticEncyclopedia } from './galacticencyclopedia.js';
+import { recordLocation } from './galacticsearch.js';
+import { witnessed } from './galacticwitness.js';
+import { linkPlanets } from './planetlinks.js';
 
 const pictures = new Map();
 export class GalacticLog {
@@ -48,13 +68,19 @@ export class GalacticLog {
     if (this.opened) this.close();
     else this.show();
   }
-  async show(page = this.page, { summary = null } = {}) {
+  async show(page = this.page, { summary = null, yardType = null } = {}) {
     if (!this.opened) {
       this.wasPaused = !!this.game.paused;
       if (this.game.pauseGalactic) this.game.pauseGalactic(true);
       else this.game.paused = true;
       this.opened = true;
     }
+    this.flagshipPrompt = null;
+    this.salvagePrompt = null;
+    this.dealPrompt = null;
+    this.operationsView = null;
+    this.rendezvousDraft = null;
+    this.yardView = yardType ? { type: yardType, page: 0 } : null;
     this.encyclopedia?.hide();
     this.cleanup?.();
     this.cleanup = null;
@@ -133,7 +159,7 @@ export class GalacticLog {
       throw error;
     }
   }
-  async picture(d, id, name, color = [255, 255, 255], frame = false) {
+  async picture(d, id, name, color = [255, 255, 255], frame = false, type = null) {
     const ctl = d.ctl(id);
     if (!ctl) return;
     const request = (ctl._pictureRequest = Symbol());
@@ -167,10 +193,184 @@ export class GalacticLog {
         })()
       );
     const url = await pictures.get(key);
-    if (this.dialog === d && ctl._pictureRequest === request) d.setImage(id, url);
+    if (this.dialog === d && ctl._pictureRequest === request) d.setImage(id, url, type);
+  }
+  fillLog(d) {
+    const game = this.game,
+      g = game.galaxy;
+    const prompt = this.flagshipPrompt,
+      commandRows = () => {
+        if (game.me !== g.active || game.net || !g.vessels) return [];
+        return flagshipRows(g, prompt, next => {
+          this.flagshipPrompt = next;
+          this.fillLog(d);
+        }).map(row =>
+          !row.activate
+            ? row
+            : {
+                ...row,
+                activate: () => {
+                  if (this.opened && this.page === 0 && this.dialog === d && this.flagshipPrompt === prompt && game.me === g.active)
+                    row.activate();
+                }
+              }
+        );
+      };
+    const locate = p => {
+      if (!this.opened || this.dialog !== d || this.page !== 0) return;
+      this.close();
+      game.select(p.index);
+      game.view.x = p.pos[0];
+      game.view.y = p.pos[1];
+      if (game.view.zoom === 1) game.view.planet = p.index;
+    };
+    const yards = () =>
+      finderEnabled(game)
+        ? finderRows(
+            g,
+            this.yardView,
+            view => {
+              if (!this.opened || this.dialog !== d || this.page !== 0) return;
+              this.yardView = view;
+              this.fillLog(d);
+            },
+            locate
+          )
+        : [];
+    const blueprint = () => {
+      if (!finderEnabled(game)) return [];
+      const scope = document.querySelector('meta[name="swr-still-scope"]')?.content || '';
+      return blueprintRows(g, this.blueprintView, `${scope}:${g.campaign.name}:${g.active}`, view => {
+        if (!this.opened || this.dialog !== d || this.page !== 0) return;
+        this.blueprintView = view;
+        this.fillLog(d);
+      }, locate, game.selected);
+    };
+    const ledger = () => ledgerRows(g, this.ledgerOpen, open => {
+      if (!this.opened || this.dialog !== d || this.page !== 0) return;
+      this.ledgerOpen = open;
+      this.fillLog(d);
+    }, locate);
+    const operations = () => operationsRows(game, this.operationsView, locate, tab => {
+      if (!this.opened || this.dialog !== d || this.page !== 0) return;
+      this.operationsView = tab;
+      this.fillLog(d);
+    }, () => this.opened && this.dialog === d && this.page === 0 && !game.busy && !game.over);
+    d.coloredTextList('IDC_DROID_LIST', () =>
+      this.operationsView ? operations() : this.yardView
+        ? yards()
+        : this.blueprintView ? blueprint() : this.ledgerOpen ? ledger() : [
+            ...logRows(g),
+            ...objectiveRows(g, locate),
+            ...dealRows(g, () => this.opened && this.dialog === d && this.page === 0 && !game.over && !game.busy, p => {
+              this.dealPrompt = p;
+              this.fillLog(d);
+            }, locate),
+            ...(this.dealPrompt ? [
+              { text: 'Pay 300 credits · earn 150 per cycle for three cycles with clear orbit and your fleet present.' },
+              { text: 'Sign neutral trade contract', activate: () => {
+                if (!this.opened || this.dialog !== d || this.page !== 0 || game.over || game.busy || !this.dealPrompt) return;
+                const p = this.dealPrompt;
+                this.dealPrompt = null;
+                if (signDeal(g, p, adjustCredits)) game.ui?.refresh();
+                else game.say?.('Contract unavailable: check credits and orbit.');
+                this.fillLog(d);
+              } },
+              { text: 'Cancel contract', activate: () => {
+                this.dealPrompt = null;
+                if (this.dialog === d) this.fillLog(d);
+              } }
+            ] : []),
+            ...afterRows(g, () => this.opened && this.dialog === d && this.page === 0 && !game.over && !game.busy, () => this.fillLog(d)),
+            ...logisticsRows(g, () => this.fillLog(d), locate, () => this.opened && this.dialog === d && this.page === 0 && !game.over && !game.busy),
+            ...(!game.net && g.convoy && game.me === g.active
+              ? convoyRows(
+                  g,
+                  () => {
+                    if (!this.opened || this.dialog !== d || this.page !== 0 || game.over || game.busy || !acceptConvoy(g)) return;
+                    game.mergeFleets();
+                    for (const f of g.fleets) if (!game.fleetViews.has(f)) game.fleetView(f);
+                    game.ui?.refresh();
+                    this.fillLog(d);
+                  },
+                  locate
+                )
+              : []),
+            ...(!game.net && g.recovery && game.me === g.active
+              ? recoveryRows(
+                  g,
+                  this.salvagePrompt,
+                  action => {
+                    if (!this.opened || this.page !== 0 || this.dialog !== d || game.over || game.busy || game.me !== g.active) return;
+                    if (action.kind === 'confirm' && this.salvagePrompt === action.prompt) {
+                      if (settlePrize(g, action.prompt.q, action.prompt.kind === 'release')) {
+                        game.mergeFleets();
+                        for (const f of g.fleets) if (!game.fleetViews.has(f)) game.fleetView(f);
+                        game.ui?.refresh();
+                      }
+                    } else if (action.kind === 'assign') assignCrew(g, action.f, action.u);
+                    this.salvagePrompt = ['refit', 'release'].includes(action.kind) ? action : null;
+                    this.fillLog(d);
+                  },
+                  locate
+                )
+              : []),
+            ...(!game.net && g.hire && game.me === g.active
+              ? hireRows(g, offer => {
+                  if (
+                    !this.opened ||
+                    this.page !== 0 ||
+                    this.dialog !== d ||
+                    game.over ||
+                    game.busy ||
+                    game.me !== g.active ||
+                    !hireEscort(g, offer)
+                  )
+                    return;
+                  game.mergeFleets();
+                  for (const f of g.fleets) if (!game.fleetViews.has(f)) game.fleetView(f);
+                  game.ui?.refresh();
+                  this.fillLog(d);
+                })
+              : []),
+            ...commandRows(),
+            ...patrolRows(game, this.patrolFleet, f => {
+              if (!this.opened || this.dialog !== d || this.page !== 0) return;
+              this.patrolFleet = f;
+              this.fillLog(d);
+            }),
+            ...blueprint(),
+            ...ledger(),
+            ...yards(),
+            ...operations(),
+            ...(operationsAllowed(game) ? [{ text: 'Galaxy tools', activate: () => {
+              const live = () => this.opened && this.dialog === d && this.page === 0 && !game.busy && !game.over;
+              if (live()) mountGalaxyDesk(game, d.el, locate, live);
+            } }, { text:'Quartermaster', activate: () => {
+              const live = () => this.opened && this.dialog === d && this.page === 0 && !game.busy && !game.over;
+              if (live()) mountQuartermaster(game,d.el,locate,live);
+            } }] : [])
+          ],
+      { follow: !this.operationsView }
+    );
   }
   async renderLog(d) {
-    d.coloredTextList('IDC_DROID_LIST', logRows(this.game.galaxy));
+    this.fillLog(d);
+    // double-clicking a planet's name in the log shows that planet
+    const droid = d.ctl('IDC_DROID_LIST');
+    if (droid) {
+      const game = this.game,
+        focus = game.focusPlanet;
+      linkPlanets(droid, {
+        galaxy: game.galaxy,
+        planetViews: game.planetViews,
+        focusPlanet: i => {
+          const ok = focus?.call(game, i);
+          if (ok) this.close();
+          return ok;
+        }
+      });
+    }
     const label = () => d.ctl('IDC_DROID_LIST')?.setAttribute('aria-label', db.t('TEXT_DROID_LOG'));
     label();
     d.onLanguageRefresh(label);
@@ -187,10 +387,10 @@ export class GalacticLog {
     for (const [i, name] of LOG_WEATHER.entries()) work.push(this.picture(d, 'IDC_WEATHER_ICON' + i, name));
     await Promise.all(work);
   }
-  add(text, color) {
+  add(text, color, planet) {
     if (!text) return;
-    appendLog(this.game.galaxy, text, color);
-    if (this.opened && this.page === 0) this.dialog?.coloredTextList('IDC_DROID_LIST', logRows(this.game.galaxy));
+    appendLog(this.game.galaxy, text, color, planet);
+    if (this.opened && this.page === 0 && this.dialog) this.fillLog(this.dialog);
   }
   showType(type) {
     this.encyclopedia?.showType(type, this.page === 0 || this.page === 2);
@@ -204,9 +404,18 @@ export class GalacticLog {
   hideLinked() {
     this.encyclopedia?.hideLinked();
   }
-  message(text, { urgent = true, color = [255, 255, 255], sfx = '' } = {}) {
+  // an event with a place: it is also kept in the per-planet location log (the local player's view, not game state),
+  // but only when the local player could see that planet, so a capture far off in the fog stays out of it
+  locate(planet, text, kind) {
+    const g = this.game.galaxy;
+    if (!witnessed(g, g?.planets?.[planet], this.game.localFaction ?? this.game.me)) return;
+    const entry = recordLocation(g, planet, text, kind);
+    if (entry) this.game.locationUI?.added(entry);
+  }
+  message(text, { urgent = true, color = [255, 255, 255], sfx = '', planet, kind } = {}) {
     if (!text) return;
-    const record = { text, color, sfx, urgent };
+    if (Number.isInteger(planet)) this.locate(planet, text, kind);
+    const record = { text, color, sfx, urgent, planet: Number.isInteger(planet) ? planet : null };
     if (urgent) {
       this.queue.unshift(record);
       this.hold = 0;
@@ -245,10 +454,10 @@ export class GalacticLog {
     }
     if (!this.queue.length) return;
     const record = this.queue.shift();
-    this.add(record.text, record.color);
+    this.add(record.text, record.color, record.planet);
     const faction = db.faction(g.me);
     g.audio?.play(record.sfx || faction.str(record.urgent ? 'SFXEvent_HUD_Advisor_Urgent' : 'SFXEvent_HUD_Advisor_Message'));
-    this.hold = record.text.length * db.constants.num('Advisor_Hint_Duration', 0.1);
+    this.hold = record.text.length * db.constants.num('Advisor_Hint_Duration', 0.1) * prefs.advisorHold;
     if (this.hold > 0 && this.help) {
       this.helpAlpha = 0;
       this.help.root.style.opacity = '0';
@@ -259,6 +468,7 @@ export class GalacticLog {
   close() {
     if (!this.opened) return;
     this.opened = false;
+    this.flagshipPrompt = null;
     this.generation++;
     this.encyclopedia?.hide();
     this.cleanup?.();

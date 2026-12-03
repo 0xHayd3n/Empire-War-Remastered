@@ -102,6 +102,11 @@ export function collides(W, a, b) {
   return true;
 }
 
+// A unit standing where it could not step, inside a structure (a garrison walking out of the building that spawned it,
+// a vehicle a structure was finished over), can neither be routed round nor stand aside there: a contact would hold it
+// at a standstill for good. It takes part in collisions again once it is back on open ground.
+const insideBlocked = (W, u, x, y) => !W.isOpen(x, y, ((u.need || 1) & ~3) | 1);
+
 function gather(W) {
   const out = [];
   for (const u of W.units) {
@@ -112,6 +117,7 @@ function gather(W) {
     }
     if (u.dead || u.structure || u.flies || u.inside || u.flight || u.rope || u.cinematicTransport || u.scriptHidden || !u.squad) continue;
     if (u.squad.box && u.slot) continue;
+    if (insideBlocked(W, u, u.x, u.y)) continue;
     const cls = (u.ccls ??= collisionClass(u.type));
     if (cls < 5) continue;
     const b =
@@ -147,7 +153,7 @@ function gather(W) {
     const box = q.box;
     if (!box || !q.members.length || q.dead) continue;
     const u = q.members.find(m => !m.dead && !m.inside);
-    if (!u || u.flies) continue;
+    if (!u || u.flies || insideBlocked(W, u, box.x, box.y)) continue;
     const b =
       q.cb ||
       (q.cb = {
@@ -861,7 +867,30 @@ function goalBlocked(W, s, m, goal, flags, linked, grow, extra, T) {
   return false;
 }
 
+// The way round is searched over ground open at the mover's own size. A mover standing closer to a structure than
+// that (a vehicle just out of the door of the building that made it) starts the search from the nearest ground
+// open at its size within its own reach and drives there first; otherwise it could never go round anything and
+// would wait in the doorway for good. Our own addition.
 function goRound(W, c, s, m, near, flags, T, mode = 4) {
+  if (W.isOpen(s.x, s.y, s.need)) return roundFrom(W, c, s, m, near, flags, T, mode);
+  const open = W.nearestOpen(s.x, s.y, s.need);
+  if (!open || Math.hypot(open.x - s.x, open.y - s.y) > radius(s) + CELL) return false;
+  const x = s.x,
+    y = s.y;
+  s.x = open.x;
+  s.y = open.y;
+  let found = false;
+  try {
+    found = roundFrom(W, c, s, m, near, flags, T, mode);
+  } finally {
+    s.x = x;
+    s.y = y;
+  }
+  if (found) s.path.unshift({ x: open.x, y: open.y, round: true });
+  return found;
+}
+
+function roundFrom(W, c, s, m, near, flags, T, mode) {
   for (let i = s.path.length - 1; i >= 0; i--) if (s.path[i].round && i < s.path.length - 1) s.path.splice(i, 1);
   if (!s.path.length || !(s.max > 0)) return false;
   const bodies = W.ccBodies,
@@ -1053,22 +1082,22 @@ function busy(b) {
   return !u || !!u.structure || !!u.rooted || !!u.inside || !!u.setup || !!(u.needsDeploy && u.deployed);
 }
 
-function standAside(W, mover, b, bodies) {
+function standAside(W, mover, b, bodies, bothSides = false) {
   if (b.side < 0 || busy(b)) return false;
   const side = -Math.sin(mover.h) * (b.x - mover.x) + Math.cos(mover.h) * (b.y - mover.y) > 0 ? 1 : -1;
-  const h = mover.h + (side * Math.PI) / 4,
-    dx = Math.cos(h),
-    dy = Math.sin(h),
-    far = radius(mover) + radius(b) + 10;
-  for (let r = 10; r <= far * 2; r += 5) {
-    const x = b.x + dx * r,
-      y = b.y + dy * r;
-    if (!W.isOpen(x, y, b.need) || !W.clear(b.x, b.y, x, y, b.need)) continue;
-    if (bodies.some(o => o !== b && o !== mover && (o.x - x) ** 2 + (o.y - y) ** 2 < (radius(o) + radius(b)) ** 2)) continue;
-    if (r < far && Math.abs(-Math.sin(mover.h) * (x - mover.x) + Math.cos(mover.h) * (y - mover.y)) < radius(mover) + radius(b)) continue;
-    if (b.q) W.order(b.q, x, y);
-    else b.u.path = [{ x, y }];
-    return true;
+  const far = radius(mover) + radius(b) + 10;
+  for (const flank of bothSides ? [side, -side] : [side]) {
+    const h = mover.h + flank * Math.PI / (bothSides ? 2 : 4), dx = Math.cos(h), dy = Math.sin(h);
+    for (let r = 10; r <= far * 2; r += 5) {
+      const x = b.x + dx * r, y = b.y + dy * r;
+      if (!W.isOpen(x, y, b.need) || !W.clear(b.x, b.y, x, y, b.need)) continue;
+      if (bothSides && W.ramImpacts?.terrain?.limit({ need: b.need }, b, { x: x - b.x, y: y - b.y }, false, b.need) < 1) continue;
+      if (bodies.some(o => o !== b && o !== mover && (o.x - x) ** 2 + (o.y - y) ** 2 < (radius(o) + radius(b)) ** 2)) continue;
+      if ((bothSides || r < far) && Math.abs(-Math.sin(mover.h) * (x - mover.x) + Math.cos(mover.h) * (y - mover.y)) < radius(mover) + radius(b)) continue;
+      if (b.q) W.order(b.q, x, y);
+      else b.u.path = [{ x, y }];
+      return true;
+    }
   }
   return false;
 }
@@ -1223,6 +1252,24 @@ function beginMM(W, c, T) {
   }
 }
 
+// A mover held by a standing unit tries going round once more with that unit passable before it attacks or waits.
+// When that fails, the contact ends (an attack) and is found again a few frames later, so the failed search would
+// repeat several times a second: it is tried again only after the second a waiting contact waits to be re-decided.
+const ROUND_AGAIN_WAIT = 1;
+// A mover still waiting behind a standing unit after this many seconds (a crowd that leaves it no way round and no
+// room to stand aside) gives up its move and stops where it is, instead of waiting for good. Our own addition.
+const GIVE_UP_WAIT = 10;
+const roundAgainKey = (A, B) => A.id * 1e6 + B.id;
+function roundAgainDue(W, A, B) {
+  const until = W.roundAgainUntil?.get(roundAgainKey(A, B));
+  return until === undefined || W.time >= until;
+}
+function roundAgainFailed(W, A, B) {
+  const failed = (W.roundAgainUntil ||= new Map());
+  if (failed.size > 4096) for (const [key, until] of failed) if (W.time >= until) failed.delete(key);
+  failed.set(roundAgainKey(A, B), W.time + ROUND_AGAIN_WAIT);
+}
+
 function classifyMS(W, c, bodies, T) {
   const A = c.a,
     B = c.b,
@@ -1243,9 +1290,12 @@ function classifyMS(W, c, bodies, T) {
     return;
   }
   if (A.cls > 6 || B.cls > 6) {
-    if (goRound(W, c, A, B, false, 1, T) || goRound(W, c, A, B, false, 5, T)) {
-      c.state = MS.PATH_AROUND;
-      return;
+    if (roundAgainDue(W, A, B)) {
+      if (goRound(W, c, A, B, false, 1, T) || goRound(W, c, A, B, false, 5, T)) {
+        c.state = MS.PATH_AROUND;
+        return;
+      }
+      roundAgainFailed(W, A, B);
     }
     if (!friend && B.u && A.u) {
       W.attack(A.u.squad, B.u.squad);
@@ -1253,6 +1303,9 @@ function classifyMS(W, c, bodies, T) {
       return;
     }
   }
+  // a friend that cannot make room stands where the mover is going (several squads sent to the same point): the
+  // mover stops short of it, as it would of a unit of its own class, rather than wait for a place that stays taken
+  if (friend && endsOn(A, B) && stopShort(A, B)) return;
   c.state = MS.LATER;
 }
 
@@ -1499,6 +1552,36 @@ function decide(W, c, bodies, T) {
   } else classifyMS(W, c, bodies, T);
 }
 
+// Keep the verified vehicle lane intact. Foot units yield locally without
+// changing their company route or introducing a hard vehicle stop.
+export function yieldToVehicleLanes(W, dt) {
+  const vehicles = W.units.filter(u => !u.dead && !u.inside && u.vehicleLane && u.vehicleLane.goal === u.path.at(-1));
+  if (!vehicles.length) return;
+  for (const u of W.units) {
+    if (!u.foot || u.dead || u.inside || u.flight || u.rope || u.rooted || u.direct || u.remote || u.pilot ||
+        u.scriptHidden || u.scriptZ !== undefined || u.stunUntil > W.time || !u.path.length) continue;
+    let closest, slack = 0;
+    for (const v of vehicles) {
+      if (!W.ally(u.side, v.side)) continue;
+      const miss = u.hitRadius + v.hitRadius - Math.hypot(u.x - v.x, u.y - v.y);
+      if (miss > slack) { slack = miss; closest = v; }
+    }
+    if (!closest) continue;
+    const v = closest, d = Math.hypot(u.x - v.x, u.y - v.y);
+    const heading = d > 1e-5 ? Math.atan2(u.y - v.y, u.x - v.x) : v.heading + Math.PI / 2;
+    const step = Math.min(slack, u.speed * dt * 2);
+    for (const turn of [0, Math.PI / 4, -Math.PI / 4]) {
+      const x = u.x + Math.cos(heading + turn) * step, y = u.y + Math.sin(heading + turn) * step;
+      if (!W.clear(u.x, u.y, x, y, u.need)) continue;
+      u.x = x;
+      u.y = y;
+      u.z = W.groundZ(x, y) + u.lift + u.hoverZ;
+      u.holder.position.set(x, y, u.z);
+      break;
+    }
+  }
+}
+
 export function tickCollisions(W) {
   readConstants();
   const T = db.constants.num('MovingVsMovingLookAheadTime', 1.5),
@@ -1514,14 +1597,15 @@ export function tickCollisions(W) {
   for (const b of bodies) b.cap = Infinity;
   const live = [],
     here = new Set(bodies),
-    waiting = W.colls.filter(c => c.pending && here.has(c.a) && here.has(c.b));
+    softPair = (a, b) => W.battlePhysicsRule >= 6 && !a.fixed && !b.fixed && W.ally(a.side, b.side),
+    waiting = W.colls.filter(c => c.pending && here.has(c.a) && here.has(c.b) && !softPair(c.a, c.b));
   if (waiting.length) {
     for (const c of waiting) c.left = timeLeft(W, c, bodies);
     waiting.sort((p, q) => p.left - q.left);
     for (const c of waiting) decide(W, c, bodies, T);
   }
   for (const c of W.colls) {
-    if (!here.has(c.a) || !here.has(c.b)) continue;
+    if (!here.has(c.a) || !here.has(c.b) || (c.kind !== 'ss' && softPair(c.a, c.b))) continue;
     if (c.pending) {
       live.push(c);
       continue;
@@ -1530,6 +1614,9 @@ export function tickCollisions(W) {
     if (c.kind === 'mm') {
       const { master: M, slave: S } = c;
       if (c.state === MM.LATER) {
+        // a wait between two movers ends when either stops: a standing one is met again as a mover against a
+        // standing unit, which can go round it, have it stand aside or stop short
+        if (!(c.a.moving && c.b.moving)) continue;
         if (W.time >= c.until) decide(W, c, bodies, T);
       } else {
         if (c.state === MM.PATH_AROUND) {
@@ -1560,6 +1647,11 @@ export function tickCollisions(W) {
         if (W.time >= c.clock) {
           c.clock = W.time + 1;
           decide(W, c, bodies, T);
+        }
+        if (c.state === MS.LATER && W.time - c.start >= GIVE_UP_WAIT) {
+          A.path.length = 0;
+          c.state = MS.RESOLVED;
+          continue;
         }
       } else if (look) {
         const far = A.max * (Math.max(T, A.mpi) + (crushes(W, A, B) ? 1.5 : 0));
@@ -1592,6 +1684,15 @@ export function tickCollisions(W) {
           if (b === a || inColl.has(a.id * 1e6 + b.id) || !collides(W, a, b)) continue;
           const rb = radius(b);
           if (Math.abs(b.x - a.x) > 80 + rb || Math.abs(b.y - a.y) > 80 + rb) continue;
+          if ((a.moving || b.moving) && softPair(a, b)) {
+            // A moving vehicle gets right of way. Only idle friends get a
+            // sidestep order; moving, queued and combat orders stay intact.
+            const unit = unitOf(b), q = b.q || unit?.squad;
+            if (a.moving && a.cls >= 7 && !b.moving && !b.path.length && unit && !unit.direct && unit.scriptZ === undefined &&
+                !q?.legs?.length && !q?.march && !q?.post && !q?.foe && !q?.busy && !q?.pending && !(unit.stunUntil > W.time) && !targetOf(b) &&
+                runsInto(a, b, a.max * Math.max(T, a.mpi)) >= 0 && standAside(W, a, b, bodies, true)) b.moving = true;
+            continue;
+          }
           let c = null;
           if (!a.moving) {
             if (b.moving || (a.x - b.x) ** 2 + (a.y - b.y) ** 2 > (a.r + rb) ** 2 || !stoppedOverlap(W, a, b)) continue;
@@ -1649,16 +1750,16 @@ export function tickCollisions(W) {
       for (let j = gy - 1; j <= gy + 1; j++)
         for (const b of grid.get(i * 65536 + j) || []) {
           if (b === a || b.cls > 6) continue;
-          const dx = b.x - a.x,
-            dy = b.y - a.y,
-            d = Math.hypot(dx, dy),
-            R = 1.3 * (radius(a) + radius(b));
-          if (d >= R || ca * dx + sa * dy < 0) continue;
-          const side = -sa * dx + ca * dy > 0 ? -1 : 1,
+          const soft = softPair(a, b), dx = b.x - a.x, dy = b.y - a.y;
+          const d = Math.hypot(dx, dy), R = (soft ? 2.4 : 1.3) * (radius(a) + radius(b));
+          if (d >= R || (!soft && ca * dx + sa * dy < 0)) continue;
+          const across = -sa * dx + ca * dy;
+          const side = Math.abs(across) < 1e-6 && soft ? (a.id < b.id ? 1 : -1) : (across > 0 ? -1 : 1),
             px = -sa * side,
             py = ca * side;
-          if (!W.isOpen(a.x + px * 25, a.y + py * 25, a.need)) continue;
-          const w = 1 - d / R;
+          const room = soft ? Math.min(25, R) : 25;
+          if (!W.isOpen(a.x + px * room, a.y + py * room, a.need)) continue;
+          const w = (soft ? 1.3 : 1) * (1 - d / R);
           pushes.push({ x: px * w, y: py * w, w });
         }
     if (!pushes.length) continue;

@@ -1,9 +1,8 @@
 // Retail camera regression: keep a real trooper's chest under the drawn pip through both transitions.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const browser = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   try {

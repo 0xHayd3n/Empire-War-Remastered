@@ -1,6 +1,9 @@
+import { viewOptions } from './viewpreferences.js';
+import { db } from '../gamedata.js';
 import { activeLanguage } from '../language.js';
 import { snapshot, saveRefs } from './savegame.js';
 import { isPlainObject } from './plainobject.js';
+import { campaignWorldState } from './spacecampaign.js';
 
 export function battleSnapshot(game, save = null, refs = null) {
   const w = game.world;
@@ -54,6 +57,7 @@ export function battleSnapshot(game, save = null, refs = null) {
         }
       : null,
     language: activeLanguage,
+    universalProfile: db.universalProfile,
     autofire: !!w.autofire,
     fog: !!w.fog,
     skirmish: !!w.skirmish,
@@ -61,7 +65,8 @@ export function battleSnapshot(game, save = null, refs = null) {
     rules: w.tacticalRules || null,
     setup,
     net: net ? { seed: game.setup.seed >>> 0 } : null,
-    record: game.recording ? { seed: game.setup.seed >>> 0, replay: replay || null } : null,
+    record: game.recording ? { seed: game.setup.seed >>> 0, replay: replay || null, replayRate: viewOptions.replayRate } : null,
+    campaignWorld: game.campaignBook && game.mirrorCampaign ? campaignWorldState(game) : null,
     teams: w.teams.map(t => ({
       faction: t.factionName,
       mapSide: t.mapSide,
@@ -73,6 +78,7 @@ export function battleSnapshot(game, save = null, refs = null) {
       .map(p => ({
         id: p.id,
         team: w.teams.indexOf(p.team),
+        faction: p.factionName,
         human: !!p.human,
         credits: p.credits,
         popCap: p.popCapFixed,
@@ -127,7 +133,10 @@ export async function spaceProbe(game, steps = 600) {
   const worker = new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
   const t0 = performance.now();
   const theirs = await new Promise(res => {
-    worker.onmessage = e => res(e.data);
+    worker.onmessage = e => {
+      if (e.data?.k === 'log') console[e.data.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + e.data.text);
+      else res(e.data);
+    };
     worker.onerror = e => res({ ok: false, error: e.message });
     worker.postMessage({ ...start, k: 'probe', base: new URL('.', location.href).href, steps });
   });

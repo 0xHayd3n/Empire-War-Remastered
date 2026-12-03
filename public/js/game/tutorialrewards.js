@@ -1,5 +1,5 @@
 import { db } from '../gamedata.js';
-import { setSkirmishRules } from './tacticalrules.js';
+import { storyWorldReward } from './storyworldrewards.js';
 import { openDialog } from './dialogs.js';
 import { toMainMenu } from './transit.js';
 import { TutorialFx } from './tutorialfx.js';
@@ -44,6 +44,7 @@ const SPECIAL_SLOTS = ['', 'raid', 'smuggle', 'steal', 'blackmarket', 'sabotage'
 export const tutorialFx = game => (game.tutorialFx ||= new TutorialFx(game));
 
 export function tutorialReward(host, e) {
+  if (storyWorldReward(host, e)) return true;
   const game = host.game,
     p = e.rewards,
     fx = () => tutorialFx(game);
@@ -97,7 +98,7 @@ export function tutorialReward(host, e) {
       return true;
     }
     case 'FLASH_SPECIAL_ABILITY': {
-      const el = [...document.querySelectorAll('[data-component^="SPECIAL_BUTTON_"]')].find(b => key(b._ability || b.title) === key(p[0]));
+      const el = [...document.querySelectorAll('[data-component^="SPECIAL_BUTTON_"]')].find(b => key(b._ability || b.title || b.dataset.swrTip) === key(p[0]));
       if (el) {
         fx().flashElement(el, '', {});
         fx().pointAt({ el, tag: p[1] || '' });
@@ -168,23 +169,9 @@ export function tutorialReward(host, e) {
     case 'HIDE_STEAL_SLOT':
       if (game.forcedSlots) delete game.forcedSlots[SLOT_KINDS[e.reward]];
       return true;
-    case 'SKIRMISH_RULES':
-      if (!present(p[0])) host.errors?.set(e.name, 'SKIRMISH_RULES takes one parameter, and param = 0 or 1');
-      else {
-        game.skirmishRules = atoi(p[0]) !== 0;
-        if (game.world?.tacticalRules) {
-          game.world.tacticalRules = setSkirmishRules(game.skirmishRules);
-          game.mirror?.setRules?.(game.world.tacticalRules);
-        }
-      }
-      return true;
     case 'FINISHED_TUTORIAL':
       if (!present(p[0])) host.errors?.set(e.name, 'FINISHED_TUTORIAL takes one parameter, name of the tutorial');
       else finishTutorial(p[0]);
-      return true;
-    case 'BOMBARD_DELAY':
-      if (!present(p[0])) host.errors?.set(e.name, 'BOMBARD_DELAY takes one parameter');
-      else if (game.world) game.world.bombardDelay = parseFloat(p[0]) || 0;
       return true;
     case 'SET_SPAWN':
       if (!present(p[0]) || !present(p[1])) host.errors?.set(e.name, 'Set spawn failed due to incomplete parameters');
@@ -229,22 +216,35 @@ export function tutorialReward(host, e) {
     case 'SET_WEATHER':
       if (!present(p[0])) host.errors?.set(e.name, 'Set weather failed due to incomplete parameters');
       return true;
-    case 'PAUSE_GAME':
-      if (!game.paused) game.togglePause?.();
+    // Battle input switches (the galaxy handles its own before this): controls, scrolling, forced and blocked buttons.
+    case 'LOCK_CONTROLS':
+      game.controlsLocked = atoi(p[0]) !== 0;
       return true;
-    case 'SET_HEALTH': {
-      if (!present(p[0]) || !present(p[1])) return true;
-      const pct = atoi(p[1]),
-        list = (game.world?.units || []).filter(u => !u.dead && key((u.type || u.def)?.name) === key(p[0]));
-      if (!list.length) {
-        host.errors?.set(e.name, "Can't find type " + key(p[0]));
-        return true;
+    case 'SCROLL_LOCK':
+      game.scrollLocked = atoi(p[0]) !== 0;
+      return true;
+    case 'FORCE_CLICK_GUI':
+      if (!present(p[0])) host.errors?.set(e.name, 'FORCE_CLICK_GUI failed due to incomplete parameters');
+      else if (!game.ui?.bar?.forceClick?.(p[0]) && !game.superweaponHUD?.bar?.forceClick?.(p[0]) && !game.scriptUI?.click?.(p[0], true))
+        host.errors?.set(e.name, 'FORCE_CLICK_GUI failed due to invalid component name ' + p[0]);
+      return true;
+    case 'ENABLE_EVENT':
+    case 'DISABLE_EVENT':
+      if (key(p[0]) === 'TUTORIAL_CLICK_GUI' && present(p[1])) {
+        const off = (game.storyButtonsOff ||= new Set());
+        if (e.reward === 'ENABLE_EVENT') off.delete(key(p[1]));
+        else off.add(key(p[1]));
       }
-      let n = present(p[2]) ? atoi(p[2]) : 1;
-      if (n === 0) n = list.length;
-      for (const u of list.slice(0, Math.max(0, n))) if (u.maxHealth > 0) u.health = (u.maxHealth * pct) / 100;
       return true;
-    }
+    // In a battle these pause and resume the battle itself: the original keeps one pause count for whichever game
+    // runs (AotR's Endor resumes with UNPAUSE_GALACTIC after each movie). Not in multiplayer.
+    case 'PAUSE_GALACTIC':
+    case 'UNPAUSE_GALACTIC':
+      if (!game.galaxy && !game.setup?.net && !!game.paused !== (e.reward === 'PAUSE_GALACTIC')) game.togglePause?.();
+      return true;
+    case 'PAUSE_GAME':
+      if (!game.paused) game.togglePause?.(false);
+      return true;
     case 'DISABLE_SPECIAL_STRUCTURE': {
       if (!present(p[0]) || !present(p[1])) return true;
       const u = (game.world?.units || []).find(x => !x.dead && key((x.type || x.def)?.name) === key(p[0]));

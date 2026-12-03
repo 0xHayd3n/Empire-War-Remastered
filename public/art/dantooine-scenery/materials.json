@@ -1,0 +1,11 @@
+[
+  {
+    "pack": "dantooine-scenery",
+    "id": "ruin-stone",
+    "asset": "old_stone_wall",
+    "role": "rock",
+    "tileMeters": 2,
+    "colorHash": "f1dfa8e9ce235c2a1b677bd130e77a5cc74eba64ce4e8651132f82173371943f",
+    "surfaceHash": "865e88e14adb45f535383a198b6dad64f127b42650e3871385193cc474839b09"
+  }
+]

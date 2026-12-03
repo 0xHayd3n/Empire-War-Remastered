@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { keysOf, keyName } from './keybinds.js';
+import { viewOptions as prefs } from './viewpreferences.js';
+import { createChaseSight, chaseReminder } from './chasesight.js';
 
 const BLEND = 0.9;
 const LOOK = 0.0025;
@@ -45,6 +46,8 @@ export class ChaseView {
   }
 
   enter(x, y, z, size, heading, start = 0, obj = null) {
+    const switched = obj !== this.subject;
+    this.subject = obj;
     this.size = Math.max(4, size || 20);
     this.height = this.size * 0.5;
     if (obj) {
@@ -53,11 +56,15 @@ export class ChaseView {
     }
     this.min = this.size * 1.6;
     this.max = Math.max(this.size * 40, start * 8);
-    if (!this.on && this.k <= 0) {
+    // The exit blend is still running when a player switches subject quickly.
+    // Carrying the old heading and zoom onto a different hull leaves the sight
+    // behind the wrong side and closer than that hull allows, so reseed both.
+    // Re-entering the same subject keeps them: the camera must not snap.
+    if ((!this.on && this.k <= 0) || switched) {
       this.dist = Math.min(this.max, Math.max(this.min, this.size * 4.5, start));
       this.yaw = heading || 0;
       this.pitch = 0.18;
-    }
+    } else this.dist = Math.min(this.max, Math.max(this.min, this.dist));
     this.setPivot(x, y, z);
     this.on = true;
     try {
@@ -86,8 +93,9 @@ export class ChaseView {
 
   look(dx, dy) {
     if (!this.on) return;
-    this.yaw -= dx * LOOK;
-    this.pitch = Math.min(PITCH_HI, Math.max(PITCH_LO, this.pitch + dy * LOOK));
+    const k = LOOK * prefs.orbitLook;
+    this.yaw -= dx * k;
+    this.pitch = Math.min(PITCH_HI, Math.max(PITCH_LO, this.pitch + dy * k * (prefs.orbitInvert ? -1 : 1)));
   }
 
   wheel(notches) {
@@ -98,7 +106,9 @@ export class ChaseView {
     const now = performance.now(),
       real = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
     this.last = now;
-    this.k = Math.min(1, Math.max(0, this.k + (this.on ? real : -real) / BLEND));
+    const blend = BLEND * prefs.chaseBlend;
+    this.k = blend ? Math.min(1, Math.max(0, this.k + (this.on ? real : -real) / blend)) : Number(this.on);
+    if (this.on) this.refreshOverlay();
     if (this.k <= 0 && !this.on) {
       this.last = 0;
       return;
@@ -133,26 +143,20 @@ export class ChaseView {
     if (this.reticle) this.reticle.dataset.state = state || 'out';
   }
 
-  showReticle(on) {
-    if (!this.reticle) {
-      const st = document.createElement('style');
-      st.textContent = `body.chase-view canvas { cursor: none !important; }
-.chase-reticle { position: fixed; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 50; pointer-events: none; color: #d8e6f4; }
-.chase-reticle[data-state="in"] { color: #ff7a3a; }
-.chase-reticle svg { width: 100%; height: 100%; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000); }
-.chase-note { position: fixed; left: 50%; top: 104px; transform: translateX(-50%); z-index: 50; pointer-events: none; font: 12px "Segoe UI", sans-serif; color: #ffd76a; text-shadow: 0 0 3px #000, 0 0 3px #000; }`;
-      document.head.appendChild(st);
-      const r = (this.reticle = document.createElement('div'));
-      r.className = 'chase-reticle';
-      r.innerHTML =
-        '<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2"><circle cx="17" cy="17" r="9"/><path d="M17 1v9M17 24v9M1 17h9M24 17h9"/><circle cx="17" cy="17" r="1.2" fill="currentColor"/></svg>';
-      const n = (this.note = document.createElement('div'));
-      n.className = 'chase-note';
-      document.body.append(r, n);
+  refreshOverlay() {
+    if (!this.reticle) return;
+    if (this.sightScale !== prefs.chaseReticle) {
+      this.sightScale = prefs.chaseReticle;
+      this.reticle.style.transform = `scale(${this.sightScale})`;
     }
-    const key = keyName(keysOf('DIRECT_VIEW')[0] || null);
-    this.note.textContent = `Mouse to look, wheel to zoom, left button fires at the reticle, ${key} for the battle view`;
+    if (this.note.hidden === prefs.chaseTip) this.note.hidden = !prefs.chaseTip;
+  }
+
+  showReticle(on) {
+    if (!this.reticle) Object.assign(this,createChaseSight(document.body));
+    this.note.textContent = chaseReminder();
     this.reticle.style.display = this.note.style.display = on ? 'block' : 'none';
+    if (on) this.refreshOverlay();
     document.body.classList.toggle('chase-view', on);
   }
 

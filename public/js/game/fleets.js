@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { isHumanFaction } from './galaxy.js';
 import { bribeRun, payBribes, hudQuote, passByBribe, canBribe } from './galacticbribe.js';
 import { humanRoute } from './humanroute.js';
 import { conflictAt } from './galacticrelation.js';
@@ -199,7 +200,8 @@ function barred(galaxy, fleet, to) {
   const planet = galaxy.planets[to];
   if (!planet?.restricted) return false;
   const owner = galaxy.players.find(p => p.faction === fleet.owner);
-  return !!owner && !owner.ai && !galaxy.storyEntry?.(fleet, planet);
+  // multiplayer humans carry an AI type name ("Human"), so ask who is human instead of reading owner.ai
+  return !!owner && (galaxy.humans ? isHumanFaction(galaxy, fleet.owner) : !owner.ai) && !galaxy.storyEntry?.(fleet, planet);
 }
 
 function validPath(galaxy, from, to, path) {
@@ -280,6 +282,16 @@ function startLeg(galaxy, fleet, a, b) {
     t: 0
   };
   fleet.pos = fleet.leg.from.slice();
+}
+
+export function directTravelSeconds(g, fleet, to) {
+  const from = fleet.planet;
+  if (to === from || !g.links[from]?.some(l => l.to === to)) return null;
+  const speed = baseSpeed(fleet) * legFactor(g, from, to, fleet.owner);
+  if (!(speed > 0)) return null;
+  const preview = { ...fleet };
+  startLeg(g, preview, from, to);
+  return legFrames(preview.leg) / LOGIC_FPS;
 }
 
 function legFrames(L) {

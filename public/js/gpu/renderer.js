@@ -1,11 +1,16 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { incidentWG, colorEmitter } from '../sceneenergy.js';
 import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
+import { gfx, isGameCanvas, markHDROutput } from '../gfx.js';
+import { configureExtended, createHDRPass, hdrDisplay } from '../hdr.js';
+import { dropDisposeHandlers } from '../rendererrelease.js';
+import { terrainIndexRangesEnabled, terrainIndexSpans } from './terrain-index-ranges.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
-const PASS = 1024;
+const PASS = 1536; // Pass uniforms padded to a 256-byte dynamic offset
 const PASSES = 64;
 const BONES = 1536;
 const ARENA = 8 << 20;
@@ -136,6 +141,25 @@ const attrId = a => {
   return id;
 };
 
+// The vertex rows [lo, hi) a geometry changed since its buffer was last built, read from the update ranges of the
+// attributes whose version moved; null when that can't be told (an attribute swapped, or changed without ranges)
+// and the whole buffer must be rebuilt.
+function changedRows(names, attrs, g, count) {
+  let lo = count,
+    hi = 0;
+  for (let i = 0; i < names.length; i++) {
+    const a = attrs[names[i][0]];
+    if (a !== g.attrs[i]) return null;
+    if (!a || a.version === g.versions[i]) continue;
+    if (a.isInterleavedBufferAttribute || !a.updateRanges || !a.updateRanges.length) return null;
+    for (const r of a.updateRanges) {
+      lo = Math.min(lo, Math.floor(r.start / a.itemSize));
+      hi = Math.max(hi, Math.min(count, Math.ceil((r.start + r.count) / a.itemSize)));
+    }
+  }
+  return hi > lo ? [lo, hi] : [0, 0];
+}
+
 const NOOP_OBJECT = THREE.Object3D.prototype.onBeforeRender,
   NOOP_OBJECT_AFTER = THREE.Object3D.prototype.onAfterRender,
   NOOP_MATERIAL = THREE.Material.prototype.onBeforeRender;
@@ -189,6 +213,8 @@ export class GPURenderer {
     this.format = navigator.gpu.getPreferredCanvasFormat();
     if (this.domElement.style) this.domElement.style.transform = 'scaleY(-1)';
     this.autoClear = true;
+    // a pass drawn under a later one on the same canvas: keep it in the MSAA target and let the last pass resolve it all once
+    this.holdResolve = false;
     this.sortObjects = true;
     this.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.debug = { checkShaderErrors: false };
@@ -211,17 +237,19 @@ export class GPURenderer {
     this.target = null;
     this.losses = 0;
     this.lost = false;
+    this.disposed = false;
+    this.captures = [];
+    this.readbacks = new Set();
+    this.textureListeners = new Set();
+    this.terrainIndexRanges = terrainIndexRangesEnabled;
     this.init(device);
   }
 
   init(device) {
     this.device = device;
-    this.context.configure({
-      device,
-      format: this.format,
-      alphaMode: 'opaque',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
-    });
+    this.hdrRequested = null;
+    this.hdrPass = null;
+    this.configureSDR();
     this.capabilities = { isWebGL2: true, maxTextureSize: device.limits.maxTextureDimension2D, getMaxAnisotropy: () => 16 };
     this.clears = new Map();
     this.unsupported = new Map();
@@ -229,7 +257,6 @@ export class GPURenderer {
     this.frameNo = 0;
     this.encoder = null;
     this.canvasTex = null;
-    this.capture = null;
     this.textures = new WeakMap();
     this.targets = new WeakMap();
     this.depthViews = new WeakMap();
@@ -237,6 +264,7 @@ export class GPURenderer {
     this.instBufs = new WeakMap();
     this.framedAt = new WeakMap();
     this.geoSeen = new WeakMap();
+    this.residentInstances = new WeakMap();
     this.matState = new WeakMap();
     this.modules = new Map();
     this.pipelines = new Map();
@@ -259,22 +287,68 @@ export class GPURenderer {
     this.passAt = 0;
     this.lighting = env.lighting;
     this.setup();
+    // An uncaught validation error drops whole frames: log each kind once.
+    const seen = new Set();
+    device.addEventListener('uncapturederror', e => {
+      const text = String(e.error?.message || e.error);
+      if (seen.size >= 16 || seen.has(text)) return;
+      seen.add(text);
+      console.warn('webgpu error:', text);
+    });
     device.lost.then(info => {
-      if (this.device !== device || info.reason === 'destroyed') return;
+      if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
       this.lost = true;
-      this.restore();
+      this.failCaptures(new Error('WebGPU device lost during capture'));
+      this.restore(device);
     });
   }
 
-  async restore() {
+  configureSDR() {
+    this.format = navigator.gpu.getPreferredCanvasFormat();
+    this.context.configure({
+      device: this.device,
+      format: this.format,
+      alphaMode: 'opaque',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
+    });
+  }
+
+  syncOutput() {
+    // Only the main-thread gameplay canvas participates. Atlas thumbnails, WebGL and worker mirrors stay SDR.
+    const wanted = gfx.hdrMode === 'auto' && !!hdrDisplay?.matches && isGameCanvas(this.domElement);
+    if (this.hdrRequested === wanted) return;
+    this.hdrRequested = wanted;
+    if (wanted && configureExtended(this.context, this.device)) {
+      this.format = 'rgba16float';
+      this.hdrPass = createHDRPass(this.device);
+    } else if (wanted || this.hdrPass) {
+      this.hdrPass?.dispose();
+      this.hdrPass = null;
+      this.configureSDR();
+    }
+    if (isGameCanvas(this.domElement)) markHDROutput(this.domElement, this.hdrPass ? 'extended' : wanted ? 'unsupported' : 'sdr');
+  }
+
+  async restore(previous = this.device) {
+    if (this.disposed || this.device !== previous || this.restoring) return;
     if (++this.losses > LOSSES) return dropGPU();
-    const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
-    if (!device) return dropGPU();
-    for (const k of LAZY) delete this[k];
-    this.init(device);
-    this.lost = false;
-    console.warn('webgpu: graphics device started again');
+    this.restoring = true;
+    try {
+      const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
+      if (this.disposed || this.device !== previous) {
+        device?.destroy();
+        return;
+      }
+      if (!device) return dropGPU();
+      this.detachTextureListeners();
+      for (const k of LAZY) delete this[k];
+      this.init(device);
+      this.lost = false;
+      console.warn('webgpu: graphics device started again');
+    } finally {
+      this.restoring = false;
+    }
   }
 
   setup() {
@@ -286,7 +360,10 @@ export class GPURenderer {
         { binding: 1, visibility: V, texture: { sampleType: 'depth' } },
         { binding: 2, visibility: V, sampler: { type: 'comparison' } },
         { binding: 3, visibility: V, texture: { sampleType: 'float' } },
-        { binding: 4, visibility: V, sampler: { type: 'filtering' } }
+        { binding: 4, visibility: V, sampler: { type: 'filtering' } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
+        ...[6,8,9].map(binding=>({binding,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'float'}})),
+        ...[7,10].map(binding=>({binding,visibility:GPUShaderStage.FRAGMENT,sampler:{type:'filtering'}}))
       ]
     });
     this.g2 = d.createBindGroupLayout({
@@ -426,14 +503,58 @@ export class GPURenderer {
     return this.settle();
   }
   dispose() {
+    if (this.disposed) return;
+    this.disposed = this.lost = true;
+    this.failCaptures(new Error('WebGPU renderer disposed during capture'));
+    this.detachTextureListeners();
     this.device.destroy();
+    // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
+    // the battle's meshes, in memory
+    if (this.onTargetDispose) dropDisposeHandlers(new Set([this.onTargetDispose]));
+    this.lists = { opaque: [], transparent: [], items: [], n: 0 };
   }
+
+  dropTexture(t) {
+    const e = this.textures.get(t);
+    t.removeEventListener('dispose', this.onTextureDispose);
+    if (!e || e.rt) return;
+    this.textures.delete(t);
+    this.textureListeners.delete(e.listener);
+    if (e.tex) {
+      if (this.encoder) this.later(e.tex);
+      else e.tex.destroy();
+      e.tex = e.view = null;
+    }
+  }
+
+  detachTextureListeners() {
+    for (const ref of this.textureListeners) ref.deref()?.removeEventListener('dispose', this.onTextureDispose);
+    this.textureListeners.clear();
+  }
+
   later(...xs) {
     for (const x of xs) if (x) this.trash.push(x);
   }
 
+  // A render target's dispose() lets its GPU textures go now, as WebGL does: shadow maps, the full-screen bloom and
+  // scene targets a window resize replaces, portrait targets. Without it they stayed on the card until garbage
+  // collection came round to them. A target used again after dispose() is simply made anew.
+  dropTarget(t) {
+    const s = this.targets.get(t);
+    if (!s) return;
+    this.targets.delete(t);
+    this.clears.delete(t);
+    if (this.textures.get(t.texture)?.rt) this.textures.delete(t.texture);
+    if (t.depthTexture) this.depthViews.delete(t.depthTexture);
+    t.removeEventListener?.('dispose', this.onTargetDispose);
+    // a frame being recorded may still use them: they go after it is submitted
+    if (this.encoder) this.later(s.color, s.depth, s.multisampled);
+    else for (const x of [s.color, s.depth, s.multisampled]) x?.destroy();
+  }
+
   begin() {
-    if (this.encoder) return;
+    if (this.encoder || this.lost || this.disposed) return;
+    this.syncOutput();
     this.encoder = this.device.createCommandEncoder();
     this.frameNo++;
     this.chunkAt = 0;
@@ -452,16 +573,20 @@ export class GPURenderer {
     }
     const q = this.device.queue,
       enc = this.encoder;
+    if (this.hdrPass && this.canvasTex) {
+      this.hdrPass.draw(enc, this.canvasTex.createView(), this.canvasState.hdrView, gfx);
+    }
     let shot = null;
-    if (this.capture && this.canvasTex) {
+    if (this.captures.length && this.canvasTex) {
       const t = this.canvasTex,
         w = t.width,
         h = t.height,
-        row = Math.ceil((w * 4) / 256) * 256;
+        half = t.format === 'rgba16float',
+        row = Math.ceil((w * (half ? 8 : 4)) / 256) * 256;
       const buf = this.device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       enc.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: row }, [w, h]);
-      shot = { buf, w, h, row, done: this.capture, bgra: this.format === 'bgra8unorm' };
-      this.capture = null;
+      shot = { buf, w, h, row, half, requests: this.captures.splice(0), bgra: this.format === 'bgra8unorm' };
+      this.readbacks.add(shot);
     }
     for (const c of this.chunks) if (c.used) q.writeBuffer(c.buffer, 0, c.f32, 0, (c.used * SLOT) / 4);
     for (const a of this.retired) {
@@ -488,22 +613,55 @@ export class GPURenderer {
     this.retiredSlots.length = 0;
     for (const x of this.trash) x.destroy();
     this.trash.length = 0;
-    if (shot)
-      shot.buf.mapAsync(GPUMapMode.READ).then(() => {
-        const src = new Uint8Array(shot.buf.getMappedRange()),
-          out = new Uint8Array(shot.w * shot.h * 4);
-        for (let y = 0; y < shot.h; y++)
-          for (let x = 0; x < shot.w; x++) {
-            const s = (shot.h - 1 - y) * shot.row + x * 4,
-              o = (y * shot.w + x) * 4;
-            out[o] = src[s + (shot.bgra ? 2 : 0)];
-            out[o + 1] = src[s + 1];
-            out[o + 2] = src[s + (shot.bgra ? 0 : 2)];
-            out[o + 3] = src[s + 3];
+    if (shot) void this.finishCapture(shot);
+  }
+
+  async finishCapture(shot) {
+    const { buf, requests, w, h, row, half, bgra } = shot;
+    try {
+      await buf.mapAsync(GPUMapMode.READ);
+      if (!this.readbacks.has(shot)) return;
+      const data = buf.getMappedRange(), src = half ? new Uint16Array(data) : new Uint8Array(data);
+      const formats = new Map();
+      for (const { extended, resolve } of requests) {
+        const wide = half && extended, cached = formats.get(wide);
+        if (cached) {
+          resolve({ width: w, height: h, data: cached.slice() });
+          continue;
+        }
+        const out = wide ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++) {
+            const s = (h - 1 - y) * (row / src.BYTES_PER_ELEMENT) + x * 4, o = (y * w + x) * 4;
+            if (half) {
+              for (let k = 0; k < 4; k++) {
+                const v = THREE.DataUtils.fromHalfFloat(src[s + k]);
+                out[o + k] = wide ? v : Math.round(Math.min(1, Math.max(0, v)) * 255);
+              }
+            } else {
+              out[o] = src[s + (bgra ? 2 : 0)];
+              out[o + 1] = src[s + 1];
+              out[o + 2] = src[s + (bgra ? 0 : 2)];
+              out[o + 3] = src[s + 3];
+            }
           }
-        shot.buf.destroy();
-        shot.done({ width: shot.w, height: shot.h, data: out });
-      });
+        formats.set(wide, out);
+        resolve({ width: w, height: h, data: out });
+      }
+    } catch (error) {
+      for (const request of requests) request.reject(error);
+    } finally {
+      if (this.readbacks.delete(shot)) buf.destroy();
+    }
+  }
+
+  failCaptures(error) {
+    for (const request of this.captures.splice(0)) request.reject(error);
+    for (const { buf, requests } of this.readbacks) {
+      for (const request of requests) request.reject(error);
+      buf.destroy();
+    }
+    this.readbacks.clear();
   }
 
   pendingPipelines() {
@@ -516,23 +674,24 @@ export class GPURenderer {
     await Promise.race([d.queue.onSubmittedWorkDone().catch(() => {}), d.lost]);
   }
 
-  readNext() {
-    return new Promise(done => {
-      this.capture = done;
-    });
+  readNext({ extended = false } = {}) {
+    if (this.lost || this.disposed) return Promise.reject(new Error('WebGPU renderer unavailable for capture'));
+    return new Promise((resolve, reject) => this.captures.push({ resolve, reject, extended }));
   }
 
   async readRenderTargetPixelsAsync(t, x, y, w, h, buffer) {
     const s = this.targets.get(t);
     if (!s || !s.color) return buffer;
+    const half=s.format==='rgba16float',bytes=half ? 8 : 4;
+    if(half && !(buffer instanceof Uint16Array)) throw new TypeError('Half-float target readback needs Uint16Array');
     this.begin();
-    const row = Math.ceil((w * 4) / 256) * 256,
+    const row = Math.ceil((w * bytes) / 256) * 256,
       buf = this.device.createBuffer({ size: row * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     this.encoder.copyTextureToBuffer({ texture: s.color, origin: [x, y] }, { buffer: buf, bytesPerRow: row }, [w, h]);
     this.endFrame();
     await buf.mapAsync(GPUMapMode.READ);
-    const src = new Uint8Array(buf.getMappedRange());
-    for (let j = 0; j < h; j++) buffer.set(src.subarray(j * row, j * row + w * 4), j * w * 4);
+    const src = half ? new Uint16Array(buf.getMappedRange()) : new Uint8Array(buf.getMappedRange()),stride=row/src.BYTES_PER_ELEMENT;
+    for (let j = 0; j < h; j++) buffer.set(src.subarray(j * stride, j * stride + w * 4), j * w * 4);
     buf.destroy();
     return buffer;
   }
@@ -541,45 +700,54 @@ export class GPURenderer {
     if (!t) {
       const c = this.domElement,
         w = c.width,
-        h = c.height;
+        h = c.height,
+        samples = gfx.aa === false ? 1 : MSAA;
       let s = this.canvasState;
-      if (!s || s.w !== w || s.h !== h) {
-        if (s) this.later(s.color, s.depth);
+      if (!s || s.w !== w || s.h !== h || s.format !== this.format || s.samples !== samples) {
+        if (s) this.later(s.color, s.depth, s.hdrColor);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
         s = this.canvasState = {
           depthRead: null,
           w,
           h,
-          samples: MSAA,
+          samples,
           format: this.format,
-          color: this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }),
+          color: samples > 1 ? this.device.createTexture({ size: [w, h], format: this.format, sampleCount: samples, usage }) : null,
           depth: this.device.createTexture({
             size: [w, h],
             format: this.depthFormat,
-            sampleCount: MSAA,
+            sampleCount: samples,
             usage: usage | GPUTextureUsage.TEXTURE_BINDING
           }),
           depthFormat: this.depthFormat
         };
-        s.colorView = s.color.createView();
+        s.colorView = s.color?.createView();
         s.depthView = s.depth.createView();
-        s.key = 'canvas|' + this.format + '|' + this.depthFormat;
+        if (this.hdrPass) {
+          s.hdrColor = this.device.createTexture({ size: [w, h], format: this.format, usage: usage | GPUTextureUsage.TEXTURE_BINDING });
+          s.hdrView = s.hdrColor.createView();
+        }
+        s.key = 'canvas|' + this.format + '|' + this.depthFormat + '|' + samples;
       }
       return s;
     }
     let s = this.targets.get(t);
-    const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
-    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
+    // Contact shading can load a depth sample directly from the multisampled scene. Shadow samplers still need single-sample depth.
+    const samples = t.samples > 1 && (!t.depthTexture || t.depthTexture.format === THREE.DepthStencilFormat) ? MSAA : 1;
+    const format = t.texture.type === THREE.HalfFloatType || this.hdrPass && t.texture.userData.hdrColor ? 'rgba16float' : 'rgba8unorm';
+    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples || s.format !== format) {
       if (s) this.later(s.color, s.depth, s.multisampled);
+      else if (typeof t.addEventListener === 'function')
+        t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
         levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
-      s = { w: t.width, h: t.height, samples, format: 'rgba8unorm', resolve: null, multisampled: null, gen: (s ? s.gen : 0) + 1, levels };
-      s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
+      s = { w: t.width, h: t.height, samples, format, resolve: null, multisampled: null, gen: (this.targetGen = (this.targetGen || 0) + 1), levels };
+      s.color = this.device.createTexture({ size: [t.width, t.height], format, mipLevelCount: levels, usage });
       if (samples > 1) {
         s.multisampled = this.device.createTexture({
           size: [t.width, t.height],
-          format: 'rgba8unorm',
+          format,
           sampleCount: samples,
           usage: GPUTextureUsage.RENDER_ATTACHMENT
         });
@@ -596,7 +764,8 @@ export class GPURenderer {
         });
         s.depthView = s.depth.createView();
       }
-      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
+      s.incident = !!tx.userData.incidentScene;
+      s.key = (s.incident ? 'incident|' : 'rt|') + format + '|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });
@@ -612,7 +781,14 @@ export class GPURenderer {
     return s;
   }
 
-  render(scene, camera) {
+  // Opt-in for a depth-neutral background with its own self-contained shader.
+  // Encode it first against the *same* freshly cleared MSAA attachments as the
+  // world. Nothing samples an intermediate resolve between these two draws.
+  renderWithBackdrop(scene, camera, backdrop) {
+    return this.render(scene, camera, backdrop);
+  }
+
+  render(scene, camera, backdrop = null) {
     if (this.lost) return;
     this.begin();
     if (scene.matrixWorldAutoUpdate === true) scene.updateMatrixWorld();
@@ -626,6 +802,10 @@ export class GPURenderer {
     L.opaque.length = 0;
     L.transparent.length = 0;
     L.n = 0;
+    if (backdrop) {
+      backdrop.updateMatrixWorld();
+      this.project(backdrop, camera, -Infinity);
+    }
     this.project(scene, camera, 0);
     if (this.sortObjects) {
       L.opaque.sort(painterSortStable);
@@ -637,13 +817,15 @@ export class GPURenderer {
     this.clears.delete(this.target);
     if (!this.target) {
       if (!this.canvasTex) this.canvasTex = this.context.getCurrentTexture();
-      T.resolve = this.canvasTex.createView();
+      const output = T.hdrView || this.canvasTex.createView();
+      if (T.samples > 1) T.resolve = output;
+      else T.colorView = output;
     }
     const soft = this.softWanted(L.transparent, T);
     this.softNow = soft;
     const color = {
       view: T.colorView,
-      resolveTarget: T.samples > 1 && !soft ? T.resolve : undefined,
+      resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
       loadOp: owed && owed.color ? 'clear' : 'load',
       storeOp: 'store',
       clearValue: (owed && owed.value) || [0, 0, 0, 1]
@@ -696,7 +878,7 @@ export class GPURenderer {
   }
 
   softWanted(list, T) {
-    if (!this.softOn || env.soft === false || !T.depth || !list.length || (this.target && this.target.depthTexture)) return false;
+    if (!this.softOn || env.soft === false || !T.depth || !list.length || (this.target?.depthTexture && this.target.depthTexture.format !== THREE.DepthStencilFormat)) return false;
     for (const it of list) {
       const S = this.stateOf(it.material);
       if (S.fam && S.fam.soft && S.fam.soft(it.material)) return true;
@@ -758,7 +940,7 @@ export class GPURenderer {
     rp.end();
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
-        { view: T.colorView, resolveTarget: T.samples > 1 ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
+        { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
       ],
       depthStencilAttachment: {
         view: T.depthView,
@@ -777,9 +959,19 @@ export class GPURenderer {
     this.curLight = this.lighting;
   }
 
+  // A private render target can leave before the renderer/device does (battle → menu).
+  releaseTarget(target) {
+    const s = this.targets.get(target);
+    if (!s) return;
+    this.later(s.color, s.depth, s.multisampled);
+    this.targets.delete(target);
+    this.textures.delete(target.texture);
+    if (target.depthTexture) this.depthViews.delete(target.depthTexture);
+  }
+
   contextOf(camera, T) {
     let byT = this.ctxs.get(camera);
-    if (!byT) this.ctxs.set(camera, (byT = new Map()));
+    if (!byT) this.ctxs.set(camera, (byT = new WeakMap()));
     let list = byT.get(T);
     if (!list) byT.set(T, (list = []));
     if (this.ctxFrame !== this.frameNo) {
@@ -833,9 +1025,25 @@ export class GPURenderer {
     v3(64, L.fillColor.value);
     f[o + 67] = this.softNow ? 1 : 0;
     v3(68, L.ambient.value);
+    f[o + 71] = L.textureCubic?.value || 0;
     v3(72, L.fogTint.value);
+    f[o + 75] = L.orbitalKey?.value || 0;
+    f[o + 87] = L.orbitHDR?.value || 0;
+    if (f[o + 75] >= 3 || L.landProbeOn?.value>0 || (L === this.lighting && env.refitOrbit)) {
+      v3(248, L.orbitDir.value);
+      v3(252, L.orbitRadiance.value);
+      // WGSL mat3 columns are padded to vec4; Three.Matrix3 stores packed columns.
+      for (let i=0; i<9; i++) {
+        const j = i + Math.floor(i / 3);
+        f[o + 224 + j] = L.orbitPos.value.elements[i];
+        f[o + 236 + j] = L.orbitNeg.value.elements[i];
+      }
+    }
     f[o + 76] = L.fogRange.value.x;
     f[o + 77] = L.fogRange.value.y;
+    f[o + 78] = L.surfaceLook?.value.x || 0;
+    f[o + 79] = L.surfaceLook?.value.y || 0;
+    f[o + 223] = L.materialFinish?.value || 0;
     v3(80, L.fillDir2.value);
     f[o + 83] = L.fillWrap.value;
     v3(84, L.fillColor2.value);
@@ -864,10 +1072,49 @@ export class GPURenderer {
       fow = this.texture(L.fowMap.value, '2d');
     const shadow = sh || { view: this.noDepth, gen: 0 };
     const out = this.passOut || (this.passOut = {});
+    const nearTex = L.hullShadowParams?.value.x > 0 && L.hullShadowMap?.value;
+    const near = nearTex && this.target?.depthTexture !== nearTex && this.depthViews.get(nearTex);
+    f[o+272] = 0;
+    if (near) {
+      L.hullShadowMatrix.value.toArray(f,o+256);
+      v3(272,L.hullShadowParams.value);
+    }
+    const blasts = env.blasts, count = L === this.lighting ? blasts?.blastCount.value || 0 : 0;
+    f[o + 275] = count;
+    for (let i = 0; i < count; i++) {
+      blasts.blastSource.value[i].toArray(f, o + 276 + 4*i);
+      blasts.blastEnergy.value[i].toArray(f, o + 292 + 4*i);
+    }
+    f[o+311]=0;
+    f[o+319]=0;
+    if(L.fieldLook) L.fieldLook.value.toArray(f,o+320); else f.fill(0,o+320,o+324);
+    if(L.fieldWind) L.fieldWind.value.toArray(f,o+324); else f.fill(0,o+324,o+328);
+    if(L.landGround?.value.w>0)L.landGround.value.toArray(f,o+316);
+    if (L.planetDisk?.value.w>0) {
+      L.planetDisk.value.toArray(f,o+308);
+      v3(312,L.planetRadiance.value);
+    }
+    if(L.receiverMap)L.receiverMap.value.toArray(f,o+328);else f.fill(0,o+328,o+332);
+    if(L.receiverMode)L.receiverMode.value.toArray(f,o+332);else f.fill(0,o+332,o+336);
+    if(L.landStyle)L.landStyle.value.toArray(f,o+336);else f.fill(0,o+336,o+340);
+    if(L.forestWeather)L.forestWeather.value.toArray(f,o+340);else f.fill(0,o+340,o+344);
+    if(L.wideShadow)L.wideShadow.value.toArray(f,o+344);else f.fill(0,o+344,o+347);
+    f[o+347]=L.landProbeOn?.value||0;
+    if(L.canopyView)L.canopyView.value.toArray(f,o+348);else f.fill(0,o+348,o+352);
+    f[o+352] = L.sceneryWet?.value || 0;
+    f[o+353] = L.fieldAtmosphere?.value || 0;
+    f[o+354] = L.materialResponse?.value || 0;
+    if(L.canopyCenter)L.canopyCenter.value.toArray(f,o+356);else f.fill(0,o+356,o+358);
+    out.cloudTex=f[o+330]>0?L.fieldCloud?.value:null;out.cloud=this.texture(out.cloudTex,'2d');
+    const probe=f[o+334], useSoil=f[o+331]>0 || probe<0;
+    out.soil=this.texture(useSoil?L.fieldSoil?.value:null,'2d');out.sky=this.texture(probe!==0?L.fieldSky?.value:null,'2d');
+    out.near = near?.view || this.noDepth;
+    if(!near?.view && f[o+319]>1.5)f[o+319]=1; // No current fine map on this device: sample only the wide cascade.
     out.shadow = shadow;
     out.fow = fow;
     out.fowTex = L.fowMap.value;
-    out.key = (sh ? 1 : 0) + '|' + shadow.gen + '|' + fow.gen + '|' + fow.id;
+    out.key = (sh ? L.shadowMap.value.id : 0) + '|' + shadow.gen + '|' + fow.gen + '|' + fow.id + '|' + (near ? nearTex.id + ':' + near.gen : '-');
+    if(out.cloudTex||useSoil||probe!==0)out.key+=`|${out.cloud.id}:${out.cloud.gen}|${out.soil.id}:${out.soil.gen}|${out.sky.id}:${out.sky.gen}`;
     return out;
   }
 
@@ -879,7 +1126,10 @@ export class GPURenderer {
         { binding: 1, resource: s.shadow.view },
         { binding: 2, resource: this.compareSampler },
         { binding: 3, resource: s.fow.view },
-        { binding: 4, resource: this.sampler(s.fowTex, s.fow.levels) }
+        { binding: 4, resource: this.sampler(s.fowTex, s.fow.levels) },
+        { binding: 5, resource: s.near },
+        { binding: 6, resource:s.cloud.view },{binding:7,resource:this.sampler(s.cloudTex,s.cloud.levels)},
+        { binding: 8, resource:s.soil.view },{binding:9,resource:s.sky.view},{binding:10,resource:this.sampler(null,1)}
       ]
     });
   }
@@ -1331,11 +1581,12 @@ export class GPURenderer {
     }
     const fam = S.fam,
       d = this.device,
-      code = fam.code(m, instanced),
-      skey = fam.key(m, instanced);
+      incident = T.incident && colorEmitter(m),
+      skey = fam.key(m, instanced) + (incident ? '|incident' : '');
     let mod = this.modules.get(skey);
     if (!mod) {
-      mod = d.createShaderModule({ code, label: skey });
+      const source=fam.code(m,instanced,incident);
+      mod = d.createShaderModule({ code:incident ? incidentWG(source) : source, label: skey });
       mod.getCompilationInfo().then(info => {
         for (const e of info.messages) if (e.type === 'error') console.error('webgpu', skey, e.lineNum + ':' + e.linePos, e.message);
       });
@@ -1538,22 +1789,30 @@ export class GPURenderer {
     if (!g || g.sig !== sig) {
       const count = attrs.position ? attrs.position.count : 0,
         stride = pipe.stride / 4,
-        data = new Float32Array(Math.max(1, count) * stride);
+        rows = Math.max(1, count);
+      // A geometry rewritten every frame (the draped selection rings and highlight marks) marks the vertices it
+      // changed with update ranges: only those rows are interleaved and sent again, not the whole buffer.
+      const span = g && g.data && g.data.length === rows * stride ? changedRows(names, attrs, g, count) : null,
+        lo = span ? span[0] : 0,
+        hi = span ? span[1] : count,
+        data = span ? g.data : new Float32Array(rows * stride);
       let at = 0;
       for (const [n, k] of names) {
         const a = attrs[n];
         if (a && !a.isInterleavedBufferAttribute && !a.normalized && a.itemSize === k) {
           const src = a.array;
-          for (let i = 0, o = at, q = 0; i < count; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
+          for (let i = lo, o = lo * stride + at, q = lo * k; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
         } else if (a)
-          for (let i = 0; i < count; i++)
+          for (let i = lo; i < hi; i++)
             for (let j = 0; j < k; j++)
               data[i * stride + at + j] =
                 j < a.itemSize ? (j === 0 ? a.getX(i) : j === 1 ? a.getY(i) : j === 2 ? a.getZ(i) : a.getW(i)) : j === 3 ? 1 : 0;
-        else if (k === 4) for (let i = 0; i < count; i++) data[i * stride + at + 3] = 1;
+        else if (k === 4) for (let i = lo; i < hi; i++) data[i * stride + at + 3] = 1;
         at += k;
       }
-      if (g && g.buffer.size >= data.byteLength) this.device.queue.writeBuffer(g.buffer, 0, data);
+      if (span) {
+        if (hi > lo) this.device.queue.writeBuffer(g.buffer, lo * stride * 4, data, lo * stride, (hi - lo) * stride);
+      } else if (g && g.buffer.size >= data.byteLength) this.device.queue.writeBuffer(g.buffer, 0, data);
       else {
         if (g) this.later(g.buffer);
         g = { buffer: this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
@@ -1561,6 +1820,10 @@ export class GPURenderer {
         byKey.set(lay, g);
       }
       g.sig = sig;
+      // the interleaved copy is kept only for geometry that is rewritten, so static models hold no second copy
+      g.data = names.some(([n]) => attrs[n] && attrs[n].usage === THREE.DynamicDrawUsage) ? data : null;
+      g.attrs = names.map(([n]) => attrs[n]);
+      g.versions = names.map(([n]) => attrs[n] && attrs[n].version);
     }
     byGeo.set(names, {
       attrs: names.map(n => attrs[n[0]]),
@@ -1633,6 +1896,33 @@ export class GPURenderer {
     return at / 16;
   }
 
+  // Opt-in for geometry-owned instance attributes. Dynamic fleets and particle
+  // streams still use the frame arena, including data without version bumps.
+  residentAttribute(geometry, name, attr) {
+    const cache = this.residentInstances;
+    let attributes = cache.get(geometry);
+    if (!attributes) {
+      cache.set(geometry, (attributes = new Map()));
+      const release = () => {
+        for (const e of attributes.values()) this.later(e.buffer);
+        cache.delete(geometry);
+        geometry.removeEventListener('dispose', release);
+      };
+      geometry.addEventListener('dispose', release);
+    }
+    let e = attributes.get(name);
+    if (e?.attr === attr && e.version === attr.version) return e.buffer;
+    const data = attr.array;
+    if (!e || e.buffer.size < data.byteLength) {
+      if (e) this.later(e.buffer);
+      attributes.set(name, (e = { buffer: this.device.createBuffer({ size: Math.max(4, data.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) }));
+    }
+    this.device.queue.writeBuffer(e.buffer, 0, data);
+    e.attr = attr;
+    e.version = attr.version;
+    return e.buffer;
+  }
+
   vertexBuffers(r, pipe, geometry, object, instances) {
     r.vb.push(this.geometryOf(pipe, geometry));
     r.vo.push(0);
@@ -1640,6 +1930,11 @@ export class GPURenderer {
       const a = name === 'instanceMatrix' ? object.instanceMatrix : geometry.attributes[name];
       if (!a) {
         r.vb.push(this.defaults);
+        r.vo.push(0);
+        continue;
+      }
+      if (geometry.userData.staticInstanceAttributes && a === geometry.attributes[name] && a.array instanceof Float32Array) {
+        r.vb.push(this.residentAttribute(geometry, name, a));
         r.vo.push(0);
         continue;
       }
@@ -1664,6 +1959,12 @@ export class GPURenderer {
         };
         this.instBufs.set(index, b);
       }
+      const spans = this.terrainIndexRanges && terrainIndexSpans(index, b);
+      if (spans) {
+        for (const [from, to] of spans) this.device.queue.writeBuffer(b.buffer, from, arr.buffer, arr.byteOffset + from, to - from);
+        b.version = index.version;
+        return b;
+      }
       const src = u32 || arr instanceof Uint16Array ? arr : Uint32Array.from(arr);
       if (!(u32 || arr instanceof Uint16Array)) b.format = 'uint32';
       const data =
@@ -1675,6 +1976,7 @@ export class GPURenderer {
             })()
           : src;
       this.device.queue.writeBuffer(b.buffer, 0, data.buffer, data.byteOffset, data.byteLength);
+      b.array = arr;
       b.version = index.version;
     }
     return b;
@@ -1691,13 +1993,27 @@ export class GPURenderer {
     if (!t) return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
     const dv = this.depthViews.get(t);
     if (dv) return dv;
-    if (t.isDepthTexture) return { view: kind === 'depth' ? this.noDepth : kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
+    if (t.isDepthTexture)
+      return {
+        view: kind === 'depth' ? this.noDepth : kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim],
+        gen: 0,
+        id: 0,
+        levels: 1
+      };
     let e = this.textures.get(t);
     if (e && e.rt) return e;
-    if (t.isRenderTargetTexture) return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
+    if (t.isRenderTargetTexture)
+      return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
     if (!e) {
       e = { id: attrId(t), gen: 0, version: 0, view: null, tex: null, levels: 1, w: 0, h: 0, fmt: '' };
       this.textures.set(t, e);
+      if (t.addEventListener) {
+        // Track only weak references here; ephemeral textures must still be
+        // collectible, and long-lived shared textures must not retain a closed device.
+        e.listener = new WeakRef(t);
+        this.textureListeners.add(e.listener);
+        t.addEventListener('dispose', (this.onTextureDispose ||= ev => this.dropTexture(ev.target)));
+      }
     }
     if (t.version > 0 && e.version !== t.version) {
       try {
@@ -1746,6 +2062,8 @@ export class GPURenderer {
       while (skip < t.mipmaps.length - 1 && Math.max(w >> skip, h >> skip) > cap) skip++;
       w = Math.max(1, w >> skip);
       h = Math.max(1, h >> skip);
+      // A partial-block texture would invalidate every frame that draws it: skip it instead.
+      if (w % 4 || h % 4) throw new Error(`${w}x${h} is not whole 4x4 blocks`);
       const mips = t.mipmaps.slice(skip);
       levels = mips.length;
       mips.forEach((m, k) => {
@@ -1807,6 +2125,7 @@ export class GPURenderer {
     if (!e.tex || e.w !== w || e.h !== h || e.fmt !== fmt || e.levels !== levels || e.layers !== layers) {
       if (e.tex) this.later(e.tex);
       e.tex = d.createTexture({
+        label: t.name,
         size: [w, h, layers],
         format: fmt,
         mipLevelCount: levels,

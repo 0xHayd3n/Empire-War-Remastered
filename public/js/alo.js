@@ -51,7 +51,13 @@ function parseMaterial(r, c) {
   return mat;
 }
 
-function parseGeometry(r, c) {
+// A battle worker never draws, so it keeps only vertex positions (bounds, hit shapes, collision hulls).
+let positionsOnly = false;
+export function keepPositionsOnly(on = true) {
+  positionsOnly = !!on;
+}
+
+function parseGeometry(r, c, posOnly = false) {
   const g = { nVerts: 0, nPrims: 0, format: '', stride: 0, vertices: null, indices: null, boneMap: null };
   let at = -1;
   for (const k of r.chunks(c.start, c.end)) {
@@ -81,13 +87,24 @@ function parseGeometry(r, c) {
   }
   if (g.stride) {
     try {
-      g.vertices = readVertices(r.buf, g, at);
+      g.vertices = posOnly || positionsOnly ? readPositions(r.buf, g, at) : readVertices(r.buf, g, at);
     } catch (e) {
       console.warn('model vertices', e.message);
       g.stride = 0;
     }
   }
   return g;
+}
+
+// Shadow volume meshes are never drawn; only their positions are read (as hit shapes or a collision hull), so the
+// other vertex streams are not kept. They are most of a ship's vertex data, about half a large battle's model memory.
+function readPositions(buf, g, at) {
+  const n = g.nVerts,
+    stride = g.stride,
+    src = new DataView(buf, at, n * stride),
+    pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = src.getFloat32(i * stride + k * 4, true);
+  return { pos, nrm: null, uv: null, tan: null, bin: null, col: null, skinIndex: null, skinWeight: null };
 }
 
 function readVertices(buf, g, at) {
@@ -137,10 +154,19 @@ function parseMesh(r, c, outline) {
       mesh.bbox = r.vec(k.start + 4, 6);
       mesh.hidden = r.u32(k.start + 32) !== 0;
       mesh.collision = r.u32(k.start + 36) !== 0;
-    } else if (outline) continue;
+    } else if (outline === 'planet') {
+      // Rank local globes without decoding a single vertex or index buffer.
+      if (k.type === 0x10100) material = parseMaterial(r, k);
+      if (k.type === 0x10000) for (const g of r.chunks(k.start, k.end)) if (g.type === 0x10001)
+        mesh.subs.push({ material, geometry: { nPrims: r.u32(g.start + 4) } });
+    } else if (outline) {
+      // UI catalogue needs to distinguish a textured layer from a hit mesh;
+      // don't load vertex buffers or images to answer that question.
+      if (outline === 'ui' && k.type === 0x10100 && parseMaterial(r,k).params.BaseTexture) mesh.hasArt=true;
+    }
     else if (k.type === 0x10100) material = parseMaterial(r, k);
     else if (k.type === 0x10000) {
-      mesh.subs.push({ material, geometry: parseGeometry(r, k) });
+      mesh.subs.push({ material, geometry: parseGeometry(r, k, /shadowvolume/i.test(material?.shader || '')) });
     }
   }
   return mesh;
@@ -206,8 +232,18 @@ export function loadALO(name) {
   const key = modelStem(name);
   let p = models.get(key);
   if (!p) {
-    p = fetchModelBytes(name).then(buf => (buf ? diag.task('model ' + name, () => parseALO(buf)) : null));
+    p = fetchModelBytes(name).then(buf => buf ? diag.task('model ' + name, () => {
+      const model=parseALO(buf), scope=/^UXA(?:stock|\d+)_(?:stock|[0-9a-f]{64})__/i.exec(name)?.[0];
+      if(scope) for(const mesh of model.meshes)for(const sub of mesh.subs){const params=sub.material?.params||{};for(const [k,v]of Object.entries(params))if(typeof v==='string'&&v&&!v.startsWith(scope))params[k]=scope+v.replace(/^.*[\\/]/,'');}
+      return model;
+    }) : null);
     models.set(key, p);
+    // Scoped gallery/detachment art is revision-pinned. A frame remount or
+    // transient asset error must not turn that verified model into a session-long miss.
+    if (/^UXA(?:STOCK|\d+)_/.test(key)) {
+      const forget = () => { if (models.get(key) === p) models.delete(key); };
+      p.then(model => { if (!model) forget(); }, forget);
+    }
   }
   return p;
 }
@@ -220,15 +256,19 @@ class PartReader {
     this.path = path;
     this.from = 0;
     this.bytes = new Uint8Array(0);
+    this.total = null;
   }
 
   async at(offset, length) {
+    if (this.total !== null && offset >= this.total) return new Uint8Array(0);
     const end = offset + length;
     if (offset < this.from || end > this.from + this.bytes.length) {
-      const part = await fetchPart(this.path, offset, Math.max(length, OUTLINE_READ));
+      const wanted = Math.max(length, OUTLINE_READ),
+        part = await fetchPart(this.path, offset, this.total === null ? wanted : Math.min(wanted, this.total - offset));
       if (!part) return null;
+      if (part.total !== null) this.total = part.total;
       this.from = offset;
-      this.bytes = new Uint8Array(part);
+      this.bytes = new Uint8Array(part.bytes);
     }
     const start = offset - this.from;
     return this.bytes.subarray(start, Math.min(start + length, this.bytes.length));

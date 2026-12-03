@@ -3,6 +3,7 @@ import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { iconUrl } from '../icons.js';
 import { dialogFontPixels, dialogStaticText, uiTextHeight } from './dialogtext.js';
+import { reading } from './readingpreferences.js';
 import { languageRevision } from '../language.js';
 const pair = s =>
   String(s || '')
@@ -42,7 +43,8 @@ export function wrapScreenText(text, width, measure) {
 }
 
 export class GalacticScreenText {
-  constructor(game, comps) {
+  constructor(game, comps, cleanView = () => false) {
+    this.cleanView = cleanView; // Tactical screens keep the native presentation.
     this.game = game;
     this.comps = comps;
     this.rows = [];
@@ -153,7 +155,7 @@ export class GalacticScreenText {
       }
       return true;
     });
-    const rate = db.constants.num('Text_Reveal_Rate', 120);
+    const rate = reading.story * db.constants.num('Text_Reveal_Rate', 120);
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
       if (!r.teletype || r.progress >= r.text.length) continue;
@@ -168,7 +170,7 @@ export class GalacticScreenText {
       if (Math.trunc(r.progress) > before) this.game.audio?.play(token(this.textComponent, 'Mouse_Over_SFX'));
       this.paint(r);
     }
-    if (changed) this.layout();
+    if (changed || this.cleanView() !== this.clean) this.layout();
   }
 
   resize() {
@@ -219,6 +221,13 @@ export class GalacticScreenText {
   }
 
   layout() {
+    const clean = (this.clean = this.cleanView());
+    // A mod dashboard is usually a stack of indefinite, untyped SCREEN_TEXT
+    // requests (including spacers). Never discard the rows or change their clocks.
+    const visible = this.rows.filter(r => {
+      r.el.hidden = clean && r.indefinite && !r.request.kind && !r.id.startsWith('TEXT_SPEECH_');
+      return !r.el.hidden;
+    });
     const c = this.textComponent,
       back = this.backComponent,
       scale = this.scale,
@@ -231,17 +240,18 @@ export class GalacticScreenText {
     const x = Math.trunc(5 * scale) + (offset[0] || 0) * scale,
       y = Math.trunc(first) - (offset[1] || 0) * scale;
     const align = yes(c?.val('Right_Justified')) ? 'right' : yes(c?.val('Left_Justified')) ? 'left' : 'center';
-    for (let i = 0; i < this.rows.length; i++) {
-      const el = this.rows[i].el;
+    const captionY = Math.max(pitch, innerHeight * 0.72 - visible.length * pitch);
+    for (let i = 0; i < visible.length; i++) {
+      const el = visible[i].el;
       Object.assign(el.style, {
-        left: x + 'px',
-        top: y + i * pitch + 'px',
+        left: clean ? '50%' : x + 'px',
+        top: (clean ? captionY + i * pitch : y + i * pitch) + 'px',
         fontFamily: this.family,
         fontSize: this.font * fontScale + 'px',
         lineHeight: this.height * fontScale + 'px',
         fontWeight: '700',
         fontKerning: 'none',
-        transform: `translate(${align === 'left' ? '0' : align === 'right' ? '-100%' : '-50%'},-50%)`
+        transform: `translate(${clean ? '-50%' : align === 'left' ? '0' : align === 'right' ? '-100%' : '-50%'},-50%)`
       });
       if (!this.bitmap && yes(c?.val('Text_Outline'))) el.style.textShadow = '-1px 0 #000,1px 0 #000,0 -1px #000,0 1px #000';
     }
@@ -250,7 +260,7 @@ export class GalacticScreenText {
       color = pair(back?.val('Color') || '255 255 255 255');
     const width = ((backSize[0] || 600) + 5) * scale,
       height = this.rows.length * step * scale + 4;
-    this.back.hidden = !this.rows.length || color[3] === 0;
+    this.back.hidden = clean || !visible.length || color[3] === 0;
     Object.assign(this.back.style, {
       left: 3 + (backOffset[0] || 0) * scale + 'px',
       top: 10 * scale - (step * scale) / 2 - 2 - (backOffset[1] || 0) * scale + 'px',
@@ -259,7 +269,26 @@ export class GalacticScreenText {
       opacity: String((color[3] ?? 255) / 255),
       background: `url("${iconUrl(token(back, 'Blank_Texture_Name'))}") center / 100% 100% no-repeat`
     });
-    this.root.hidden = !this.rows.length;
+    this.root.hidden = !visible.length;
+  }
+
+  // story text still on screen: indefinite rows stay until a later reward removes them
+  snapshot() {
+    const out = [];
+    for (const row of this.rows) {
+      if (row.index !== 0 || !row.request || (!row.indefinite && row.duration < 0.5)) continue;
+      const r = row.request,
+        request = { id: String(r.id) };
+      for (const k of [r.textId ? 'textId' : 'text', 'duration', 'variable', 'teletype', 'color', 'kind'])
+        if (r[k] !== undefined && typeof r[k] !== 'object') request[k] = r[k];
+      out.push({ request, duration: row.indefinite ? -1 : +row.duration.toFixed(2) });
+    }
+    return out;
+  }
+
+  restore(list) {
+    for (const { request, duration } of list || [])
+      if (request?.id) this.show(request, { silent: true, preserve: { duration, progress: Infinity } });
   }
 
   removeAll() {

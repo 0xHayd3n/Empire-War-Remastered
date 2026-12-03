@@ -1,10 +1,16 @@
+import { createBoarding, recoveredPrize } from './derelicttactical.js';
+import { yardType } from './relief-operation.js';
+import { placeVessel, vesselResult } from './campaignvessels.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
+import { isMarkerRole } from './markerrole.js';
 
 import { db } from '../gamedata.js';
 import { tacticalTransportType } from './invasion.js';
 import { getModelData, buildModel } from '../model.js';
 import { HYPER, LOGIC_FPS, spaceHullHealth } from './sim.js';
 import { MOD } from './combatmods.js';
+import { simRandom } from './simrandom.js';
+import { takeUnitName } from './unitnames.js';
 import { giveFreeUpgrades } from './planetabilities.js';
 
 const CLASS = s => {
@@ -140,8 +146,8 @@ function extentOf(t) {
     const box = buildModel(m, { headless: true }).box,
       k = t.num('Scale_Factor', 1);
     e = { along: box.max.x * k, across: box.max.y * k };
+    extents.set(t, e);
   }
-  extents.set(t, e);
   return e;
 }
 function groupSize(list) {
@@ -176,6 +182,10 @@ function groupSize(list) {
   }
   return [a * 2, b * 2, 0];
 }
+
+// Full size of one ship or squadron from its model box: [length, beam, 0].
+// Space models run nose to tail along their Y axis, so `across` above is the length.
+export const footprint = t => groupSize([{ type: t }]);
 
 export function smallCraftOrder(list) {
   const f = list.filter(u => shipClass(u.type) === 0),
@@ -312,11 +322,33 @@ export function arrange(units, at, facing) {
   return out;
 }
 
+// Super-category units (the Death Stars) start exactly on the map's Death_Star_Position marker when it has one.
+function placeAtMarker(unit, marker) {
+  unit.x = marker.x;
+  unit.y = marker.y;
+  unit.z = marker.z;
+  unit.heading = marker.heading;
+  unit.syncObj?.();
+}
+
+const markerName = type => type.name.toUpperCase().replace(/[\s_]+/g, ' ');
+
 export function markers(map, name) {
-  const want = name.toUpperCase().replace(/[\s_]+/g, ' ');
   return map.objects
-    .filter(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === want)
+    .filter(o => isMarkerRole(o.type, name))
     .map(o => ({ x: o.pos[0], y: o.pos[1], z: o.pos[2] || 0, heading: (o.rot[2] * Math.PI) / 180 }));
+}
+
+// The attacker's entry markers belong to the attacking player, so story scripts counting that player's objects
+// (Find_All_Objects_Of_Type(player)) count them too, as in the original game. Thrawn's Revenge's Katana Fleet battle
+// reads "fewer than two objects" as "the player never arrived". Other markers stay neutral.
+export function giveEntryMarkersToAttacker(world, cb) {
+  const team = world.teams[cb?.attacker?.team];
+  const attacker = team && (world.players.find(p => p.team === team && p.human) || world.players.find(p => p.team === team));
+  if (!attacker || !world.mapObjects) return;
+  for (const list of world.mapObjects.values())
+    for (const object of list)
+      if (object?.mapMarker && markerName(object.type) === 'ATTACKER ENTRY POSITION') object.player = attacker;
 }
 
 export function campaignIntro(game) {
@@ -431,17 +463,19 @@ export function hyperspaceOpening(g, { entry, own = entry, local, lead, speech, 
   };
 }
 
-export function placeCampaignBattle(w, map, teams, cb) {
+// `random` picks the station position: the battle's seeded random, so every peer agrees.
+export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   w.holdHyperspace = cb.linked?.cinematic === 2;
   const stations = markers(map, 'Space Station Position'),
     defend = markers(map, 'Defending Forces Position')[0] || { x: 0, y: 0 };
-  const entries = markers(map, 'Attacker Entry Position');
+  const entries = markers(map, 'Attacker Entry Position'),
+    superPosition = markers(map, 'Death Star Position')[0] || null;
   const entry = entries.sort((a, b) => Math.hypot(a.x - defend.x, a.y - defend.y) - Math.hypot(b.x - defend.x, b.y - defend.y))[0] || {
     x: -defend.x || -2000,
     y: -defend.y || 0
   };
   {
-    const m = map.objects.find(o => o.type.name.toUpperCase().replace(/[\s_]+/g, ' ') === 'ATTACKER ENTRY POSITION');
+    const m = map.objects.find(o => isMarkerRole(o.type, 'Attacker Entry Position'));
     const p = ((m?.rot[1] || 0) * Math.PI) / 180,
       y = ((m?.rot[2] || 0) * Math.PI) / 180;
     w.retreatDir = { x: -Math.cos(p) * Math.cos(y), y: -Math.cos(p) * Math.sin(y), z: Math.sin(p) };
@@ -452,6 +486,7 @@ export function placeCampaignBattle(w, map, teams, cb) {
     waiting: [],
     absent: [],
     station: null,
+    orbital: new Map(),
     anchors: { [cb.attacker.team]: { ...entry, toward: defend }, [cb.defender.team]: { ...defend, toward: entry } }
   };
   const owner = team => team.players.find(p => p.human) || team.players[0];
@@ -480,10 +515,13 @@ export function placeCampaignBattle(w, map, teams, cb) {
         book.absent.push(u.gid);
         continue;
       }
+      if (u.vessel) placeVessel(e, u);
+      if (superPosition && !e.isSquad && e.type.ownCategories().has('SUPER')) placeAtMarker(e, superPosition);
       spawned.push([u, e]);
       if (u.companyType) companies.push([u.companyType, e]);
       if (hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
+      takeUnitName(e, u.unitName);
     }
     const flagship = lead ? pickFlagship(spawned) : null;
     if (flagship && (aboard.length || companies.some(([c]) => c.list('Company_Units').some(n => flagshipRider(db.type(n))))))
@@ -512,8 +550,18 @@ export function placeCampaignBattle(w, map, teams, cb) {
       }
       if (!flagship && hyper && !w.tacticalSuperweapons?.record(e)) w.startHyperspace(e);
       book.entity.set(u.gid, e);
+      takeUnitName(e, u.unitName);
+    }
+    if (cb.vesselBattle && !cb.linked && p.human) {
+      book.flagship = s.units.find(r=>r.vessel?.designated);
+      const crew = cb.recovery && s.units.find(r => r.gid === cb.recovery.gid);
+      if (crew) book.boarder = { gid: crew.gid, type: crew.type, salvageId: cb.recovery.id };
+      book.placeVessel = placeVessel;
+      p.reserveBook = book;
+      p.reserveTickets = Array(p.reinforcements.length).fill(null);
     }
     for (const u of waiting) {
+      p.reserveTickets?.push(u.gid);
       p.reinforcements.push(u.type);
       if (u.companyType) w.carryOnArrival?.(p, u.type, u.companyType);
       if (!p.human) (p.aiPool ||= []).push({ type: u.type, owner: null });
@@ -532,15 +580,17 @@ export function placeCampaignBattle(w, map, teams, cb) {
         );
   const d = cb.defender;
   if (d.station) {
-    const st = stations[Math.floor(Math.random() * stations.length)] || defend;
+    const st = stations[Math.floor(random() * stations.length)] || defend; // seeded: every peer puts the station in the same place
     const team = teams[d.team];
     book.station = team.station = team.firstStation = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
   }
   const orbital = markers(map, 'Orbital Special Structure Position');
   (d.orbital || []).forEach((n, i) => {
-    const t = db.type(n),
-      at = orbital[i];
-    if (t && at) w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
+    const t = db.type(n.type ?? n),
+      at = orbital[i],
+      e = t && at && w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
+    if (n.gid) book.orbital.set(n.gid, e || null);
+    takeUnitName(e, n.unitName);
   });
   side(d, defend, Math.atan2(entry.y - defend.y, entry.x - defend.x), false);
   side(cb.attacker, entry, Math.atan2(defend.y - entry.y, defend.x - entry.x), true);
@@ -549,13 +599,28 @@ export function placeCampaignBattle(w, map, teams, cb) {
       const at = t === teams[d.team] ? defend : entry;
       t.spawnPoints.push({ x: at.x, y: at.y, heading: Number.isFinite(at.heading) ? at.heading : Math.atan2(-at.y, -at.x) });
     }
+  if (cb.recovery) createBoarding(cb, book);
+  if (cb.relief === 'supported') {
+    const t = db.type(yardType);
+    const a = Math.atan2(defend.y - entry.y, defend.x - entry.x);
+    const at = (v, lo, hi) => Math.max(lo + 200, Math.min(hi - 200, v));
+    if (t) {
+      const x = at(entry.x - 460 * Math.sin(a), w.min.x, w.max.x);
+      const y = at(entry.y + 460 * Math.cos(a), w.min.y, w.max.y);
+      const yard = w.spawn(t, owner(teams[cb.attacker.team]), x, y, a);
+      if (yard) {
+        yard.reliefSupport = true;
+        book.reliefYard = yard;
+      }
+    }
+  }
   w.recountPop();
   return book;
 }
 
 export function sideBeaten(w, team) {
   for (const u of w.units)
-    if (!u.dead && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
+    if (!u.dead && !u.reliefSupport && u.player.team === team && u.player.id >= 0 && !u.isPad && spaceVictoryRelevant(u.type)) return false;
   for (const s of w.squads) if (!s.dead && s.player.team === team && s.player.id >= 0 && spaceVictoryRelevant(s.type)) return false;
   return true;
 }
@@ -569,13 +634,18 @@ function wholeTeamLost(e) {
   );
 }
 
+// Space Battlefront mode flies a squadron's fighters as single-fighter flights (sim splitSquad: the squadron keeps
+// one fighter, the others go to the squads in `split`); the squadron lives while any of them does.
+const splitFighters = e => (e.split ? e.fighters.concat(...e.split.map(q => q.fighters)) : e.fighters);
+const splitAlive = e => !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
+
 export function battleResult(w, book, cb, winnerTeam) {
   const alive = book.absent.slice();
   const attackers = new Set((cb.attacker.units || []).map(u => u.gid));
   for (const [gid, e] of book.entity) {
     const team = w.teams[attackers.has(gid) ? cb.attacker.team : cb.defender.team],
       changedSides = !!team && w.teams.includes(e.player?.team) && e.player.team !== team;
-    if ((!e.dead || e.retreated) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !e.retreated)) alive.push(gid);
+    if ((splitAlive(e) || e.retreated) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !e.retreated)) alive.push(gid);
   }
   const squadrons = new Map();
   for (const [gid, e] of book.entity) {
@@ -583,7 +653,7 @@ export function battleResult(w, book, cb, winnerTeam) {
     const k = (attackers.has(gid) ? 'a:' : 'd:') + e.type.name;
     if (!squadrons.has(k)) squadrons.set(k, { nominal: e.members.length, count: 0, gids: [] });
     const group = squadrons.get(k);
-    group.count += e.retreated ? e.members.length : e.fighters.filter(f => !f.dead).length;
+    group.count += e.retreated ? e.members.length : splitFighters(e).filter(f => !f.dead).length;
     group.gids.push(gid);
   }
   const refill = db.constants.num('Squadron_Refill_Threshold', 0.5);
@@ -597,9 +667,13 @@ export function battleResult(w, book, cb, winnerTeam) {
   }
   for (const team of [cb.attacker.team, cb.defender.team]) {
     const t = w.teams[team],
-      waiting = book.waiting.filter(u => u.team === team),
+      waiting = book.waiting.filter(u => u.team === team && !book.lostReserve?.includes(u.gid)),
       left = new Map();
     for (const p of t.players) for (const ty of p.reinforcements) left.set(ty.name, (left.get(ty.name) || 0) + 1);
+    if (t.players.some(p => p.reserveBook === book)) {
+      alive.push(...waiting.map(u => u.gid));
+      continue;
+    }
     const called = new Map();
     for (const u of waiting) {
       const n = u.type.name;
@@ -611,7 +685,7 @@ export function battleResult(w, book, cb, winnerTeam) {
       const e = book.called && book.called.get(team) && book.called.get(team).find(x => x.type === u.type && !called.has(x));
       if (e) {
         called.set(e, true);
-        if (!e.dead && !w.parentModeDeaths?.has(e)) alive.push(u.gid);
+        if ((!e.dead || e.retreated) && !w.parentModeDeaths?.has(e)) alive.push(u.gid);
       }
     }
   }
@@ -622,11 +696,18 @@ export function battleResult(w, book, cb, winnerTeam) {
   }
   const stationLevel =
     book.station && !book.station.dead ? (book.station.stationLevel ?? book.station.type.num('Base_Level', 0)) : undefined;
+  // orbital structures that never spawned (no marker) count as surviving
+  for (const [gid, e] of book.orbital || []) if (!e || !e.dead) alive.push(gid);
   return {
     planet: cb.planet,
+    ...vesselResult(cb, book, alive),
+    ...(cb.recovery ? recoveredPrize(cb, book, winnerTeam, alive) : {}),
+    ...(cb.relief ? { relief: cb.relief } : {}),
     alive,
     station: !!(book.station && !book.station.dead),
     stationLevel,
+    stationFought: cb.defender.station || null,
+    orbitalFought: [...(book.orbital || new Map()).keys()],
     winner: winnerTeam === cb.attacker.team ? 'attacker' : 'defender',
     ...linked
   };

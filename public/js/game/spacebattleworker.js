@@ -1,20 +1,26 @@
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { prepareDetachments } from './skirmishdetachments.js';
 import { loadGameData, db } from '../gamedata.js';
 import { setTacticalRules } from './tacticalrules.js';
 import { loadMap } from '../ted.js';
-import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
+import { World, Player, Team, Unit, Squad, modelsForType, factionArtTypes, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
 import { unitDetail } from './desyncreport.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { restore, snapshot } from './savegame.js';
 import { restoreBattleScripts } from './tacticalsave.js';
 import { preloadModels, getModelData } from '../model.js';
+import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
 import { loadPrioritySets } from './priorities.js';
 import { SpaceRecorder } from './spacerecord.js';
+import { recordTurningPoint } from './battle-timeline.js';
+import { lossRecorder } from './loss-breakdown.js';
+import { installBattlePhysics } from './battle-physics.js';
+import { loadWreckPhysics } from './rapier-runtime.js';
 import { plain, keeper, hookBattle, stepRecord, guard, send, applyDirect } from './spacebattlehooks.js';
 import { ScriptHost } from './scripts.js';
 import { SkirmishAI } from './ai.js';
@@ -25,6 +31,9 @@ import { stateHash } from './netgame.js';
 import { loadSpaceBrain } from './spacebrain.js';
 import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
+import { campaignBattle } from './spacecampaignworker.js';
+
+keepPositionsOnly();
 
 const TICK = 1 / 30;
 const AI_STEP_MS = 4,
@@ -32,9 +41,93 @@ const AI_STEP_MS = 4,
   AHEAD = 15,
   CHECK_EVERY = 300,
   REPLAY_SPEED = 16;
+// The battle thread's errors and warnings also go to the page: a worker's own console is in neither the page's log
+// nor a bug report, so a battle that went wrong here left no trace in either.
+const logText = v => {
+  if (v instanceof Error) return v.stack || String(v);
+  if (v && typeof v === 'object') {
+    try {
+      return JSON.stringify(v).slice(0, 500);
+    } catch {
+      return String(v);
+    }
+  }
+  return String(v);
+};
+for (const level of ['error', 'warn']) {
+  const own = console[level].bind(console);
+  let told = 0;
+  console[level] = (...a) => {
+    own(...a);
+    if (told >= 200) return;
+    told++;
+    try {
+      postMessage({ k: 'log', level, text: a.map(logText).join(' ') });
+    } catch {}
+  };
+}
 const nothing = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), apply: () => undefined });
 
+const CLIP_KINDS = ['IDLE', 'DIE', 'DEPLOY', 'UNDEPLOY', 'BUILD'];
+const loadClip = name => Promise.resolve(loadALA(name)).catch(() => null);
 const fixedSeed = m => (m.net ? m.net.seed : m.record ? m.record.seed : null);
+
+// One worker, one mount and language. Preflight reads immutable input only;
+// the authoritative world, IDs, seed and AI are created only from the run snapshot.
+let dataReady, scriptReady;
+const definitions = ({language, universalProfile}) => (dataReady ||= loadGameData(() => {}, { language, universalProfile }));
+
+// A script spawning a type whose models are not loaded yet waits for them (its thread yields on the promise), so the
+// unit never comes without its hardpoints. A unit made where nothing can wait (a game event or story callback) is
+// made at once and takes its models when they are in (world.lateArt). In a recorded or multiplayer battle the battle
+// also stops stepping while the models load (world.artLoading), so the thread resumes, and a late unit takes its
+// models, at the same step in every run and on every peer.
+function artLoader(world, fixed) {
+  const loads = new Map(),
+    settled = new Set(),
+    late = new Set();
+  world.artLoading = new Set();
+  const giveLateModels = () => {
+    for (const unit of late) {
+      if (!unit.dead && !settled.has(unit.type)) continue;
+      late.delete(unit);
+      unit.takeLateModel();
+    }
+  };
+  const artFor = type => {
+    if (!type || settled.has(type)) return null;
+    const want = [...modelsForType(type, null, new Set(), new Set())].filter(Boolean);
+    if (want.every(name => getModelData(name))) return null;
+    let load = loads.get(type);
+    if (!load) {
+      load = preloadModels(want)
+        .then(() => Promise.all(want.flatMap(name => CLIP_KINDS.map(kind => loadClip(animName(name, kind))))))
+        .catch(() => null)
+        .then(() => {
+          settled.add(type);
+          if (!fixed) giveLateModels();
+        });
+      loads.set(type, load);
+      if (fixed) {
+        world.artLoading.add(load);
+        // a macrotask later, so the waiting script thread sees its models before the battle steps again
+        load.then(() =>
+          setTimeout(() => {
+            world.artLoading.delete(load);
+            if (world.artLoading.size) return;
+            giveLateModels();
+            world.onArtLoaded?.();
+          }, 0)
+        );
+      }
+    }
+    return load;
+  };
+  world.lateArt = unit => {
+    if (artFor(unit.type)) late.add(unit);
+  };
+  return artFor;
+}
 
 async function setUp(m, events) {
   const seed = fixedSeed(m);
@@ -46,7 +139,8 @@ async function setUp(m, events) {
     ms[k] = Math.round(n - t);
     t = n;
   };
-  await loadGameData(() => {}, { language: m.language });
+  await definitions(m);
+  await prepareDetachments(m.setup, {restoring: !!m.save});
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
@@ -59,16 +153,21 @@ async function setUp(m, events) {
     const ty = db.type(n);
     if (ty) modelsForType(ty, null, names, seen);
   }
-  await preloadModels([...names].filter(Boolean));
-  const clips = new Set((await findFiles('MODELS\\\\[^\\\\]*_(IDLE|DIE|DEPLOY|UNDEPLOY|BUILD)_00\\.ALA$')).map(n => n.split('\\').pop()));
-  const wanted = [];
-  for (const n of names)
-    for (const kind of ['IDLE', 'DIE', 'DEPLOY', 'UNDEPLOY', 'BUILD']) {
-      const a = animName(n, kind);
-      if (clips.has(a)) wanted.push(a);
-    }
-  await Promise.all(wanted.map(a => loadALA(a)));
-  await loadPrioritySets().catch(() => null);
+  // Preload art for later reinforcements as well as the initial deployment.
+  for (const ty of factionArtTypes(m.teams.map(team => team.faction))) modelsForType(ty, null, names, seen);
+  await Promise.all([
+    preloadModels([...names].filter(Boolean)),
+    findFiles('MODELS\\\\[^\\\\]*_(IDLE|DIE|DEPLOY|UNDEPLOY|BUILD)_00\\.ALA$').then(files => {
+      const clips = new Set(files.map(n => n.split('\\').pop())), wanted = [];
+      for (const n of names)
+        for (const kind of CLIP_KINDS) {
+          const a = animName(n, kind);
+          if (clips.has(a) || /^UXA/i.test(a)) wanted.push(a);
+        }
+      return Promise.all(wanted.map(a => loadALA(a)));
+    }),
+    loadPrioritySets().catch(() => null)
+  ]);
   lap('models');
 
   if (fixed) {
@@ -81,11 +180,13 @@ async function setUp(m, events) {
     audio: events ? keeper('audio', events) : nothing,
     map
   });
+  if (events && m.ramRule === 1 && !m.net) installBattlePhysics(w, await loadWreckPhysics(), 'space', m.battlePhysicsRule);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};
   w.fog = !!m.fog;
   w.autofire = m.autofire;
+  w.presentArmorHits = !!events && !!m.presentArmorHits;
   w.skirmish = !!m.skirmish;
   w.campaign = !!m.campaign;
   w.tacticalRules = setTacticalRules(m.rules || { campaign: w.campaign });
@@ -98,6 +199,7 @@ async function setUp(m, events) {
   for (const p of m.players) {
     const pl = w.addPlayer(
       new Player(p.id, teams[p.team], {
+        faction: p.faction,
         human: p.human,
         credits: p.credits,
         popCap: p.popCap,
@@ -163,7 +265,7 @@ async function setUp(m, events) {
   }
   w.recountPop();
   lap('spawn');
-  return { w, ms, ids, map, thing };
+  return { w, ms, ids, map, thing, refs };
 }
 
 onmessage = async e => {
@@ -171,6 +273,11 @@ onmessage = async e => {
   if (m && m.k === 'vfsr') return;
   globalThis.SWR_BASE = m.base;
   try {
+    if (m.k === 'prepare') {
+      definitions(m).catch(() => {}); // run joins this promise and reports any failure.
+      if (m.scripts) scriptReady = ScriptHost.prepare().catch(() => null);
+      return;
+    }
     if (m.k === 'run') {
       globalThis.SWR_NOJOBS = !!m.nojobs;
       globalThis.SWR_SPAWN_JOBS = (sh, n) => postMessage({ k: 'spawnJobs', sh, n });
@@ -219,7 +326,7 @@ onmessage = async e => {
   }
 };
 
-async function minds(w, m, map, events, thing) {
+async function minds(w, m, map, events, thing, refs, scriptInputs) {
   const fixed = fixedSeed(m) !== null;
   const has = k => (m.switches || []).includes(k);
   const tell =
@@ -238,9 +345,10 @@ async function minds(w, m, map, events, thing) {
     setEnvironmentIndex: tell('setEnvironmentIndex'),
     startCinematicRetreat: tell('startCinematicRetreat')
   };
+  const campaign = m.campaignWorld ? await campaignBattle(game, m, refs, thing, events) : null;
   const scripts = has('noscripts')
     ? null
-    : await ScriptHost.create(game).catch(e => {
+    : await ScriptHost.create(game, scriptInputs).catch(e => {
         console.warn('space worker: scripts', e);
         return null;
       });
@@ -251,18 +359,9 @@ async function minds(w, m, map, events, thing) {
     const more = new Set();
     for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known);
     await preloadModels([...more].filter(Boolean)).catch(() => null);
-  } else if (scripts) {
-    const art = new Map();
-    game.artFor = type => {
-      if (!type) return null;
-      const want = [...modelsForType(type, null, new Set(), new Set())].filter(Boolean);
-      if (want.every(n => getModelData(n))) return null;
-      let p = art.get(type);
-      if (!p) art.set(type, (p = preloadModels(want).catch(() => null)));
-      return p;
-    };
   }
   if (scripts) {
+    game.artFor = artLoader(w, fixed);
     game.scripts = w.scripts = scripts;
     if (!fixed) scripts.budgetMs = 4;
     if (has('noplans')) scripts.plansOff = true;
@@ -276,6 +375,15 @@ async function minds(w, m, map, events, thing) {
       scripts.freeStore(ai.player, fs.space, () => ai.mine().filter(e => !e.aiPlan), ai);
   };
   for (const ai of ais) freeStore(ai, await aiFreeStore(ai.player.factionName).catch(() => null));
+  // a faction a story script brings into the battle under a computer player type (ScriptHost.inBattle)
+  game.addComputerPlayer = player => {
+    const ai = new SkirmishAI(w, player, player.difficulty || 'medium');
+    ais.push(ai);
+    aiFreeStore(player.factionName, player.aiPlayerType)
+      .then(fs => freeStore(ai, fs))
+      .catch(() => {});
+    return ai;
+  };
   const takeovers = new Map();
   if (m.net)
     for (const p of w.players.filter(p => p.human))
@@ -288,6 +396,7 @@ async function minds(w, m, map, events, thing) {
   let scriptsFrom = scripts ? (saved ? 'the save' : 'the start') : 'none';
   if (scripts && !saved) await scripts.prime().catch(e => console.warn('space worker: scripts', e));
   if (scripts) await scripts.compileAll(3000).catch(() => null);
+  if (campaign) await campaign.story(scripts, !!saved);
   if (saved) {
     try {
       restoreBattleScripts(game, saved, null, thing);
@@ -302,7 +411,8 @@ async function minds(w, m, map, events, thing) {
     if (scripts) await scripts.preloadAll();
   }
   let turn = 0;
-  const think = () => {
+  const think = phaseMs => {
+    const aiFrom = performance.now();
     if (ais.length && !w.aiSuspended) {
       const G = w.goals,
         first = (turn = (turn + 1) % ais.length);
@@ -319,7 +429,11 @@ async function minds(w, m, map, events, thing) {
         }
       }
     }
+    const scriptsFrom = performance.now();
+    phaseMs.ai += scriptsFrom - aiFrom;
     if (scripts) scripts.update(TICK);
+    if (campaign) campaign.step();
+    phaseMs.scripts += performance.now() - scriptsFrom;
   };
   const takeOver = p => {
     const pre = takeovers.get(p);
@@ -330,18 +444,37 @@ async function minds(w, m, map, events, thing) {
     ais.push(ai);
     freeStore(ai, pre.fs);
   };
-  return { think, game, takeOver, scriptsFrom };
+  // A tutorial's switch of sides: the human plays `to`, the side it leaves goes to the computer.
+  const switchSides = to => {
+    const old = w.players.find(p => p.human && p === (game.human || w.viewer)) || w.viewer,
+      next = w.players.find(p => p.id === to);
+    if (!old || !next || old === next) return;
+    old.human = false;
+    old.difficulty ||= 'medium';
+    next.human = true;
+    for (let i = ais.length - 1; i >= 0; i--) if (ais[i].player === next) ais.splice(i, 1);
+    if (!old.team.mapSide) ais.push(new SkirmishAI(w, old, old.difficulty));
+    game.human = next;
+    w.viewer = next;
+  };
+  return { think, game, takeOver, scriptsFrom, campaign, switchSides };
 }
 
 async function run(m) {
   const fixed = fixedSeed(m) !== null;
   const events = [],
     spawns = [];
-  const { w, ms, ids, map, thing } = await setUp(m, events);
+  const scriptInputs = !m.switches?.includes('noscripts') && (scriptReady || ScriptHost.prepare().catch(() => null));
+  const { w, ms, ids, map, thing, refs } = await setUp(m, events);
+  w.spaceShowcase = m.spaceShowcase === true;
   w.onEvent = (kind, data) => {
     events.push(['world', 'onEvent', [kind, plain(data)]]);
   };
-  const { think, game, takeOver, scriptsFrom } = await minds(w, m, map, events, thing);
+  const { think, game, takeOver, scriptsFrom, campaign, switchSides } = await minds(w, m, map, events, thing, refs, scriptInputs);
+  // The viewer is this page's own player: what it is shown and hears (fog-gated sounds, income numbers, effects).
+  // In multiplayer the first human is another peer for all but one page, so the page names its player. Scripts keep
+  // game.human, which every peer agrees on.
+  if (!m.observer && m.viewer !== null && m.viewer !== undefined) w.viewer = w.players.find(p => p.id === m.viewer) || w.viewer;
   events.length = 0;
   const told = w.onEvent;
   hookBattle(w, events, spawns);
@@ -358,9 +491,11 @@ async function run(m) {
   const rec = new SpaceRecorder(w);
   let stepMs = 0,
     steps = 0;
+  const phaseMs = { sim: 0, ai: 0, scripts: 0, rules: 0, record: 0, routeWait: 0 };
   const hashLog = [];
   const said = new Set();
-  const replay = m.record?.replay || null;
+  const replay = m.record?.replay || null,
+    replayRate = [1,2,4,8,16].includes(m.record?.replayRate) ? m.record.replayRate : REPLAY_SPEED;
   const replayInputs = new Map();
   for (const [at, ...entry] of replay?.inputs || []) {
     if (at >= replay.until) continue;
@@ -369,9 +504,15 @@ async function run(m) {
   }
   const expectedChecks = new Map(replay?.checks || []);
   const recording = m.record
-    ? { inputs: (replay?.inputs || []).filter(([at]) => at < replay.until), checks: [], drift: null, checked: 0 }
+    ? { inputs: (replay?.inputs || []).filter(([at]) => at < replay.until), timeline: [], checks: [], drift: null, checked: 0 }
     : null;
   let replaying = !!replay && replay.until > 0;
+  if (recording && w.spaceShowcase) {
+    w.onLossDamage = lossRecorder(recording.timeline, w.viewer, u => w.viewerSees(u), () => steps + 1);
+    w.onTurningPoint = (kind, unit, source, part) => recordTurningPoint(
+      recording.timeline, kind, unit, source, part, w.viewer, u => w.viewerSees(u), steps + 1
+    );
+  }
   const applyInput = entry => {
     const [pid, input] = entry;
     if (pid !== -1) return false;
@@ -411,15 +552,25 @@ async function run(m) {
       const player = w.players.find(p => p.id === pid);
       if (!player) continue;
       if (cmd.c === 'left' && !player.left) takeOver(player);
+      if (cmd.c === 'switchSides') {
+        // a tutorial's own switch, sent by the page for its local player: never a multiplayer peer's order
+        if (!m.net && player === (game.human || w.viewer)) switchSides(cmd.to);
+        continue;
+      }
+      if (campaign && campaign.command(player, cmd)) continue;
       let r;
       try {
         r = execute(w, player, cmd) || {};
       } catch (e) {
         console.error('space worker: command', cmd, e);
-        continue;
+        if (!cmd.receipt) continue;
+        r = { why: 'The battle could not accept this order' };
       }
-      if (r.why && player === w.viewer) postMessage({ k: 'result', cmd, why: r.why });
+      if (player === w.viewer && (r.why || (w.spaceShowcase && cmd.c === 'reinforce' && cmd.receipt))) {
+        postMessage({ k: 'result', cmd, why: r.why });
+      }
     }
+    const simFrom = performance.now();
     guard(said, 'the battle step', () => {
       w.updateBegin(TICK);
       try {
@@ -428,34 +579,59 @@ async function run(m) {
         w.updateEnd();
       }
     });
-    guard(said, 'the computer players and scripts', think);
+    phaseMs.sim += performance.now() - simFrom;
+    guard(said, 'the computer players and scripts', () => think(phaseMs));
+    const rulesFrom = performance.now();
     if (rules) guard(said, 'the battle rules', () => rules.step(TICK));
+    phaseMs.rules += performance.now() - rulesFrom;
     stepMs += performance.now() - s;
     steps++;
+    const recordFrom = performance.now();
+    let sent = false;
     guard(said, 'sending the step', () => {
       const { message, transfer } = stepRecord(w, rec, spawns, events);
       message.hash = hash;
       message.stepMs = steps % 30 === 0 ? stepMs / 30 : undefined;
+      if (steps % 30 === 0) {
+        message.stepPhases = {};
+        for (const phase in phaseMs) {
+          message.stepPhases[phase] = phaseMs[phase] / 30;
+          phaseMs[phase] = 0;
+        }
+        for (const part in w.stepTimes) {
+          message.stepPhases['sim.' + part] = w.stepTimes[part] / 30;
+          w.stepTimes[part] = 0;
+        }
+      }
       message.jobs = steps % 30 === 0 && w.ahead ? w.ahead.report() : undefined;
       send(postMessage, message, transfer, said);
+      sent = true;
     });
+    phaseMs.record += performance.now() - recordFrom;
     if (steps % 30 === 0) stepMs = 0;
     if (replaying && steps >= replay.until) {
       replaying = false;
       paused = true;
       commands.length = 0;
-      postMessage({ k: 'replayed', step: steps, checked: recording.checked, drift: recording.drift });
+      postMessage({ k: 'replayed', step: steps, checked: recording.checked, drift: recording.drift,
+        ...(replay.review ? { hash: stateHash(w) } : {}) });
     }
+    return sent;
   };
   const held = [];
   let heldFor = null;
+  let heldSince = 0,
+    heldTimer = 0;
+  const loadingArt = () => fixed && w.artLoading?.size > 0;
   const drain = () => {
-    while (held.length && (!w.paths || w.paths.ready())) {
+    while (held.length && !loadingArt() && (!w.paths || w.paths.ready())) {
       const c = held.shift();
       step(c.cmds, c.hash);
     }
-    const why = held.length ? 'route planning' : null;
+    const why = held.length ? (loadingArt() ? 'loading models' : 'route planning') : null;
     if (why !== heldFor) {
+      if (why) heldSince = performance.now();
+      else if (heldSince) phaseMs.routeWait += performance.now() - heldSince;
       heldFor = why;
       postMessage({ k: 'held', why });
     }
@@ -465,7 +641,15 @@ async function run(m) {
     paused = false,
     unseen = 0,
     waiting = false,
-    routesPending = false;
+    routesPending = false,
+    artPending = false;
+  w.onArtLoaded = () => {
+    drain();
+    if (artPending) {
+      artPending = false;
+      tick();
+    }
+  };
   if (w.paths)
     w.paths.onArrive = () => {
       drain();
@@ -483,7 +667,9 @@ async function run(m) {
         waiting = false;
         tick();
       }
-    } else if (c.k === 'cmd') commands.push([w.viewer ? w.viewer.id : 0, c.cmd]);
+    } else if (c.k === 'cmd') {
+      if (!replay?.review) commands.push([w.viewer ? w.viewer.id : 0, c.cmd]);
+    }
     else if (c.k === 'diag') {
       const record = hashLog.find(r => r.step === c.step) || null;
       postMessage({
@@ -501,15 +687,36 @@ async function run(m) {
       stepInput({ k: 'rules', rules: c.rules }, () => (w.tacticalRules = setTacticalRules(c.rules)));
     } else if (c.k === 'viewer') {
       stepInput({ k: 'viewer', id: c.id }, () => (w.viewer = w.players.find(p => p.id === c.id) || null));
-    } else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
-    else if (c.k === 'replaylog') {
-      postMessage({ k: 'replaylog', id: c.id, step: steps, inputs: recording ? recording.inputs : null, checks: recording ? recording.checks : null });
+    } else if (c.k === 'story') campaign?.input(c);
+    else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
+    else if (c.k === 'ping') {
+      postMessage({
+        k: 'pong',
+        id: c.id,
+        state: {
+          steps,
+          time: w.time,
+          paused,
+          speed,
+          unseen,
+          waiting,
+          routesPending,
+          artPending,
+          heldFor,
+          held: held.length,
+          artLoading: w.artLoading?.size || 0,
+          routesReady: w.paths ? w.paths.ready() : null
+        }
+      });
+    } else if (c.k === 'replaylog') {
+      postMessage({ k: 'replaylog', id: c.id, step: steps, inputs: recording?.inputs ?? null, checks: recording?.checks ?? null, timeline: recording?.timeline });
     }
     else if (c.k === 'jobs') {
       if (w.ahead) w.ahead.on = !!c.on;
-    } else if (c.k === 'pace') {
+    } else if (c.k === 'resendAbilities') rec.sentAbilities.clear();
+    else if (c.k === 'pace') {
       speed = c.speed || 1;
-      paused = !!c.paused && !replaying;
+      paused = !replaying && (!!replay?.review || !!c.paused);
     } else if (c.k === 'save') {
       try {
         const v = c.view,
@@ -519,8 +726,8 @@ async function run(m) {
           speed: v.speed,
           renderer: { rig: v.camera },
           ui: { groups: new Map(v.groups.map(([n, l]) => [n, list(l)])), selection: list(v.selection) },
-          retreat: null,
-          campaignBook: null
+          retreat: game.retreat || null,
+          campaignBook: game.campaignBook || null
         };
         postMessage({ k: 'saved', id: c.id, save: snapshot(g, c.name) });
       } catch (err) {
@@ -528,21 +735,46 @@ async function run(m) {
       }
     }
   };
-  postMessage({ k: 'ready', ms, ids, scriptsFrom });
+  postMessage({ k: 'ready', ms, ids, scriptsFrom, ramRule: w.ramImpacts ? 1 : 0, battlePhysicsRule:w.battlePhysicsRule || 0 });
   if (m.net) return;
   let next = performance.now();
   const tick = () => {
     const now = performance.now();
     let n = 0;
     if (paused) next = now;
-    const rate = replaying ? REPLAY_SPEED : speed;
+    const rate = replaying ? replayRate : speed;
     while (!paused && next <= now && n < (replaying ? 16 : 4) && unseen < AHEAD) {
-      if (fixed && w.paths && !w.paths.ready()) {
-        routesPending = true;
+      if (loadingArt()) {
+        artPending = true;
+        if (heldFor !== 'loading models') {
+          heldFor = 'loading models';
+          heldSince = performance.now();
+          postMessage({ k: 'held', why: heldFor });
+        }
         return;
       }
-      step(commands.splice(0), false);
-      unseen++;
+      if (fixed && w.paths && !w.paths.ready()) {
+        routesPending = true;
+        // a wait of more than half a second is reported, as lockstep does, so the page can tell it from a stopped
+        // battle thread
+        heldTimer ||= setTimeout(() => {
+          heldTimer = 0;
+          if (routesPending && heldFor !== 'route planning') {
+            heldFor = 'route planning';
+            heldSince = performance.now();
+            postMessage({ k: 'held', why: heldFor });
+          }
+        }, 500);
+        return;
+      }
+      if (heldFor && !held.length) {
+        phaseMs.routeWait += performance.now() - heldSince;
+        heldFor = null;
+        postMessage({ k: 'held', why: null });
+      }
+      // only a step the page got is waited on: one that could not be sent is never shown, so counting it would
+      // leave this thread waiting for the page for good once fifteen were lost
+      if (step(commands.splice(0), false)) unseen++;
       next += (TICK * 1000) / rate;
       n++;
     }

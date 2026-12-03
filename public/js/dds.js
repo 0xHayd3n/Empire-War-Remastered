@@ -1,9 +1,10 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
 import { fetchBinary } from './vfs.js';
+import { readMaterialFile } from './texture-showcase/store.js';
 import { gfx } from './gfx.js';
 import { decodeDXT, decodeRGTC } from './ddsdecode.js';
-import { buildMips, mipsFit } from './ddsmips.js';
+import { buildMipsCooperatively, mipsFit } from './ddsmips.js';
 import { decodePNG, isPNG } from './png.js';
 
 const FOURCC = s => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
@@ -314,7 +315,7 @@ async function fullChain(dds) {
   const kind = dxtKind(dds),
     top = dds.mipmaps[0];
   const off = await decodeElsewhere(top.data, top.width, top.height, kind, false, true);
-  const rest = off && off.mips ? off.mips : buildMips(top.data, top.width, top.height, kind);
+  const rest = off?.mips ?? await buildMipsCooperatively(top.data, top.width, top.height, kind);
   return { ...dds, mipmaps: [top, ...rest] };
 }
 
@@ -388,13 +389,20 @@ export function loadTexture(name, { repeat = true } = {}) {
   return tex;
 }
 
+// Standalone, owned GPU upload from already resolved bytes. No pack-local filename cache.
+export async function textureFromBytes(buf, repeat = false) {
+  return makeTexture(await fullChain(await wholeBlocks(detail(await parseAnyTexture(buf)))), repeat);
+}
 function picture(name, repeat) {
-  return fetchBinary('Data/Art/Textures/' + fileOf(name), { keep: false }).then(async buf => {
+  return readMaterialFile(name, file => fetchBinary('Data/Art/Textures/' + fileOf(file), { keep: false })).then(async buf => {
     if (!buf) return missingTexture();
     let real;
     try {
-      const file = buf ? await fullChain(await wholeBlocks(detail(await parseAnyTexture(buf)))) : null;
+      const parsed = buf ? await wholeBlocks(detail(await parseAnyTexture(buf))) : null;
+      const file = parsed ? await fullChain(parsed) : null;
+      if (file && file !== parsed) keepChain(name, repeat, file.mipmaps);
       real = file ? diag.task('texture ' + name, () => makeTexture(file, repeat)) : null;
+      if (real) real.name = name;
     } catch (e) {
       console.warn('texture', name, e.message);
     }
@@ -421,12 +429,54 @@ export async function standaloneFileTexture(t) {
 
 const files = new WeakMap();
 const keepData = new WeakSet(),
-  restoring = new WeakSet();
+  kept = new Set(),
+  restoring = new WeakMap();
 const hasPictures = t => !!(t.mipmaps?.[0]?.data || t.image?.data);
+
+// A file without mip levels gets them built here: decoding the whole picture and making every level, a quarter second
+// for a 4096 planet. The galaxy map reads its planets again each time it comes back from a battle (a new renderer), and
+// a mod whose planets all come that way kept the map busy for minutes with planets drawn blank. The small levels of each
+// built chain stay here, so a texture limited to at most that size (the map's planets) takes them instead of the file.
+const CHAIN_KEEP = 1024,
+  CHAIN_BUDGET = 192 << 20,
+  chains = new Map();
+let chainBytes = 0;
+const chainKey = (name, repeat) => name.toUpperCase() + (repeat ? '' : '|C');
+// WebGL and WebGPU only accept a compressed texture whose top level is whole 4x4 blocks.
+const wholeBlockLevel = m => m.width % 4 === 0 && m.height % 4 === 0;
+
+function keepChain(name, repeat, mips) {
+  const key = chainKey(name, repeat);
+  const at = mips.findIndex(m => Math.max(m.width, m.height) <= CHAIN_KEEP && wholeBlockLevel(m));
+  if (chains.has(key) || at < 0 || !mips.every(m => m.data)) return;
+  const levels = mips.slice(at).map(m => ({ ...m, data: m.data.slice() }));
+  const bytes = levels.reduce((n, m) => n + m.data.byteLength, 0);
+  chains.set(key, { levels, bytes, whole: at === 0 });
+  chainBytes += bytes;
+  for (const [k, c] of chains) {
+    if (chainBytes <= CHAIN_BUDGET) break;
+    chains.delete(k);
+    chainBytes -= c.bytes;
+  }
+}
+
+// The kept levels shaped like a loaded picture, or null when this texture needs the file.
+function keptChain(file, cap) {
+  const key = chainKey(file.name, file.repeat),
+    c = chains.get(key);
+  if (!c || !(c.whole || cap > 0)) return null;
+  chains.delete(key);
+  chains.set(key, c);
+  const top = c.levels[0];
+  return { mipmaps: c.levels, source: new THREE.Source({ width: top.width, height: top.height }) };
+}
 
 class FileTexture extends THREE.Texture {
   copy(source) {
+    // a copy made with capClone keeps its limit, so the pictures it reads again know it from the start
+    const cap = this.userData.cap;
     super.copy(source);
+    if (cap) this.userData.cap = cap;
     this.isCompressedTexture = source.isCompressedTexture === true;
     this.isDataTexture = source.isDataTexture === true;
     this.onUpdate = source.onUpdate;
@@ -458,20 +508,136 @@ function releasePictures(t) {
   if (!file || keepData.has(t) || !hasPictures(t)) return;
   t.mipmaps = t.mipmaps.map(m => ({ width: m.width, height: m.height }));
   t.source = waiting(t, file);
+  // A material that copies the cached texture (planet.fx samplers, with their own filtering) uploads the copy, and the
+  // cached one is never drawn, so it would hold the file's pictures for the whole session. Drop them too: a later copy
+  // or upload reads the file again (see FileTexture.copy and waiting()).
+  releaseBase(t, file);
 }
 
-function restorePictures(t, keep = false) {
-  if (keep) keepData.add(t);
+function releaseBase(t, file) {
+  const base = textures.get(file.name.toUpperCase() + (file.repeat ? '' : '|C'));
+  if (base && base !== t && !keepData.has(base) && hasPictures(base)) {
+    base.mipmaps = base.mipmaps.map(m => ({ width: m.width, height: m.height }));
+    base.source = waiting(base, file);
+  }
+}
+
+// The largest picture a copied texture keeps: mip levels above `cap` texels are dropped before it reaches the GPU.
+function capPictures(t) {
+  const cap = t.userData.cap | 0;
+  if (!cap || !(t.mipmaps?.length > 1)) return;
+  let skip = 0;
+  for (let i = 1; i < t.mipmaps.length && Math.max(t.mipmaps[skip].width, t.mipmaps[skip].height) > cap; i++)
+    if (!t.isCompressedTexture || wholeBlockLevel(t.mipmaps[i])) skip = i;
+  if (!skip) return;
+  const file = files.get(t.source),
+    top = t.mipmaps[skip];
+  // The kept levels are views into the whole file: copy them out, or the dropped top levels stay in memory with it.
+  t.mipmaps = t.mipmaps.slice(skip).map(m => (m.data ? { ...m, data: m.data.slice() } : m));
+  t.source = new THREE.Source({ width: top.width, height: top.height, depth: t.image?.depth });
+  if (file) files.set(t.source, file);
+}
+
+// Limit a copied texture to `cap` texels (0 = the whole file) and send it to the GPU again. Used for the galaxy map's
+// planets: the zoomed-out view draws them a few hundred pixels across, and only the planet zoomed into needs the
+// full picture. A copy whose pictures were already let go after upload reads the file again.
+export function capTexture(t, cap) {
+  cap = cap | 0;
+  if (!t || (t.userData.cap | 0) === cap) return;
+  t.userData.cap = cap;
   const file = files.get(t.source);
-  if (!file || restoring.has(t) || hasPictures(t)) return;
-  restoring.add(t);
-  picture(file.name, file.repeat).then(real => {
-    restoring.delete(t);
+  if (!file) return;
+  const load = ++capLoads;
+  t.userData.capLoad = load;
+  const small = keptChain(file, cap);
+  (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
+    if (t.userData.capLoad !== load || !real.mipmaps?.length) return;
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
     files.set(t.source, file);
+    capPictures(t);
     t.needsUpdate = true;
   });
+}
+let capLoads = 0;
+
+// A copy of a cached texture that is limited to `cap` texels from the start: when the cached one's pictures already
+// went, the copy reads them again knowing its limit, so it can take the kept small levels of a built chain.
+export function capClone(source, cap) {
+  const t = new FileTexture();
+  t.userData.cap = cap | 0;
+  return t.copy(source);
+}
+
+// A copy of a cached texture, limited to `cap` texels when its pictures are in.
+// The cached texture it was copied from is never drawn by the copy's material, so its pictures go now rather than when
+// the copy reaches the GPU: a planet off screen is not drawn, and would hold the whole file until the camera passes it.
+export function capCopy(t, cap) {
+  t.userData.cap = cap | 0;
+  if (!hasPictures(t)) return;
+  capPictures(t);
+  const file = files.get(t.source);
+  if (file && t.userData.cap) releaseBase(t, file);
+}
+
+function restorePictures(t, keep = false) {
+  if (keep && !keepData.has(t)) {
+    keepData.add(t);
+    kept.add(new WeakRef(t));
+  }
+  const file = files.get(t.source);
+  if (!file || hasPictures(t)) return;
+  if (!restoring.has(t)) {
+    const small = keptChain(file, t.userData.cap | 0);
+    const job = (small ? Promise.resolve(small) : picture(file.name, file.repeat))
+      .then(real => {
+        t.mipmaps = real.mipmaps.slice();
+        t.source = real.source;
+        files.set(t.source, file);
+        capPictures(t);
+        t.needsUpdate = true;
+      })
+      .finally(() => restoring.delete(t));
+    t.userData.pictures = job;
+    restoring.set(t, job);
+  }
+  return restoring.get(t);
+}
+
+// The galaxy gets a new rendering context even when entered from a live menu.
+// Wait only for this scene's file textures, including pixels released by the old context.
+export async function prepareSceneTextures(...scenes) {
+  const needed = new Set();
+  for (const scene of scenes)
+    scene.traverse(o => {
+      if (!o.material) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (m.map instanceof FileTexture) needed.add(m.map);
+        for (const u of Object.values(m.uniforms || {})) if (u.value instanceof FileTexture) needed.add(u.value);
+      }
+    });
+  // Missing or unreadable mod artwork must not block a playable campaign.
+  await Promise.allSettled([...needed].map(async tex => {
+    await tex.userData.ready;
+    await restorePictures(tex);
+  }));
+}
+
+// A texture a renderer asks for again after its pictures went keeps them, so two renderers drawing it do not take
+// turns reading the file. That holds only until the renderers change: every switch between the galaxy and a battle
+// makes a new one, and kept for good the pictures of every texture drawn twice piled up for the whole session (2.5 GB
+// with a big mod after a few battles). On a switch they go, and the renderer that draws one next reads the file again.
+export function releaseKeptPictures() {
+  for (const ref of kept) {
+    kept.delete(ref);
+    const t = ref.deref();
+    if (!t) continue;
+    keepData.delete(t);
+    const file = files.get(t.source);
+    if (!file || restoring.has(t) || !hasPictures(t)) continue;
+    t.mipmaps = (t.mipmaps || []).map(m => ({ width: m.width, height: m.height }));
+    t.source = waiting(t, file);
+  }
 }
 
 export async function texturesReady() {
@@ -549,7 +715,7 @@ export async function canvasUrl(cv) {
   return blob ? URL.createObjectURL(blob) : cv.toDataURL();
 }
 
-export async function loadTextureCanvas(name) {
+export async function loadTextureCanvas(name, { maxEdge = Infinity, readback = false } = {}) {
   const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
   if (!buf) return null;
   if (isPicture(buf)) {
@@ -557,88 +723,167 @@ export async function loadTextureCanvas(name) {
       cv = document.createElement('canvas');
     cv.width = bmp.width;
     cv.height = bmp.height;
-    cv.getContext('2d').drawImage(bmp, 0, 0);
+    cv.getContext('2d', { willReadFrequently: readback }).drawImage(bmp, 0, 0);
     bmp.close();
     return cv;
   }
   const dds = parseTexture(buf);
-  const { width, height } = dds;
+  // A survey samples tiny terrain tiles. Decode an authored mip instead of expanding
+  // a multi-megapixel DDS, uploading it and stalling the campaign GPU to read it back.
+  let mip = dds.mipmaps[0];
+  if (maxEdge < Infinity) for (const m of dds.mipmaps.slice(1)) {
+    if (Math.max(m.width, m.height) < maxEdge) break;
+    mip = m;
+  }
+  const { width, height, data } = mip;
   const cv = document.createElement('canvas');
   cv.width = width;
   cv.height = height;
-  const g = cv.getContext('2d');
+  const g = cv.getContext('2d', { willReadFrequently: readback });
   if (dds.format === THREE.RGBA_BPTC_Format) throw new Error('BC7 textures are not supported here');
   const kind = dxtKind(dds);
-  const off = kind ? await decodeElsewhere(dds.mipmaps[0].data, width, height, kind) : null;
+  const off = kind && !(readback && width * height <= 128 * 128) ? await decodeElsewhere(data, width, height, kind, readback) : null;
   if (off && off.bitmap) {
     g.drawImage(off.bitmap, 0, 0);
     off.bitmap.close();
     return cv;
   }
-  const rgba = off && off.rgba ? off.rgba : kind ? decodeDXT(dds.mipmaps[0].data, width, height, kind) : dds.mipmaps[0].data;
+  const rgba = off?.rgba || (kind ? decodeDXT(data, width, height, kind) : data);
   g.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, width * height * 4), width, height), 0, 0);
   return cv;
 }
 
-let decoders = null,
-  decodeSeq = 0,
-  nextDecoder = 0,
-  decodersToCome = 0,
-  decoderWatch = 0,
-  decoderAnswered = false;
-const decoding = new Map();
-const DECODER_WAIT_MS = 4000;
-function decodersFailed() {
-  clearTimeout(decoderWatch);
-  for (const d of decoders || []) d.terminate();
-  decoders = [];
-  decodersToCome = 0;
-  for (const done of decoding.values()) done(null);
-  decoding.clear();
-}
-function startDecoder() {
-  const w = new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' });
-  w.onmessage = e => {
-    if (!decoderAnswered) {
-      decoderAnswered = true;
-      clearTimeout(decoderWatch);
-      try {
-        for (; decodersToCome > 0; decodersToCome--) startDecoder();
-      } catch {
-        decodersToCome = 0;
-      }
-    }
-    const done = decoding.get(e.data.id);
-    decoding.delete(e.data.id);
-    if (done) done(e.data);
+// A cold module worker can miss its first reply while a load is already flooding the
+// network with texture requests: on a large campaign the first decoder answered ~21 s
+// after it was asked, well past the old four-second deadline. Missing that deadline
+// may only fall back for the jobs in hand. Tearing the pool down for the rest of the
+// session left every later decode and mip chain on the main thread, which is what held
+// campaign startup on "Campaign story" for over a minute.
+const DECODER_PATIENCE_MS = 8000;
+
+// The pool itself, with no DOM or worker globals, so its fallback and recovery rules
+// are testable: `spawn` makes one worker, and a worker reports replies and errors.
+export function createDecoderPool({
+  spawn,
+  count = 1,
+  patience = DECODER_PATIENCE_MS,
+  arm = setTimeout,
+  disarm = clearTimeout
+} = {}) {
+  // A pool that has answered before is only given up on after this long: a fresh worker
+  // gets the shorter deadline, one that is already decoding gets room for a big texture.
+  const silence = patience * 3;
+  let workers = null, // null: not started yet; []: a worker could not start here
+    coming = 0,
+    nextWorker = 0,
+    watch = 0,
+    seq = 0,
+    answered = false,
+    stalled = false,
+    broken = false;
+  const waiting = new Map();
+  const stopWatching = () => {
+    if (!watch) return;
+    disarm(watch);
+    watch = 0;
   };
-  w.onerror = decodersFailed;
-  decoders.push(w);
-}
-function askDecoder(msg, copy) {
-  if (decoders === null) {
-    decoders = [];
+  const settle = () => {
+    const jobs = [...waiting.values()];
+    waiting.clear();
+    for (const done of jobs) done(null);
+  };
+  // A worker that cannot start, or that went silent after answering, is not retried:
+  // the texture decodes on the calling thread instead.
+  const brokenPool = () => {
+    stopWatching();
+    for (const worker of workers || []) worker.terminate?.();
+    workers = [];
+    coming = 0;
+    broken = true;
+    stalled = false;
+    settle();
+  };
+  // Nothing came back in time: the jobs in hand decode on the calling thread. A pool
+  // that never answered yet is only slow, so it stays for the jobs that follow.
+  const stall = () => {
+    watch = 0;
+    if (answered) return brokenPool();
+    stalled = true;
+    settle();
+  };
+  const watchJobs = () => {
+    if (!watch && waiting.size) watch = arm(stall, answered ? silence : patience);
+  };
+  function start() {
+    const worker = spawn();
+    worker.onmessage = event => {
+      const reply = event.data;
+      stopWatching();
+      if (!answered) {
+        answered = true;
+        stalled = false;
+        for (; coming > 0; coming--) {
+          try {
+            start();
+          } catch {
+            coming = 0;
+          }
+        }
+      }
+      const done = waiting.get(reply.id);
+      waiting.delete(reply.id);
+      if (done) done(reply);
+      watchJobs();
+    };
+    worker.onerror = () => brokenPool();
+    workers.push(worker);
+  }
+  function open() {
+    if (broken || workers) return;
+    workers = [];
     try {
-      decodersToCome = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) - 1;
-      startDecoder();
-      decoderWatch = setTimeout(() => {
-        if (!decoderAnswered) decodersFailed();
-      }, DECODER_WAIT_MS);
+      coming = Math.max(1, count | 0) - 1;
+      start();
     } catch {
-      decodersFailed();
+      brokenPool();
     }
   }
-  if (!decoders.length) return Promise.resolve(null);
-  return new Promise(done => {
-    const id = ++decodeSeq;
-    decoding.set(id, done);
-    decoders[nextDecoder++ % decoders.length].postMessage({ id, src: copy, ...msg }, [copy.buffer]);
-  });
+  return {
+    state: () => ({ open: !!workers?.length, waiting: waiting.size, answered, stalled, broken }),
+    // Start the pool before a load that will ask for many textures, so the worker's
+    // own module fetch is not queued behind them.
+    warm: open,
+    ask(msg, copy) {
+      open();
+      if (!workers?.length || stalled) return Promise.resolve(null);
+      return new Promise(done => {
+        const id = ++seq;
+        waiting.set(id, done);
+        try {
+          workers[nextWorker++ % workers.length].postMessage({ id, src: copy, ...msg }, [copy.buffer]);
+        } catch {
+          waiting.delete(id);
+          done(null);
+        }
+        watchJobs();
+      });
+    }
+  };
+}
+
+const decoders = createDecoderPool({
+  count: typeof navigator === 'undefined' ? 1 : Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)),
+  spawn: () => new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' })
+});
+// A campaign or battle splash can start its texture storm before the first decode asks
+// for a worker; warming the pool first keeps that worker's startup off the critical path.
+export function warmTextureDecoders() {
+  if (typeof Worker !== 'undefined') decoders.warm();
 }
 function decodeElsewhere(src, width, height, kind, rgba = false, mips = false) {
-  return askDecoder({ width, height, kind, rgba, mips }, src.slice());
+  return decoders.ask({ width, height, kind, rgba, mips }, src.slice());
 }
 async function pngElsewhere(buf) {
-  const r = await askDecoder({ png: true }, new Uint8Array(buf.slice(0)));
+  const r = await decoders.ask({ png: true }, new Uint8Array(buf.slice(0)));
   return r && r.png ? r.png : null;
 }

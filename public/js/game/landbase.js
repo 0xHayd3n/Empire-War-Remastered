@@ -812,7 +812,7 @@ export function bombingRun(world, side, x, y) {
     world.scene.add(holder);
     const craft = { off, holder, unit: null };
     run.craft.push(craft);
-    loadModel(type.str('Land_Model_Name'), { teamColor: world.colors[side] || null })
+    loadModel(type.str('Land_Model_Name'), { teamColor: world.colors[side] || null, livery: world.liveryFor?.(side) ?? null })
       .then(inst => {
         holder.add(inst.root);
         const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
@@ -1236,9 +1236,15 @@ export function hostOf(u, t = u.type) {
   u.holds = [];
   u.accepts = new Set(t.list('Garrison_Category').map(c => c.toUpperCase()));
 }
-const kindOf = u => u.type.list('Garrison_Category').map(c => c.toUpperCase());
 const sizeOf = u => Math.max(1, u.type.num('Garrison_Value', 1));
-const suits = (host, u) => u !== host && !u.flies && !u.slots && kindOf(u).some(k => host.accepts.has(k));
+const suits = (host, u) => {
+  if (u === host || u.dead || u.flies || u.slots) return false;
+  const roles = u.type.list('Garrison_Category');
+  if (roles.length) return roles.some(role => host.accepts.has(role.toUpperCase()));
+  // Some companies omit a role on the individual infantry body. Fall back
+  // to its ground locomotor only for a fixed host that accepts infantry.
+  return !!(host.structure && u.foot && host.accepts.has('INFANTRY'));
+};
 const squadSize = (host, q) => Math.max(1, ...q.members.filter(u => suits(host, u)).map(sizeOf));
 export const usedOf = host => host.holds.reduce((n, q) => n + (q.members.some(u => u.inside === host) ? squadSize(host, q) : 0), 0);
 
@@ -1250,6 +1256,7 @@ export function canGarrison(world, squad, host) {
 
 export function garrison(world, squad, host) {
   if (!host || host.dead || !host.slots) return 'Nothing to go into';
+  if (world.noGarrison?.(squad)) return 'Busy';
   if (!world.ally(host.side, squad.side)) return 'Not yours';
   const fit = squad.members.filter(u => suits(host, u));
   if (!fit.length) return 'They do not fit inside';
@@ -1412,7 +1419,7 @@ function tickGarrisons(world) {
   for (const q of world.squads) {
     const host = q.entering;
     if (!host) continue;
-    if (host.dead || !q.members.length || !world.ally(host.side, q.side)) {
+    if (host.dead || !q.members.length || !world.ally(host.side, q.side) || world.noGarrison?.(q)) {
       q.entering = null;
       continue;
     }
@@ -1449,7 +1456,15 @@ export function putInside(world, q, host) {
   if (!any) return false;
   if (host.hoverH > 0) host.hoverState = 3;
   if (!host.holds.includes(q)) host.holds.push(q);
-  if (q.members.every(u => u.inside)) q.selected = false;
+  if (q.members.every(u => u.inside)) {
+    q.selected = false;
+    if (q.box) {
+      // Garrisoning can finish before the formation reaches its entry waypoint.
+      // A stale team path suppresses fire, and cannot advance with nobody outside.
+      world.stop(q);
+      q.ext = true; // The first order after exit starts at the egress, not the old anchor.
+    }
+  }
   return true;
 }
 

@@ -176,6 +176,13 @@
   border-color: var(--gold-hi);
   color: #fff;
 }
+#instantBattle .ib-btn:focus-visible,
+#instantBattle .ib-select:focus-visible,
+#instantBattle .ib-num:focus-visible,
+#instantBattle .ib-color:focus-visible {
+  outline: 2px solid var(--gold-hi);
+  outline-offset: 1px;
+}
 #instantBattle .ib-btn:disabled {
   cursor: default;
   opacity: 0.45;
@@ -366,6 +373,10 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+#instantBattle .ib-fleet-bottom .ib-pick {
+  flex: none;
+  padding: 0 8px;
 }
 #instantBattle .ib-note {
   font-size: 11px;

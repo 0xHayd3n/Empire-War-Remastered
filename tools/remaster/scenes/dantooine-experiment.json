@@ -1,0 +1,14 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "stamp": "8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "question": "Does a drier, more interrupted pasture shoulder clarify the worn ruin crossing, or does it lose Dantooine's continuous pasture?",
+  "alternative": {
+    "id": "exposed-loam",
+    "label": "Alternative · exposed loam",
+    "notes": "On the ruin approach only, replace up to 85% of the sward weight with the already bound loam. Keep blades, exposed stone, relief, prop positions and lighting fixed to test the material itself.",
+    "rect": [2040, 2000, 2790, 2530],
+    "from": [14, 4],
+    "to": 24,
+    "share": 0.85
+  }
+}

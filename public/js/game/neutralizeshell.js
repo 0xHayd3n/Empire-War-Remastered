@@ -33,6 +33,11 @@ export class NeutralizeShell {
     this.generation = 0;
   }
 
+  // the controls this popup itself clicks, the only GUI names a 'choice' order may pass on to the story
+  static control(name, picked) {
+    return picked ? /^H_0[0-5]0[01]$/.test(name) : name === 'H_CLOSE';
+  }
+
   static available(game) {
     const comps = game.scriptUI?.comps;
     return !!(comps?.get(SHELL)?.val('Model_Name') && comps.get(button(0)));
@@ -81,7 +86,7 @@ export class NeutralizeShell {
       if (!row) continue;
       const price = Math.trunc(row.cost + 0.5),
         ok = credits >= price;
-      ui.icon(name, row.type.str('Icon_Name') || 'i_button_temporary.tga', ...(ok ? [1, 1, 1, 1] : [128 / 255, 128 / 255, 128 / 255, 1]));
+      ui.setIcon(name, row.type.str('Icon_Name') || 'i_button_temporary.tga', ok ? [] : [128 / 255, 128 / 255, 128 / 255, 1], row.type);
       ui.enable(name, ok);
       this.handlers.set(name, () => {
         const pick = this.rows?.[k];

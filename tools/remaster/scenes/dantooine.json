@@ -1,0 +1,133 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "artDirection": {
+    "identity": "Open olive-gold pasture frames worn routes and broken rock shelves around an isolated ruin.",
+    "setting": "Dantooine Uprising in stock Forces of Corruption governs the layout; Dantooine settlement-edge and enclave views govern the landscape cues, not the building designs.",
+    "keep": ["Keep the stock contrast between the broad bare muster and the busier ground by the ruin.", "Keep the stock ruin silhouette and exposed rock shoulders as visual anchors."],
+    "avoid": ["No paving across the natural crossing, imported farm buildings, or continuous tree canopy.", "Do not make grass taller to compensate for thin coverage."],
+    "contrasts": ["Continuous olive-gold growth beside a worn earth crossing.", "Broken exposed rock faces above softer pasture.", "Quiet bare deployment distinct from the planted margins."],
+    "climateRange": "Warm authored sunrise can shift the palette without merging grass, loam and rock; keep the same separation in any separately mounted supported rain or clear phase.",
+    "adaptationBudget": "Adapt visual cover, material edges and render-only rock detail. Match the grass-to-route relationship without copying the reference path width, grades or layout.",
+    "stopRule": "Stop when all three cues are legible at their named views and the two areas stay distinct without a visible pattern competing with the route.",
+    "tradeoff": "Never trade a clear, correctly readable crossing or visible infantry for thicker or more cinematic scenery.",
+    "openQuestions": ["How much sward remains legible at command height without exposing the repeating cell pattern?", "Which rock breaks are possible without affecting troop contact?"],
+    "cues": [
+      {
+        "id": "pasture-to-worn-crossing",
+        "area": "signature",
+        "topic": "transition",
+        "cameras": ["ruin-squad", "ruin-crossing"],
+        "evidence": ["af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7"],
+        "confidence": "medium",
+        "treatment": "adapt",
+        "inference": "The crop supports short continuous cover meeting eroded soil, not a field-wide coverage percentage or a fixed path width.",
+        "decision": "Prefer a connected short pasture shoulder beside the uncovered crossing; reject extending the Matale estate's hard apron onto this natural route.",
+        "check": "At squad height the blades meet soil at a broken path edge; at command height the shoulder reads as one field, not hexes or isolated lawn dots. Keep the crossing visible."
+      },
+      {
+        "id": "broken-rock-shelves",
+        "area": "signature",
+        "topic": "landform",
+        "cameras": ["ruin-crossing", "ruin-squad"],
+        "evidence": ["4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"],
+        "confidence": "medium",
+        "treatment": "adapt",
+        "inference": "The stepped profile matters more than the exact crest heights or rock color in the wide reference.",
+        "decision": "Expose coherent ledges and their runout before adding rock props; keep the stock profile where a render-only correction would fake a route.",
+        "check": "In the neutral form view identify the crest, face and foot; in the composed view reject a painted mound or disconnected boulders. Preserve the real route and ground contact."
+      },
+      {
+        "id": "bare-muster-control",
+        "area": "open-control",
+        "topic": "materials",
+        "cameras": ["squad", "command"],
+        "evidence": ["a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a"],
+        "confidence": "high",
+        "treatment": "retain",
+        "inference": "The reference distinguishes connected bare ground from planted margins; the size of this clearing comes from the playable stock board, not the farmstead.",
+        "stockWitness": "The matched stock squad and command views show bare earth around the deployed formations and greenery outside their open deployment.",
+        "decision": "Preserve the bare deployed lane and add no hard apron or grass bed through its center.",
+        "check": "The bare lane and unit footprints remain easy to pick out in both views, and the planted margin remains a separate zone."
+      }
+    ]
+  },
+  "areas": [
+    {
+      "id": "signature",
+      "title": "Ruin crossing · continuous pasture against a worn route and broken ledges",
+      "low": "ruin-squad",
+      "command": "ruin-crossing",
+      "anchors": [
+        {
+          "sha256": "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+          "crop": [0.17, 0.48, 0.63, 0.51],
+          "role": "foliage",
+          "cue": "Low continuous grass carries through the foreground and breaks at the worn approach; a few accents sit above the cover.",
+          "avoid": "Do not copy the farm structures or make the grass tall enough to obscure squad boots.",
+          "use": "target",
+          "scale": "close",
+          "authority": "local-setting",
+          "supports": "transition",
+          "caveat": "Low eyeline and warm light describe the edge, not a full-field area estimate or a literal grass color.",
+          "scaleAnchor": "The farmstead doorway gives a relative height cue; check blade scale against infantry in the mounted frame."
+        },
+        {
+          "sha256": "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+          "crop": [0.02, 0.44, 0.95, 0.54],
+          "role": "landform",
+          "cue": "Broken, stepped rock faces separate grassy shelves. The rock has a crest, face and runout rather than a uniformly painted mound.",
+          "avoid": "Do not reproduce the enclave or reshape the playable route and troop contact.",
+          "use": "target",
+          "scale": "wide",
+          "authority": "local-setting",
+          "supports": "landform",
+          "caveat": "Read the ledge sequence and gaps, not exact slope angles or height ratios from this perspective."
+        },
+        {
+          "sha256": "54de48ae67be1d254b0fc0e22710415152db3bd17120e4b75f180d2dc4404090",
+          "crop": [0, 0, 1, 1],
+          "role": "materials",
+          "cue": "The Matale estate has a visible hard apron at a built threshold.",
+          "avoid": "The apron is valid beside this building, not as paving for a natural route through the Dantooine ruin crossing.",
+          "use": "negative",
+          "scale": "mid",
+          "authority": "local-setting",
+          "supports": "transition",
+          "caveat": "Use only to reject the wrong land use; this older game image is not a guide to palette or detail."
+        }
+      ]
+    },
+    {
+      "id": "open-control",
+      "title": "Southern muster · bare deployment in a broader planted landscape",
+      "low": "squad",
+      "command": "command",
+      "anchors": [
+        {
+          "sha256": "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+          "crop": [0.06, 0.29, 0.88, 0.49],
+          "role": "materials",
+          "cue": "Warm, connected earth is distinguishable from olive pasture; bare ground has a purpose and does not make the whole field brown.",
+          "avoid": "Do not transfer the crop rows, path widths or settlement layout to the muster field.",
+          "use": "target",
+          "scale": "mid",
+          "authority": "local-setting",
+          "supports": "materials",
+          "caveat": "Warm grade affects hue; use material separation and relative placement, not sampled RGB."
+        },
+        {
+          "sha256": "0be6b373a82bb5cae261192afe36ecefad3df2abf74ce408fcf8729c36e46cf8",
+          "crop": [0.02, 0.55, 0.94, 0.42],
+          "role": "landform",
+          "cue": "Low outcrops and a quiet horizon frame a broad open area rather than dividing it into repeating ridges.",
+          "avoid": "Physical analogue only: do not import the coastal horizon, wall, or exact green palette.",
+          "use": "target",
+          "scale": "wide",
+          "authority": "physical-analogue",
+          "supports": "landform",
+          "caveat": "Use the sparse low relief as a physical analogue, not as evidence for Dantooine's weather or shoreline."
+        }
+      ]
+    }
+  ]
+}

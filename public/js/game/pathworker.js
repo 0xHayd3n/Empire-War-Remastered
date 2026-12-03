@@ -15,6 +15,7 @@ const stub = id => {
 function world(m) {
   const w = core.world;
   w.time = m.time;
+  w.battlePhysicsRule = m.battlePhysicsRule;
   w.min = m.min;
   w.max = m.max;
   w.fields = m.fields;
@@ -23,6 +24,7 @@ function world(m) {
   for (const e of m.still) {
     const o = stub(e.id);
     o.isStructure = e.structure;
+    o.mobileTeam = e.mobileTeam;
     o.layer = e.layer;
     o.pathExt = e.ext;
     const entry = { o, x: e.x, y: e.y, dx: e.dx, dy: e.dy, ext: e.ext, layer: e.layer, structure: e.structure };
@@ -43,6 +45,8 @@ function world(m) {
   }
   core.tracks = m.tracks.map(t => {
     const o = stub(t.id);
+    o.mobileTeam = t.mobileTeam;
+    o.isStructure = false;
     o.layer = t.layer;
     o.pathExt = t.ext;
     return { ...t, o };

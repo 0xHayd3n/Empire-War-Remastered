@@ -75,12 +75,13 @@ const balance = process.argv.includes('--balance');
     assert(impact.offset < 0, `An overhead impact reaches Universal’s drawn terrain: ${JSON.stringify(impact)}`);
     if (balance) {
       const hits = await frame.evaluate(async () => {
-        const { db } = await import('/js/gamedata.js');
         const { regularSoldier } = await import('/js/game/battlefront-balance.js');
         const w = game.world;
-        const target = w.units.find(u => regularSoldier(u) && !u.dead && !u.inside && !u.limbo && u.side < w.playerSides);
-        const from = w.units.find(u => u !== target && regularSoldier(u) && !u.dead && !u.inside && !u.limbo && u.weapon?.proj && w.enemy(u, target));
-        if (!target || !from) return null;
+        const available = u => u.side >= 0 && u.side < w.playerSides && !u.dead && !u.inside && !u.limbo && regularSoldier(u);
+        const target = w.units.find(available);
+        if (!target) return null;
+        const from = w.units.find(u => available(u) && u.weapon?.proj && w.enemy(u, target));
+        if (!from) return null;
         // A controlled body hit through LandWorld, not a simulated player input.
         target.health = target.maxHealth;
         target.shield = 0;
@@ -89,6 +90,23 @@ const balance = process.argv.includes('--balance');
       });
       assert(hits && Math.abs(hits.fraction - 0.9) < 0.001, `Mounted soldier loses exactly a tenth from a regular body hit: ${JSON.stringify(hits)}`);
       console.log('Mounted Battlefront body-hit balance:', hits);
+      const stand = await frame.evaluate(async () => {
+        const { LAST_STAND_SECONDS } = await import('/js/game/battlefront-balance.js');
+        const sh = game.shooter, w = game.world;
+        const foe = w.team.findIndex((team, side) => side < w.playerSides && team !== w.team[sh.me]);
+        if (foe < 0 || !sh.tickets?.[foe] || !w.units.some(u => u.side === foe && u.speed > 0 && !u.dead)) return null;
+        const team = w.team[foe];
+        sh.tickets[foe] = 0;
+        sh.lastStand();
+        const starts = sh.standSince.get(team);
+        const survives = !w.beaten.has(team);
+        // Age just this stand, not the game clock or the other systems' timers.
+        sh.standSince.set(team, starts - LAST_STAND_SECONDS - 0.01);
+        sh.lastStand();
+        return { survivedOpening: survives, started: starts === w.time, expired: w.beaten.has(team), winnerStillIn: !w.beaten.has(w.team[sh.me]) };
+      });
+      assert.deepEqual(stand, { survivedOpening: true, started: true, expired: true, winnerStillIn: true });
+      console.log('Mounted Battlefront last stand:', stand);
     }
     assert.deepEqual(errors, []);
     console.log(`PASS ${profile}: overhead fleet advances in the live land scene; staged impact deforms terrain and deployment stays mounted.`, state, impact);

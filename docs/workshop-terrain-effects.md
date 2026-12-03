@@ -19,8 +19,8 @@ own ground and liquids in place everywhere else.
 
 The rule is the one `public/js/d3d9/material.js` already applies to every other shader: a mod owns an effect when its
 mounted copy differs from the original game's and either takes material values the original does not or needs a newer
-shader model, and the technique at the current shader detail is a single pass that translates. Nothing in this port
-widens that rule, and a file merely existing at an active path is not enough.
+shader model, and the technique at the current shader detail translates. The translation layer also supports
+several drawing passes. A file merely existing at an active path is not enough.
 
 Universal keeps, in every case:
 
@@ -48,8 +48,8 @@ added to the scene beside it, so every reader of `game.ground` still finds what 
   scene. Building a fixture that owns them does not need a new shader: AotR's `Terrain_Unused/TerrainRenderBump.fxo`
   and `TerrainIce.fxo` copied to `Data/Art/Shaders/Terrain/` in a scratch mod folder are their own effects (shader
   model 2, and material values the original does not take) and translate, while the same mod's fog, water and lava
-  copies are rebuilds. That positive cannot be observed until the mod-effect layer below is ported; until then `terrain.js` resolves
-  that layer on demand, finds it incomplete, and draws Universal's own ground and liquids.
+  copies are rebuilds. For verified live submissions, renderer pins and the opt-out control, see
+  [the Universal Workshop shader checks](workshop-shader-verification.md).
 - `node --test tools/test-workshop-terrain-effects.mjs`: the layer passes, blend alphas, holes, paving rebuild, water
   parameters per mode, the shore fade and the sliding axes, without a graphics device.
 

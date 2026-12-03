@@ -1,4 +1,4 @@
-// Observe real WebGL draw callbacks, not only translated shader source.
+// Observe live renderer submissions, not only translated shader source.
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { readFileSync } = require('node:fs');
@@ -7,8 +7,10 @@ const base = process.env.BASE_URL || 'http://127.0.0.1:9636/';
 const profile = process.env.SHADER_PROFILE || '1397421866';
 const land = process.argv.includes('--terrain');
 const original = process.argv.includes('--original');
+const liquidFallback = process.argv.includes('--liquid-fallback');
 const fixture = process.env.SWR_EFFECT_FIXTURE;
-const world = land ? 'Polus' : (process.env.SHADER_WORLD || 'Alderaan');
+const world = process.env.SHADER_WORLD || (land ? 'Polus' : 'Alderaan');
+const liquid = { endor: 'Water', shola: 'Lava', polus: 'Ice' }[world.toLowerCase()];
 const backend = process.argv.includes('--webgpu') ? 'webgpu' : process.argv.includes('--fiber') ? 'fiber' : 'webgl';
 (async () => {
   const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader', ...(backend === 'webgpu' ? ['--enable-unsafe-webgpu'] : [])] });
@@ -20,13 +22,16 @@ const backend = process.argv.includes('--webgpu') ? 'webgpu' : process.argv.incl
       if (/Shader Error|GPUValidationError|GL_INVALID_OPERATION|Error while (?:parsing|validating)/.test(msg.text())) errors.push(msg.text().slice(0, 350));
     });
     let substituted = 0;
-    if (fixture) await page.route(url => /\/asset\/Data\/Art\/Shaders\/Terrain\/Terrain(RenderBump|Ice)\.fxo$/i.test(url.pathname) && !url.searchParams.has('base'), async route => {
-      const name = new URL(route.request().url()).pathname.split('/').at(-1);
-      const file = name.toLowerCase().includes('ice') ? 'TerrainIce.fxo' : 'TerrainRenderBump.fxo';
-      const body = readFileSync(join(fixture, file));
-      substituted++;
-      await route.fulfill({ body, contentType: 'application/octet-stream', headers: { 'cross-origin-resource-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' } });
-    });
+    if (fixture) {
+      assert(land && liquid, 'the private fixture needs a known land liquid');
+      const files = new Map(['TerrainRenderBump.fxo', `Terrain${liquid}.fxo`].map(name => [`/asset/data/art/shaders/terrain/${name.toLowerCase()}`, name]));
+      await page.route(url => files.has(url.pathname.toLowerCase()) && !url.searchParams.has('base'), async route => {
+        const file = files.get(new URL(route.request().url()).pathname.toLowerCase());
+        const body = readFileSync(join(fixture, file));
+        substituted++;
+        await route.fulfill({ body, contentType: 'application/octet-stream', headers: { 'cross-origin-resource-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' } });
+      });
+    }
     // Preserve the same renderer and opt-out across the Universal mount handoff.
     await page.addInitScript(({ backend, original }) => {
       if (!location.pathname.endsWith('/play.html')) return;
@@ -69,7 +74,7 @@ const backend = process.argv.includes('--webgpu') ? 'webgpu' : process.argv.incl
         await new Promise(requestAnimationFrame);
       }
       return { map: g.setup.mapFile, backend: g.renderer?.isFiberRenderer || g.renderer?.renderer?.isFiberRenderer ? 'fiber' : (g.gpuOn || g.renderer?.gpu) ? 'webgpu' : 'webgl',
-        terrain: !!g.ground?.userData?.effectGround, liquid: g.terrain?.water?.mode || 0,
+        terrain: !!g.ground?.userData?.effectGround, liquid: g.terrain?.water?.mode || 0, liquidInScene: !!g.water?.parent,
         names: [...names], submitted: Object.fromEntries(seen) };
     });
     console.log(JSON.stringify({ profile, original, substituted, ...report, errors }, null, 2));
@@ -82,7 +87,10 @@ const backend = process.argv.includes('--webgpu') ? 'webgpu' : process.argv.incl
     } else if (land) {
       assert(substituted > 0 && report.terrain, 'the private fixture must take the live terrain path');
       assert(Object.keys(report.submitted).some(name => /TerrainRenderBump/i.test(name)), 'ground passes reached a real draw');
-      assert(Object.keys(report.submitted).some(name => /TerrainIce/i.test(name)), 'ice pass reached a real draw');
+      assert.equal(report.liquid, { Water: 1, Lava: 2, Ice: 3 }[liquid]);
+      assert(report.liquidInScene, 'the expected liquid has a scene mesh');
+      assert.equal(Object.keys(report.submitted).some(name => name.includes(`Terrain${liquid}.fx`)), !liquidFallback,
+        `${liquid} draw must ${liquidFallback ? 'fall back to Universal' : 'use the translated effect'}`);
     } else {
       assert(report.submitted['planet.fx'] > 0, 'installed Workshop planet effect reached a real draw');
       assert(Object.keys(report.submitted).some(name => /^mesh/i.test(name)), 'at least one installed Workshop model effect reached a real draw');

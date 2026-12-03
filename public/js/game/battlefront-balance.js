@@ -36,6 +36,12 @@ const standing = u => !u.dead && !u.gone && !u.structure && u.speed > 0 && !u.sq
 export function finishLastStands(shooter) {
   const { world: w, tickets: tickets } = shooter;
   if (!tickets) return;
+  // Most frames still have reinforcements on every side. Avoid a unit/transport
+  // sweep until someone is actually on their last stand.
+  if (tickets.every(t => t > 0)) {
+    shooter.standSince?.clear();
+    return;
+  }
   const since = shooter.standSince ||= new Map();
   const teams = new Set(w.team.slice(0, w.playerSides ?? tickets.length).filter(t => t !== undefined && !w.beaten.has(t)));
   const reserve = new Set(), arriving = new Set(), defenders = new Map();
@@ -69,7 +75,7 @@ export function finishLastStands(shooter) {
 
 export function nearestLastStandEnemy(shooter, soldier) {
   const w = shooter.world;
-  if (!shooter.standSince?.size) return null;
+  if (!soldier || !shooter.standSince?.size) return null;
   let closest = null, distance = Infinity;
   for (const other of w.units) {
     if (other.side < 0 || other.inside || !standing(other) || !w.enemy(soldier, other)) continue;

@@ -24,6 +24,7 @@ import { pressed, held, keysOf, keyName } from './keybinds.js';
 import { canGarrison, putInside, ungarrison } from './landbase.js';
 import { Overlord } from './overlord.js';
 import { ShuttleWaves } from './shuttle.js';
+import { SkyWar } from './skywar.js';
 import { vehicleRig, vehicleEye, chaseVehicle } from './vehicle-camera.js';
 import { FirstPersonKit } from './first-person-kit.js';
 import { BattleReadout, compassBearing, pinRadarPoint, spaceRimPins, kitIcon, cannonIcon, grenadeIcon, arrowRadius, facingArrow } from './combat-hud.js';
@@ -4006,6 +4007,7 @@ export class Shooter {
     this.refreshDeploy();
     this.ov?.tickHeld();
     this.drawTickets();
+    this.stepSky(dt);
   }
 
   clientTick(dt) {
@@ -4051,6 +4053,45 @@ export class Shooter {
     this.refreshDeploy();
     this.ov?.tickHeld();
     this.drawTickets();
+    this.stepSky(dt);
+  }
+
+  // The overhead space scene uses its own clock and random stream. Only the
+  // ground authority may turn an overhead impact into land damage or a crater.
+  stepSky(dt) {
+    const { game, world } = this;
+    if (!(dt > 0) || game.over || this.ended || this.cfg.sky === false ||
+        game.setup.attract || game.setup.benchmark || game.setup.replay || game.setup.restore ||
+        game.setup.net || game.lock || !game.camera || !game.scene || world.time <= 1) return;
+    this.sky ||= new SkyWar(this);
+    this.sky.step(dt, game.camera);
+    this.wreckBodies?.step(dt);
+    this.heat = (this.heat || 0) * Math.exp(-dt / 4);
+  }
+
+  digCrater(x, y, radius, depth) {
+    if (this.netClient || ![x, y, radius, depth].every(Number.isFinite) || radius <= 0 || depth <= 0) return false;
+    const r = Math.min(26, radius);
+    return this.game.scars?.apply(x, y, { radius: r, depth: Math.min(6, depth) }, this.world.viewFogged(x, y));
+  }
+
+  airHurt(unit, amount, side, name, projectile) {
+    if (this.netClient || unit.dead || unit.inside || unit.flies || unit.structure) return;
+    const previous = this.feed.at(-1);
+    this.world.hurt(unit, amount, null, '', projectile);
+    const last = this.feed.at(-1);
+    if (unit.dead && last && last !== previous && !last.a) {
+      last.a = name;
+      last.as = side;
+      this.feedDirty = true;
+    }
+  }
+
+  stirMusic(amount, x, y) {
+    const listener = this.body || this.fellAt;
+    if (!listener || Math.hypot(listener.x - x, listener.y - y) > AUDIO.fight) return;
+    this.heat = Math.min(1, (this.heat || 0) + amount);
+    if (this.game.music) this.game.music.fought = this.world.time;
   }
 
   claimCrews() {
@@ -8765,6 +8806,9 @@ export class Shooter {
   }
 
   dispose() {
+    this.sky?.dispose();
+    this.sky = null;
+    this.wreckBodies?.clear();
     this.nativeHudLayout?.destroy();
     this.unmountGeometry?.();
     this.dropViewKit();

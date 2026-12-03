@@ -314,7 +314,10 @@ export class SkyWar {
     for (const S of this.sides) if (S.capital) this.capital(S);
     for (const S of this.sides) for (let i = 0; i < SKY.perSide; i++) this.waiting.push({ S, at: i * SKY.launchGap + Math.random() });
     // the real space battle takes over the sky once it is up (until then, or if it cannot start, the sky's own)
-    this.space = new SkyBattle(this);
+    // Land-only and foreign detachments do not necessarily have any space
+    // roster in this mount. Keep the authored sky (or local flybys) rather
+    // than borrowing another faction's fleet or starting an invalid battle.
+    this.space = this.sides.length >= 2 ? new SkyBattle(this) : null;
   }
 
   // The space battle is up: the sky's own dogfighters and capital ships leave it.
@@ -1061,8 +1064,11 @@ export class SkyWar {
       for (const e of c.engines) e.sys?.release();
       c.holder.parent?.remove(c.holder);
     }
-    this.beams.mesh.parent?.remove(this.beams.mesh);
-    this.kites.mesh.parent?.remove(this.kites.mesh);
+    for (const { mesh } of [this.beams, this.kites]) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.material.dispose(); // map texture belongs to the shared texture cache
+    }
     this.crafts = [];
     this.runs = [];
     this.caps = [];

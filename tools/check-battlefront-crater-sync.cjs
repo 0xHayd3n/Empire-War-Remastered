@@ -14,11 +14,6 @@ const switched = process.argv.includes('--switch');
 const direct = switched || process.argv.includes('--direct');
 const base = process.env.BASE_URL || 'http://127.0.0.1:8590/';
 const port = +(process.env.SWR_BF_RELAY_PORT || (direct ? 9028 : 9027));
-// Pre-existing and unrelated: Shooternet's host roster tick calls netDummyRows,
-// which no shooter defines, so a roster tick throws after the crater event is
-// queued. It does not touch the transport; that mount is left alone here and the
-// crash is reported separately, so this check tolerates only that exact page error.
-const KNOWN = /^[^:]+: sh\?\.netDummyRows is not a function$/;
 
 (async () => {
   const service = worker(mkdtempSync(join(tmpdir(), 'ew-bf-relay-')), port);
@@ -44,6 +39,7 @@ const KNOWN = /^[^:]+: sh\?\.netDummyRows is not a function$/;
           const kind = text => {
             try {
               const m = JSON.parse(text);
+              if (m?.k === 'sh-s' && Array.isArray(m.pl)) return 'sh-s:roster';
               return m && m._part !== undefined ? 'part' : String((m && m.k) || '?');
             } catch {
               return '?';
@@ -199,9 +195,13 @@ const KNOWN = /^[^:]+: sh\?\.netDummyRows is not a function$/;
     };
     const { record, remote } = await stamp();
     if (direct) {
-      // The reliable channel carried the roster baseline and the live crater event,
-      // and neither peer ever put a game payload on the lobby socket.
-      const [h, g] = await directOnly('after stamp');
+      // Also require a periodic roster snapshot, not just the reliable join and
+      // crater event. It normally uses the fast channel, with reliable fallback.
+      await client.frame.waitForFunction(() => {
+        const recv = window.__rtcStats?.recv;
+        return recv && ((recv['fast:sh-s:roster'] || 0) + (recv['game:sh-s:roster'] || 0)) > 0;
+      }, undefined, { timeout: 20000, polling: 250 });
+      const [h, g] = await directOnly('after stamp and roster snapshot');
       assert((g.recv['game:sh-all'] || 0) + (g.recv['game:part'] || 0) > 0, 'guest got no roster baseline over the channel: ' + JSON.stringify(g.recv));
       assert((h.sent['game:sh-e'] || 0) > 0 && (g.recv['game:sh-e'] || 0) > 0, 'crater event missed the channel: ' + JSON.stringify({ sent: h.sent, recv: g.recv }));
       assert((h.bytes['game:send'] || 0) > 0 && (g.bytes['game:recv'] || 0) > 0, 'no game bytes crossed the channel');
@@ -237,9 +237,7 @@ const KNOWN = /^[^:]+: sh\?\.netDummyRows is not a function$/;
       assert(h.relayed > 0 && g.relayed > 0, 'the relay never carried the post-switch traffic: ' + JSON.stringify([h.relayed, g.relayed]));
       console.log('Switchover kept the session:', JSON.stringify({ cut, kept, mode: [h.mode, g.mode], relayed: [h.relayed, g.relayed], crater: after.record }));
     }
-    const known = errors.filter(e => KNOWN.test(e));
-    if (known.length) console.log(`Known separate defect (reported, not this check): ${known.length}x ${known[0]}`);
-    assert.deepEqual(errors.filter(e => !KNOWN.test(e)), []);
+    assert.deepEqual(errors, []);
     console.log(
       switched
         ? 'PASS: a one-sided direct failure keeps the peer on both sides and the next crater still crosses, now over the relay.'

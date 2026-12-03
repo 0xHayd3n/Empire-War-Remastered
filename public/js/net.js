@@ -192,8 +192,9 @@ class Link {
   // Fall back to the lobby relay. This is also the recovery path for a direct link
   // that dies mid-game, so it accepts a live direct link, not just a pending one.
   useRelay() {
-    if (this.mode === 'direct') this.mode = 'connecting';
-    if (this.mode !== 'connecting') return;
+    if (this.mode !== 'connecting' && this.mode !== 'direct') return;
+    if (this.session.roomless) return this.session.lost(this.peer);
+    this.mode = 'connecting';
     this.session.out({ t: 'to', to: this.peer, d: { relay: true } });
     this.ready('relay');
   }

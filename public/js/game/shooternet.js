@@ -365,8 +365,6 @@ export class ShooterNet {
       if (sh) msg.fv = sh.freeRideIds();
       const cl = sh?.netClassRows();
       if (cl) msg.cl = cl;
-      const dm = sh?.netDummyRows();
-      if (dm) msg.dm = dm;
     }
     for (const p of this.peers) (this.session.sendFast ? this.session.sendFast(p, msg) : this.session.send(p, msg));
   }
@@ -534,7 +532,6 @@ export class ShooterNet {
       if (+m.TS > 0) sh.ticketStart = +m.TS;
     }
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;
-    if (Array.isArray(m.dm)) sh?.learnNet(m.dm);
     if (m.fv && typeof m.fv === 'object') {
       const mine = m.fv[this.game.me];
       this.freeRides = Array.isArray(mine) ? mine.map(v => +v || 0) : [];

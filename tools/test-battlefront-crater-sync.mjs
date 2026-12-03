@@ -196,6 +196,19 @@ test('ShooterNet relays host stamps and a join carries the baseline', () => {
   assert.equal(net.peers.has(9), true);
 });
 
+test('a Universal host sends the periodic roster snapshot without Browser Edition dummy helpers', () => {
+  const { net, sends, game } = wire('host', battle());
+  game.me = 0;
+  game.shooter = { remotes: new Map(), peerSide: () => 1, freeRideIds: () => ({}), netClassRows: () => ({ 1: [] }) };
+  net.peers.add(7);
+  game.world.time = 1;
+  net.hostStep();
+  const [peer, snapshot] = sends.find(([, m]) => m.k === 'sh-s');
+  assert.equal(peer, 7);
+  assert.deepEqual(snapshot.pl.map(row => row.s), [0, 1]);
+  assert.deepEqual(snapshot.cl, { 1: [] });
+});
+
 test('a ShooterNet replica applies the baseline and live records, and never sends', async () => {
   const host = battle();
   const sent = [];

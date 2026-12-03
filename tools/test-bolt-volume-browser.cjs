@@ -1,10 +1,9 @@
 // GPU readback: render the retail land shot batch in isolation so a muzzle
 // flash, sky bloom or HUD pixel can't make an edge-on sheet pass as a bolt.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const b = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   try {

@@ -1,6 +1,6 @@
 // Disposable rendered stock game. Control the enemy fixture and end it via a native kill;
 // don't teleport a tactical ship, synthesize a capture, or edit the result/treasury.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ const { chromium } = require('playwright-core'),
       });
       host.once('exit', () => no(Error('Test port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } }),
       errors = [];
     page.setDefaultTimeout(85000);

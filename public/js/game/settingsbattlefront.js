@@ -15,6 +15,7 @@ export function battlefrontFields(parent, game, section, label) {
       : f.choices
         ? select(g, f.label, f.choices, v, save)
         : check(g, f.label, v, save);
+    input.dataset.guideKey=f.key;
     defaults.push(() => {
       if (input.type === 'checkbox') input.checked = f.initial;
       else input.value = f.initial;

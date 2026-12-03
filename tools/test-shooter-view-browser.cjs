@@ -1,7 +1,7 @@
-// Optional full-play check: dev server with retail data, Chrome, playwright-core.
-// BASE_URL and CHROME override the local defaults; pass --base for original EaW.
+// Optional full-play check: dev server with retail data, Brave, playwright-core.
+// BASE_URL and BRAVE_EXECUTABLE_PATH override the local defaults; pass --base for original EaW.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 async function checkCombatHud(p) {
   const layout = await p.evaluate(() => {
@@ -201,8 +201,7 @@ async function checkCombatHud(p) {
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const browser = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   const edition = process.argv.includes('--base') ? 'eaw' : 'foc';

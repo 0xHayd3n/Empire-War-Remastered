@@ -1,6 +1,6 @@
 // Matched, sequential A/B in the mounted Universal window. The bundled reference
 // patch is applied to a temporary copy only; REF_DIR can supply a different snapshot.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os'),
@@ -88,7 +88,7 @@ try {
 }
 const out = process.env.BENCH_OUT || path.join(os.tmpdir(), 'remaster-fps-' + Date.now() + '.json');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const pivots = {},
     reports = [],
     record = { chrome: b.version(), viewport: [1280, 720], frames, warm, rounds, backend: gl ? 'webgl' : 'webgpu', hashes, reports };

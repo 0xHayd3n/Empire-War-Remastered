@@ -1,0 +1,18 @@
+{
+  "id": "tatooine-mixed-choke",
+  "version": 1,
+  "scene": "ground-offensive",
+  "map": "_MP_LAND_TATOOINE.TED",
+  "edition": "foc",
+  "seed": 20240607,
+  "side": 0,
+  "squads": 4,
+  "ticks": 1500,
+  "lane": { "x0": 3370, "y0": 550, "x1": 3209, "y1": 938, "h": 1.963 },
+  "gate": { "x": 3290, "y": 744, "halfWidth": 75 },
+  "roster": [
+    { "type": "Imperial_Stormtrooper_Squad", "ahead": 0, "side": 0, "sizes": [9, 9], "infantry": true },
+    { "type": "AT_ST_Walker", "ahead": -52, "side": -31, "sizes": [1], "infantry": false },
+    { "type": "AT_ST_Walker", "ahead": -107, "side": -31, "sizes": [1], "infantry": false }
+  ]
+}

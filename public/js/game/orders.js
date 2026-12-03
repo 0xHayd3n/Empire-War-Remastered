@@ -1,3 +1,4 @@
+import { paceFractions } from './tactical-desk.js';
 import { db } from '../gamedata.js';
 
 // The two occupation constants, read again only when another game's constants are loaded.
@@ -13,6 +14,8 @@ const occupation = e => {
   const turning = e.isSquad || !(e.turnRate > 0) ? 0 : e.maxSpeed / e.turnRate;
   return Math.max(e.halfLen || 0, (e.radius || 40) * k.radius + turning * k.turning);
 };
+
+export const SPACE_ORDER_EDGE = 100;
 
 export function formationSlots(entities, x, y) {
   const n = entities.length;
@@ -35,6 +38,10 @@ export function formationSlots(entities, x, y) {
     cy /= members.length;
     members.sort((p, q) => Math.hypot(entities[p].x - cx, entities[p].y - cy) - Math.hypot(entities[q].x - cx, entities[q].y - cy));
     const placed = [];
+    const { min, max } = entities[members[0]].world || {};
+    const bounded = min && max;
+    const inBounds = (x, y) => !bounded ||
+      (x >= min.x + SPACE_ORDER_EDGE && x <= max.x - SPACE_ORDER_EDGE && y >= min.y + SPACE_ORDER_EDGE && y <= max.y - SPACE_ORDER_EDGE);
     members.forEach((i, k) => {
       const e = entities[i],
         R = occupation(e);
@@ -53,26 +60,40 @@ export function formationSlots(entities, x, y) {
       }
       vx /= l;
       vy /= l;
-      let px = x,
-        py = y;
-      if (k === 0) {
-        if (members.length > 1) {
-          px += vx * R;
-          py += vy * R;
-        }
-      } else {
+      const fits = (px, py) => inBounds(px, py) && placed.every(q => Math.hypot(px - q.x, py - q.y) >= q.R + R);
+      let px = x, py = y;
+      if (k === 0 && members.length > 1) {
+        px += vx * R;
+        py += vy * R;
+      } else if (k > 0) {
         const step = Math.max(50, R * 0.25);
-        let clear = false;
-        for (let t = 0; t < 30 && !clear; t++) {
-          clear = placed.every(q => Math.hypot(px - q.x, py - q.y) >= q.R + R);
-          if (!clear) {
-            px += vx * step;
-            py += vy * step;
+        for (let t = 0; t < 29 && !fits(px, py); t++) {
+          px += vx * step;
+          py += vy * step;
+        }
+      }
+      if (!fits(px, py)) {
+        // A long or edge-facing column may exhaust its original ray. Fan out
+        // around the same destination instead of sending those hulls all to
+        // the center (or clamping them onto the same point at the map edge).
+        const angle = Math.atan2(vy, vx), step = Math.max(50, R);
+        let found = false;
+        for (let ring = 1; ring <= 24 && !found; ring++) {
+          for (let a = 0; a < 16; a++) {
+            const th = angle + (a % 2 ? 1 : -1) * Math.ceil(a / 2) * Math.PI / 8;
+            const qx = x + Math.cos(th) * ring * step, qy = y + Math.sin(th) * ring * step;
+            if (!fits(qx, qy)) continue;
+            px = qx;
+            py = qy;
+            found = true;
+            break;
           }
         }
-        if (!clear) {
-          px = x;
-          py = y;
+        if (!found) {
+          // No room in the bounded search: hold near the ship rather than
+          // deliberately ordering it into the already occupied center.
+          px = bounded ? Math.max(min.x + SPACE_ORDER_EDGE, Math.min(max.x - SPACE_ORDER_EDGE, e.x)) : e.x;
+          py = bounded ? Math.max(min.y + SPACE_ORDER_EDGE, Math.min(max.y - SPACE_ORDER_EDGE, e.y)) : e.y;
         }
       }
       placed.push({ x: px, y: py, R });
@@ -90,7 +111,8 @@ function travelTime(e, p) {
   return d / Math.max(1, e.maxSpeed) + (turn * 0.5) / Math.max(0.01, e.turnRate);
 }
 
-function formationSpeeds(movers, goal) {
+function formationSpeeds(movers, goal, pace = 'default') {
+  if (pace !== 'default') return paceFractions(movers.map(e => e.isSquad ? wingTop(e) : e.maxSpeed), pace, formationSpeeds(movers, goal));
   const times = movers.map(e => (e.isSquad ? 0 : travelTime(e, goal)));
   const longest = Math.max(0, ...times);
   const floor = db.constants.num('SpaceIdleMovementSpeed', 0);
@@ -398,15 +420,17 @@ export const fieldPassed = (f, through) =>
   !!through && ((f.asteroid && (through & 4) !== 0) || (f.ion && (through & 8) !== 0) || (f.nebula && (through & 16) !== 0));
 
 // A squadron guarding a ship that is moved with the fleet goes back to guarding that ship when it arrives (ours).
-function keepGuard(e, o) {
+// Only a ship in the same move counts: a squadron sent off on its own stays where it was sent, as in the original.
+function keepGuard(e, o, movers) {
   if (!e.isSquad) return;
   const was = e.order.kind === 'guard' ? e.order.target : e.order.guard;
-  if (was && !was.dead && !was.isSquad) o.guard = was;
+  if (was && !was.dead && !was.isSquad && movers.includes(was)) o.guard = was;
 }
 
 // rush (a double-click move or attack-move, ours): every ship and squadron heads for its own spot at full speed,
 // with no formation pace and no escorting.
-export function orderMove(entities, x, y, attackMove = false, waypoint = false, safe = false, through = 0, rush = false) {
+export function orderMove(entities, x, y, attackMove = false, waypoint = false, safe = false, through = 0, rush = false, pace = 'default') {
+  rush ||= pace === 'free';
   const movers = entities.filter(e => e.isSquad || e.isMobile);
   const kind = attackMove ? 'attackmove' : 'move';
   const moving = e => e.order.kind === 'move' || e.order.kind === 'attackmove';
@@ -419,11 +443,11 @@ export function orderMove(entities, x, y, attackMove = false, waypoint = false, 
       return v;
     });
     const slots = formationSlots(from, x, y),
-      speeds = rush ? from.map(() => 1) : formationSpeeds(from, { x, y });
+      speeds = rush ? from.map(() => 1) : formationSpeeds(from, { x, y }, pace);
     movers.forEach((e, i) => {
       const leg = { kind, x: slots[i].x, y: slots[i].y, pace: speeds[i], group: movers.length };
       if (through) leg.through = through;
-      keepGuard(e, leg);
+      keepGuard(e, leg, movers);
       if (moving(e)) (e.queue ||= []).push(leg);
       else e.setOrder(leg);
     });
@@ -434,38 +458,38 @@ export function orderMove(entities, x, y, attackMove = false, waypoint = false, 
     movers.forEach((e, i) => {
       if (e.world) slots[i] = e.world.clearOf(e, slots[i].x, slots[i].y, through);
     });
-  const speeds = rush ? movers.map(() => 1) : formationSpeeds(movers, { x, y }),
-    wings = rush ? new Map() : composeWings(movers, kind, x, y, null),
+  const speeds = rush ? movers.map(() => 1) : formationSpeeds(movers, { x, y }, pace),
+    wings = rush || pace !== 'default' ? new Map() : composeWings(movers, kind, x, y, null),
     starts = staggerStarts(movers, x, y);
   movers.forEach((e, i) => {
     const o = { kind, x: slots[i].x, y: slots[i].y, pace: speeds[i], group: movers.length };
     if (through) o.through = through;
     if (wings.has(e)) o.wing = wings.get(e);
-    keepGuard(e, o);
+    keepGuard(e, o, movers);
     if (starts.has(e)) o.startAt = starts.get(e);
     e.setOrder(o);
   });
   return movers.length;
 }
 
-export function orderPlaced(placed, face, attackMove = false) {
+export function orderPlaced(placed, face, attackMove = false, pace = 'default') {
   const kind = attackMove ? 'attackmove' : 'move',
     movers = placed.map(o => o.e),
     c = centreOf(placed),
-    speeds = formationSpeeds(movers, c),
-    wings = composeWings(movers, kind, c.x, c.y, null),
+    speeds = formationSpeeds(movers, c, pace),
+    wings = pace === 'default' ? composeWings(movers, kind, c.x, c.y, null) : new Map(),
     starts = staggerStarts(movers, c.x, c.y);
   placed.forEach((o, i) => {
     const ord = { kind, x: o.x, y: o.y, pace: speeds[i], group: placed.length, ...(o.e.isSquad ? {} : { face }) };
     if (wings.has(o.e)) ord.wing = wings.get(o.e);
-    keepGuard(o.e, ord);
+    keepGuard(o.e, ord, movers);
     if (starts.has(o.e)) ord.startAt = starts.get(o.e);
     o.e.setOrder(ord);
   });
   return placed.length;
 }
 
-export function orderAttack(entities, target, hardpoint = null, through = 0) {
+export function orderAttack(entities, target, hardpoint = null, through = 0, priority = null) {
   let n = 0;
   const ships = entities.filter(e => !e.isSquad && e.hasWeapons && e.isMobile),
     placed = attackSlots(ships, target, through);
@@ -495,8 +519,9 @@ export function orderAttack(entities, target, hardpoint = null, through = 0) {
     (world.forces ||= []).push(force);
   }
   for (const e of entities) {
+    const part = priority ? priority(e) : hardpoint;
     if (e.isSquad) {
-      const o = { kind: 'attack', target, hp: hardpoint };
+      const o = { kind: 'attack', target, hp: part };
       if (through) o.through = through;
       if (wings.has(e)) o.wing = wings.get(e);
       if (force) o.force = force;
@@ -510,7 +535,7 @@ export function orderAttack(entities, target, hardpoint = null, through = 0) {
       if (through) o.through = through;
       if (force && e.isMobile) o.force = force;
       e.setOrder(o);
-      e.targetHp = hardpoint;
+      e.targetHp = part;
       e.target = target.isSquad ? target.fighters[0] : target;
       n++;
     }
@@ -817,8 +842,12 @@ export function attackSlots(ships, target, through = 0, maxEta) {
           hi = mid - 1;
         }
       }
-      if (!k) d = (lastOut ?? d) - 200;
-      else {
+      if (!k) {
+        // a ring that fits no one moves inward. The minimum attack distance can push the ring back out to where it
+        // was (an attack on a ship flown off the map, every spot outside), so step in at least 200 each time
+        const next = (lastOut ?? d) - 200;
+        d = next < d ? next : d - 200;
+      } else {
         for (const [e, p] of got.places) {
           out.set(e, { offset: { x: p.x - T.x, y: p.y - T.y }, pace: pace(e), meetAt });
           placed.push(e);

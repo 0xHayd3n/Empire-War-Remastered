@@ -17,6 +17,7 @@ function observeReveal() {
       function reveal() {
         if (!last || !visible()) return;
         window.firstBattlefield = last;
+        window.firstBattlefieldAt = Math.round(performance.timeOrigin + performance.now());
         observer.disconnect();
         for (const [name, fn] of originals) r[name] = fn;
       }

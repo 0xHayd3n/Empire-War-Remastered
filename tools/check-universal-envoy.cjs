@@ -1,5 +1,5 @@
 // Disposable title-screen launch -> real fleet move -> active report in OPFS -> load & expiry.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core'),
       });
       host.once('exit', () => no(Error('Test port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     page.setDefaultTimeout(100000);
     const errors = [];

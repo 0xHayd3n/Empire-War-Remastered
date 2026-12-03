@@ -9,7 +9,7 @@ import { heightAt } from './terrain.js';
 import { foliageStream, plantChunks, splitPlants } from './foliage-stream.js';
 import { landDetailLevel, worldDiameter } from './land-detail.js';
 const base = new URL('../../art/', import.meta.url);
-const fileReader = (name, files, signal) => async file => {
+export const foliageFileReader = (name, files, signal) => async file => {
   if (!Object.hasOwn(files, file)) throw Error('Unreviewed jungle file: ' + file);
   const r = await fetch(new URL(name + '/' + file, base), { signal });
   if (!r.ok) throw Error('Missing jungle file: ' + file);
@@ -17,7 +17,7 @@ const fileReader = (name, files, signal) => async file => {
   if ((await digest(b)) !== files[file]) throw Error('Changed jungle file: ' + file);
   return b;
 };
-async function geometry(read, row, own, bump) {
+export async function foliageGeometry(read, row, own, bump) {
   const b = await read(row.file),
     v = row.vertices,
     n = row.triangles * 3;
@@ -94,9 +94,9 @@ export async function prepareJungle(game, recipe, ids, signal, tier, grove, farC
     for (const o of owned) o.dispose();
   }
   try {
-    const jungle = fileReader('yavin-jungle', recipe.files, signal),
-      fern = fileReader('endor-grove', grove.files, signal),
-      far = fileReader('yavin-groundcover', farCover.files, signal);
+    const jungle = foliageFileReader('yavin-jungle', recipe.files, signal),
+      fern = foliageFileReader('endor-grove', grove.files, signal),
+      far = foliageFileReader('yavin-groundcover', farCover.files, signal);
     await Promise.all(
       Object.entries(recipe.sources).map(async ([key, pin]) => {
         const b = await fetchBinary(key, { keep: false });
@@ -208,10 +208,10 @@ export async function prepareJungle(game, recipe, ids, signal, tier, grove, farC
       treeMat = mat(crown, null, 'canopy', 0.28),
       proxyMat = mat(atlas, null, 'broadleaf', 0.22);
     async function pair(role, hi, lo, readHi, readLo, m1, m2) {
-      const detailGeometry = await geometry(readHi, hi, own, !!m1.defines.BUMP);
+      const detailGeometry = await foliageGeometry(readHi, hi, own, !!m1.defines.BUMP);
       detailGeometry.computeBoundingSphere();
       const hs = foliageStream(group, detailGeometry, m1, role, 'detail'),
-        farGeometry = await geometry(readLo, lo, own, false),
+        farGeometry = await foliageGeometry(readLo, lo, own, false),
         ls = foliageStream(group, farGeometry, m2, role, 'proxy');
       streams.push(hs, ls);
       const variant = { streams: [hs, ls], tri: [hi.triangles, lo.triangles], bounds: detailGeometry.boundingSphere };

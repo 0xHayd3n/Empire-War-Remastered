@@ -1,0 +1,11 @@
+[
+  {
+    "pack": "dantooine-ground",
+    "id": "steppe-sward",
+    "asset": "leafy_grass",
+    "role": "grass",
+    "tileMeters": 2,
+    "colorHash": "69035a2daa356b3e83e9acdc774ca5e35d884ae64e1f2226c423ec6a709488fc",
+    "surfaceHash": "6760dc1816fde129aff6f1635fe11fd77ce1869bc93fe08248029bee6135b7f2"
+  }
+]

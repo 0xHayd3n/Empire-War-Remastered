@@ -14,6 +14,21 @@ export function battleLookFields(page, game) {
       showIndividual();
     });
   master.append(el('p', 'us-help', 'One choice for every land and space battle. On adds map lighting, material detail, shadows and steadier edges. Close-ups follow the unit in view. Extra samples can lower frame rate. Off keeps your individual settings saved.'));
+  const lighting = select(master, 'Battle lighting and atmosphere', [['current', 'Current'], ['atmospheric', 'Atmospheric']],
+    gfx.battleAtmosphere === 'atmospheric' ? 'atmospheric' : 'current', value => {
+      gfx.battleAtmosphere = value;
+      storeGfx();
+    });
+  master.append(el('p', 'us-help', 'Atmospheric adds ground and planet bounce, deeper battlefield haze where the map has fog, and softer bright highlights. It overrides the related lighting controls without changing their saved values. Use Current to restore them, or Battle realism Off to bypass both.'));
+  check(master, 'Enhanced combat effects', gfx.battleImpactFx === true, on => {
+    gfx.battleImpactFx = on;
+    storeGfx();
+  }, 'Adds short shock fronts and nearby light to qualifying explosions in land and space. Does not change damage or visibility.');
+  for (const [key, label, help] of [
+    ['battleSmokeDepth', 'Layered blast smoke', 'Adds depth-tested smoke to large visible blasts. Drops distant plumes and keeps the original effects.'],
+    ['battleContactLight', 'Contact shadows and bounce', 'Adds short sun-direction shadows where depth is available, and picks up reflected color from the ground or a modeled planet. Turn Shadows off to skip the short shadows.'],
+    ['battleMaterialResponse', 'Battlefield material response', 'Keeps painted surfaces matte, brings out authored highlights, and breaks up repeating natural ground detail. Does not replace any art.']
+  ]) check(master, label, gfx[key] === true, value => { gfx[key] = value; storeGfx(); }, help);
   if (unitPassSubject(game)) action(master, 'Play unit flyby', () => playDestroyerPass(game, unitPassSubject(game)), 'us-secondary');
   const planetPass=orbitalPass(game);
   if(planetPass) {
@@ -138,6 +153,7 @@ export function battleLookFields(page, game) {
     );
   }
   function showIndividual() {
+    lighting.disabled = mode.value === 'off';
     for (const fields of [box, space, worlds]) fields.hidden = mode.value !== 'custom';
   }
   showIndividual();

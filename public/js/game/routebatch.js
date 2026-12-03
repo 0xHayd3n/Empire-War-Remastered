@@ -21,7 +21,16 @@ const FRAG = `
 uniform sampler2D map;
 varying vec2 vUv;
 varying vec4 vColor;
-void main() { gl_FragColor = texture2D(map, vUv) * vColor; }`;
+void main() {
+  vec4 tex = texture2D(map, vUv);
+#ifdef LANE_MODULATE
+  gl_FragColor = vec4(mix(vec3(1.0), tex.rgb * vColor.rgb, vColor.a), 1.0);
+#elif defined(LANE_OPAQUE)
+  gl_FragColor = vec4(tex.rgb * vColor.rgb, vColor.a);
+#else
+  gl_FragColor = tex * vColor;
+#endif
+}`;
 const ADD_FRAG = `
 uniform sampler2D map;
 varying vec2 vUv;
@@ -37,7 +46,8 @@ const look = blending =>
         blendSrc: THREE.OneFactor,
         blendDst: THREE.OneFactor
       }
-    : { fragmentShader: FRAG, blending };
+    : { fragmentShader: FRAG, blending: blending === THREE.NoBlending ? THREE.NormalBlending : blending,
+        defines: blending === THREE.NoBlending ? { LANE_OPAQUE: 1 } : blending === THREE.MultiplyBlending ? { LANE_MODULATE: 1 } : {} };
 
 export class RouteBatches {
   constructor(scene, texture, blendOf) {
@@ -117,7 +127,7 @@ export class RouteBatches {
     mesh.frustumCulled = false;
     mesh.renderOrder = 3;
     this.scene.add(mesh);
-    const group = { mesh, width, color, geo, dirty: false };
+    const group = { mesh, width, color, geo, blending, dirty: false };
     this.groups.push(group);
     for (const rt of routes) rt.quad.group = group;
   }
@@ -161,7 +171,13 @@ export class RouteBatches {
     for (const rt of routes) rt.spark.group = group;
   }
 
-  setQuad(rt, width, r, g, b, a) {
+  setQuad(rt, width, r, g, b, a, fade = 1) {
+    const mode = rt.quad.group.blending;
+    // Additive routes fade their emitted light. Modulate fades towards white
+    // (unchanged destination); originally opaque texels fade by coverage.
+    if (mode === THREE.AdditiveBlending) { r *= fade; g *= fade; b *= fade; }
+    else if (mode === THREE.MultiplyBlending || mode === THREE.NoBlending) a = fade;
+    else a *= fade;
     const q = rt.quad,
       w = q.group.width,
       c = q.group.color,

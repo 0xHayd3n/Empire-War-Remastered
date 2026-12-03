@@ -1,0 +1,41 @@
+{
+  "_comment": "Synthetic sparse Galactic Conquest save (see ../galactic-prior-save.mjs). It carries only the fields savegame.js validate() requires, for the offline schema/storage assertions of tools/check-campaign-continuity.cjs. It is not a save any build wrote and is not meant to be played; the mounted part of the pilot builds its fixture from a real campaign snapshot.",
+  "format": "sw-revival-save",
+  "version": 2,
+  "build": "continuity-fixture",
+  "saved": "2026-01-01T00:00:00.000Z",
+  "name": "Sparse galactic continuity fixture",
+  "mode": "galactic",
+  "setup": {
+    "campaign": "SANDBOX_EQUAL_FOOTING_EMPIRE",
+    "faction": "Empire",
+    "menuFamily": "conquest"
+  },
+  "summary": {
+    "mode": "galactic",
+    "family": "conquest",
+    "campaign": "SANDBOX_EQUAL_FOOTING_EMPIRE",
+    "factions": ["Empire"],
+    "cycle": 1
+  },
+  "galaxy": {
+    "campaign": "SANDBOX_EQUAL_FOOTING_EMPIRE",
+    "time": 120,
+    "players": [{ "faction": "Empire", "ai": "Human", "credits": 2500 }],
+    "planets": [
+      { "owner": "Empire", "revealed": true, "ground": [], "orbital": [], "garrison": [] },
+      { "owner": "Rebel", "revealed": true, "ground": [], "orbital": [], "garrison": [] }
+    ],
+    "fleets": [
+      {
+        "owner": "Empire",
+        "planet": 0,
+        "units": [["Tartan_Patrol_Cruiser", null, -1, {}]],
+        "path": [],
+        "dest": -1,
+        "leg": null,
+        "pos": null
+      }
+    ]
+  }
+}

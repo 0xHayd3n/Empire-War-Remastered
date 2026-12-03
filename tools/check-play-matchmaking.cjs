@@ -1,11 +1,11 @@
-// Two real Chrome storage contexts, installed game data and the unmodified relay Worker running under local workerd.
+// Two real Brave storage contexts, installed game data and the unmodified relay Worker running under local workerd.
 // Prerequisites and local relay setup: docs/play-operations.md#verify-locally
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { worker: localWorker } = require('./test-relay-fixture.cjs');
 const base = 'http://127.0.0.1:',
   relay = base + '9020',
@@ -50,7 +50,7 @@ async function until(f) {
     const mount = await fetch(base + '9011/api/mount/stock', { method: 'POST', headers: { origin: base + '9011' } });
     assert.equal(mount.status, 200);
     await serve(['--port', '9019', '--mod', mod], { SWR_GAME: game }, 'Game server:');
-    browser = await chromium.launch({ channel: 'chrome', args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
+    browser = await launchBrave({ args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
     const errors = [];
     async function client(name) {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

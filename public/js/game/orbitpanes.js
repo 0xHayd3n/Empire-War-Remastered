@@ -20,10 +20,10 @@ export function fleetsVisibleAt(g, p, viewer, fleets) {
   return fleets.some(f => f.units.some(u => !u.dead && isSuper(u.carries || u.type)));
 }
 
-export function orbitPanes(g, viewer) {
+export function orbitPanes(g, viewer, onlyPlanet = null) {
   const byPlanet = new Map();
   for (const f of g.fleets) {
-    if (f.leg || f.planet < 0 || !g.planets[f.planet]) continue;
+    if ((onlyPlanet !== null && f.planet !== onlyPlanet) || f.leg || f.planet < 0 || !g.planets[f.planet]) continue;
     let list = byPlanet.get(f.planet);
     if (!list) byPlanet.set(f.planet, (list = []));
     list.push(f);

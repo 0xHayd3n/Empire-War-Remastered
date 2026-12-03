@@ -1,5 +1,5 @@
-// Drive a private Chrome context through the mounted Universal host. No private art in the code-only download.
-const { chromium } = require('playwright-core'),
+// Drive a private Brave context through the mounted Universal host. No private art in the code-only download.
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path');
@@ -140,7 +140,7 @@ async function capture(_, { profile, gpu, refit, hero }) {
 }
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1100, height: 760 }, reducedMotion: 'reduce' }),
       bad = [];

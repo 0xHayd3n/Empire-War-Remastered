@@ -577,7 +577,10 @@ function step(op) {
     case 'read': {
       if (gpu) {
         const id = op[1];
-        R.readNext().then(p => postMessage({ read: id, pixels: p }, [p.data.buffer]));
+        R.readNext().then(
+          p => postMessage({ read: id, pixels: p }, [p.data.buffer]),
+          error => postMessage({ read: id, readError: error.message })
+        );
         break;
       }
       const gl = R.getContext(),

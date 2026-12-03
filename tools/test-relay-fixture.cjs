@@ -8,7 +8,7 @@ exports.worker = (tmp, port) =>
       host: '127.0.0.1',
       port,
       modulesRoot: path.resolve('lobby/src'),
-      modules: ['index.js', 'social.js'].map(f => ({ type: 'ESModule', path: path.resolve('lobby/src', f) })),
+      modules: ['index.js', 'social.js', 'content.js'].map(f => ({ type: 'ESModule', path: path.resolve('lobby/src', f) })),
       compatibilityDate: '2026-09-01',
       durableObjects: { REGISTRY: 'Registry', LOBBY: 'Lobby', HALL: 'Hall', SOCIAL: { className: 'Social', useSQLite: true } }
     }),

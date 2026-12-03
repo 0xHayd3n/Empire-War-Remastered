@@ -6,6 +6,8 @@ const id = s => typeof s === 'string' && /^[1-9]\d{0,19}$/.test(s);
 const dirs = p => {
   try { return fs.readdirSync(p, { withFileTypes: true }); } catch { return []; }
 };
+import { declaredRequirements } from './workshop-dependencies.mjs';
+
 function json(file) {
   try { if (fs.lstatSync(file).isFile() && fs.statSync(file).size <= 256_000) return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch {}
 }
@@ -44,7 +46,7 @@ function item(folder, key) {
   const scene = splash || (fs.existsSync(path.join(folder, battle)) ? battle : undefined);
   const summary = [info?.description, info?.steamdata?.description].find(s=>typeof s==='string' && s.trim())?.trim().slice(0,800);
   const version = typeof info?.version === 'string' || typeof info?.version === 'number' ? String(info.version).slice(0,80) : undefined;
-  return { id: key, folder, summary, version, name: name?.trim() || `Workshop ${key}`, art: art && path.join(folder, art), scene };
+  return { id: key, folder, requirements: declaredRequirements(info), summary, version, name: name?.trim() || `Workshop ${key}`, art: art && path.join(folder, art), scene };
 }
 
 export function readLibrary(libraries = steamLibraries(), profileDir = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'ModCollectionLauncher/profiles'), override = process.env.SWR_GAME) {

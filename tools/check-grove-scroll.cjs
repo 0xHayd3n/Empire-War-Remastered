@@ -1,8 +1,8 @@
 // Same real mounted groundcover placement, comparing a one-cell pan to a cold repaint.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
     await p.goto('http://127.0.0.1:8590/#endor-ultra');

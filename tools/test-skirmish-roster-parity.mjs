@@ -142,6 +142,7 @@ for (const source of ['3417277973', '1976399102']) {
     noCollision = unit('space', 'Scout_NoCollision', {
       Projectile_Types: props[0],
       Collidable_By_Projectile_Living: 'No',
+      Encyclopedia_Unit_Class: 'TEXT_ENCYCLOPEDIA_CLASS_SMALLCRAFT_INTERCEPTORHEAVY',
       Is_Valid_Target: 'No'
     }),
     missing = unit('space', 'Scout_MissingCollision', { Projectile_Types: props[0] }),
@@ -153,6 +154,8 @@ for (const source of ['3417277973', '1976399102']) {
   reset([proj, noCollision, missing, imm, f], [f]);
   const kit = tacticalRosters(MODELS).kits.Rebel;
   check(() => {
+    assert.equal(kit.space.defs.Scout_NoCollision.portraitClass, 'interceptor:3');
+    assert.equal(kit.space.roster.find(r => r.name === 'Scout_NoCollision').portraitClass, 'interceptor:3');
     const a = kit.space.defs.Scout_NoCollision.props,
       missingProps = kit.space.defs.Scout_MissingCollision.props,
       shot = kit.space.defs.Proj_Immunity.props;

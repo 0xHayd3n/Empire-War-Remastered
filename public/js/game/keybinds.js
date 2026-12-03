@@ -66,13 +66,16 @@ export const ACTIONS = [
   { id: 'SHOOTER_ABILITY_1', page: 5, extra: { col: 1, row: 11 }, label: 'Battlefront: Ability 1', keys: ['KeyQ'] },
   { id: 'SHOOTER_ABILITY_2', page: 5, extra: { col: 0, row: 12 }, label: 'Battlefront: Ability 2', keys: ['KeyF'] },
   { id: 'SHOOTER_ABILITY_3', page: 5, extra: { col: 1, row: 12 }, label: 'Battlefront: Ability 3', keys: ['KeyG'] },
-  { id: 'SHOOTER_DODGE', page: 5, extra: { col: 0, row: 13 }, label: 'Battlefront: Dodge', keys: ['KeyV'] },
+  { id: 'SHOOTER_DODGE', page: 5, extra: { col: 0, row: 13 }, label: 'Battlefront: Dodge', keys: ['AltLeft'] },
   { id: 'SHOOTER_MAP', page: 5, extra: { col: 1, row: 13 }, label: 'Battlefront: Map', keys: ['KeyM'] },
   { id: 'SHOOTER_GRENADE', page: 5, extra: { col: 0, row: 14 }, label: 'Battlefront: Detonator', keys: ['KeyT'] },
   { id: 'SHOOTER_SETTINGS', page: 5, extra: { col: 1, row: 14 }, label: 'Battlefront: Settings', keys: ['KeyO'] },
   { id: 'SHOOTER_OVERLORD', page: 5, extra: { col: 0, row: 15 }, label: 'Battlefront: Tactical View', keys: ['KeyL'] },
   { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
   { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] },
+  // galactic map: step the selection through the player's own planets
+  { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
+  { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
   { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true }
 ];
@@ -157,10 +160,11 @@ export function pressed(e, id) {
   for (const k of keysOf(id)) {
     const [mods, codes] = split(k);
     if (!codes.includes(e.code) || !codes.every(c => c === e.code || down.has(c))) continue;
-    // Spectator shortcuts distinguish plain Tab from Shift+Tab. A standalone physical
-    // modifier (e.g. ShiftLeft) also sets the corresponding event flag itself.
-    if (mods.length || id.startsWith('WATCH_') || modifierOf(e.code)) {
-      if (MODS.every(([m, prop, physical]) => !!e[prop] === (mods.includes(m) || codes.some(code => physical.test(code))))) return true;
+    // Spectator shortcuts distinguish plain Tab from Shift+Tab. Count the
+    // modifier of the key that fired, not of another key bound to this action.
+    const self = modifierOf(e.code);
+    if (mods.length || id.startsWith('WATCH_') || self) {
+      if (MODS.every(([m, prop]) => !!e[prop] === (mods.includes(m) || self === m))) return true;
     } else if (!e.ctrlKey && !e.altKey) return true;
   }
   return false;
@@ -234,6 +238,8 @@ const NAMES = {
   Escape: 'TEXT_KEY_ESCAPE'
 };
 const FALLBACK = {
+  AltLeft: 'Left Alt',
+  AltRight: 'Right Alt',
   ArrowLeft: 'Left Arrow',
   ArrowRight: 'Right Arrow',
   ArrowUp: 'Up Arrow',

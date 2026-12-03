@@ -1,6 +1,6 @@
 // Optional retail-mounted browser check. Tests the visible laser batch / launcher model,
-// not just the simulated fire position. BASE_URL, CHROME and --base as in test-shooter-view-browser.
-const { chromium } = require('playwright-core');
+// not just the simulated fire position. BASE_URL, BRAVE_EXECUTABLE_PATH and --base as in test-shooter-view-browser.
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 async function checkRoll(page, first, f, s) {
   // Sample the draw, before restoring the upright holder for simulation.
@@ -112,8 +112,7 @@ async function checkFocusedBolt(page, fp) {
 }
 
 (async () => {
-  const browser = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const browser = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   try {

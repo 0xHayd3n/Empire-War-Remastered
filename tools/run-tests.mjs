@@ -31,7 +31,10 @@ function needsGame(file, seen = new Set()) {
 function runTest(file) {
   return new Promise(resolve => {
     const started = Date.now();
-    const child = spawn(process.execPath, [path.join('tools', file)], { cwd: root });
+    // The source gate has no Brave/GPU setup. Keep the shader assertions in
+    // CI; the standalone command also exercises actual WebGL transform feedback.
+    const args = withoutGame && file === 'test-particle-stretch-direction.mjs' ? ['--source-only'] : [];
+    const child = spawn(process.execPath, [path.join('tools', file), ...args], { cwd: root });
     let output = '';
     child.stdout.on('data', data => (output += data));
     child.stderr.on('data', data => (output += data));

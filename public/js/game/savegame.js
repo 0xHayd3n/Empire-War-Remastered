@@ -2,11 +2,12 @@ import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
 import { BUILD } from '../build.js';
-import { expansion } from '../edition.js';
+import { LS, dir, meta, canPack, readSlot } from './savearchive.js';
+export { listSaves } from './savearchive.js';
 import { contentNow } from '../content.js';
 import { restoreStationOrder } from './stationsupport.js';
 import { restoreBoarding } from './derelicttactical.js';
-import { conditionOf } from './campaignvessels.js';
+import { conditionOf, assignCrewBonus } from './campaignvessels.js';
 import { snapshotGalaxy } from './galaxy.js';
 import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
 import { SpecialWeapon } from './superweapon.js';
@@ -91,6 +92,7 @@ function spaceCampaign(game, ref) {
     destroyedBy: game.tacticalCampaign?.destroyedBy || null,
     book: {
       ...(book.support ? { support: { ...book.support } } : {}),
+      ...(game.setup.campaign.relief === 'supported' ? { reliefYard: book.reliefYard && !book.reliefYard.dead ? ref(book.reliefYard) : null } : {}),
       ...(book.boarding ? { boarding: { ...game.setup.campaign.recovery, ticks: book.boarding.ticks, void: book.boarding.void } } : {}),
       entity: [...book.entity].map(([gid, e]) => [gid, (!e.dead && ref(e)) || gone(e)]),
       ...(game.setup.campaign.vesselBattle
@@ -129,13 +131,14 @@ export function restoreSpaceCampaign(game, save, refs) {
     .filter(u => u.type);
   if (game.setup.campaign?.vesselBattle) {
     const roster = new Map(
-      [...game.setup.campaign.attacker.units, ...game.setup.campaign.defender.units].filter(r => r.vessel).map(r => [r.gid, r.vessel.id])
+      [...game.setup.campaign.attacker.units, ...game.setup.campaign.defender.units].filter(r => r.vessel).map(r => [r.gid, r.vessel])
     );
     for (const [gid, id] of c.book.vesselBindings || []) {
       const e = book.entity.get(gid);
-      if (!e || roster.get(gid) !== id || (!e.dead && e.type?.name !== 'Calamari_Cruiser'))
-        throw new Error('Inconsistent saved vessel binding');
+      const vessel = roster.get(gid);
+      if (!e || vessel?.id !== id || (!e.dead && e.type?.name !== 'Calamari_Cruiser')) throw new Error('Inconsistent saved vessel binding');
       e.vesselId = id;
+      if (vessel.service) assignCrewBonus(e, vessel);
     }
     for (const p of game.world.players.filter(p => p.reserveBook === book)) {
       const slots = c.book.tickets?.find(([id]) => id === p.id)?.[1],
@@ -155,6 +158,10 @@ export function restoreSpaceCampaign(game, save, refs) {
   book.lostReserve = c.book.lostReserve?.slice();
   book.absent = c.book.absent.slice();
   book.station = c.book.station ? get(c.book.station) : null;
+  if (game.setup.campaign.relief === 'supported') {
+    book.reliefYard = c.book.reliefYard ? get(c.book.reliefYard) : null;
+    if (book.reliefYard) book.reliefYard.reliefSupport = true;
+  }
   book.orbital = new Map((c.book.orbital || []).map(([gid, r]) => [gid, r && get(r)]));
   book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(get)]));
   if (game.tacticalCampaign && c.destroyedBy) game.tacticalCampaign.destroyedBy = c.destroyedBy;
@@ -168,6 +175,7 @@ function spaceSnapshot(game, name) {
   const ref = e => (e ? (refs.get(e.squad || e) ?? null) : null);
   const order = o => {
     const out = { kind: o.kind };
+    if (o.recovery && w.carrierRecovery) out.recovery = true;
     if (o.x !== undefined) {
       out.x = r1(o.x);
       out.y = r1(o.y);
@@ -242,6 +250,7 @@ function spaceSnapshot(game, name) {
     if (u.limbo) o.limbo = 1;
     if (u.noOpportunity) o.nof = 1;
     if (u.flagship) o.flag = 1;
+    if (u.playerHoldFire) o.holdFire = true;
     const riders = w.flagshipRiders?.get(u);
     if (riders?.length) o.riders = riders.map(t => t.name);
     const carry = w.carriedBy ? w.carriedBy(u) : [];
@@ -259,7 +268,9 @@ function spaceSnapshot(game, name) {
       order: order(s.order),
       f: s.fighters.map(body)
     };
+    if (s.mapIndex !== undefined) o.m = s.mapIndex;
     if (s.alone) o.alone = 1;
+    if (s.playerHoldFire) o.holdFire = true;
     const fl = scriptFlags(s);
     if (fl) o.fl = fl;
     if (s.queue && s.queue.length) o.way = s.queue.map(order);
@@ -316,6 +327,8 @@ function spaceSnapshot(game, name) {
       name ||
       `${game.map.planet || db.t(game.map.textId) || 'Skirmish'} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
     setup: {
+      ...(w.carrierRecovery ? { carrierRecovery: true } : {}),
+      ...(w.sensorDecoys ? { sensorDecoys: true } : {}),
       mapFile: setup.mapFile,
       credits: setup.credits,
       popCap: setup.popCap,
@@ -334,6 +347,7 @@ function spaceSnapshot(game, name) {
     },
     battle: {
       kind: 'space',
+      ...(w.sensorDecoys && w.decoy ? { decoy: { ...w.decoy } } : {}),
       physicsRule: w.battlePhysicsRule || game.setup.battlePhysicsRule || 0,
       time: r1(w.time),
       environment: game.map.activeEnvironment,
@@ -470,7 +484,10 @@ export function validate(s) {
 export function restore(game, save) {
   const snap = upgrade(save).battle;
   const w = game.world;
-  const P = id => w.players.find(p => p.id === id) || null;
+  // a squadron the map puts down for the neutral side (AotR Zhar's Tydirium shuttle) is saved with its owner -1: it
+  // has to come back, or the battle thread starts without it
+  const P = id =>
+    w.players.find(p => p.id === id) || (id === w.neutral?.id ? w.neutral : (w.bystanders || []).find(p => p.id === id)) || null;
   const missing = [];
 
   const upgradeStation = w.upgradeStation;
@@ -582,6 +599,11 @@ export function restore(game, save) {
     if (o.carry) w.carry?.(o.carry, p, e);
     if (o.flag) e.flagship = true;
     if (o.riders?.length) (w.flagshipRiders ||= new Map()).set(e, o.riders.map(n => db.type(n)).filter(Boolean));
+    if (e.isSquad && o.m !== undefined) {
+      // a squadron the map placed keeps its place, so the mission's Find_Hint still finds it
+      e.mapIndex = o.m;
+      w.mapObjects?.set(o.m, [e]);
+    }
     if (e.isSquad) {
       while (e.fighters.length > o.f.length) {
         const f = e.fighters.pop();
@@ -641,6 +663,7 @@ export function restore(game, save) {
   const order = o => {
     if (!o) return { kind: 'idle' };
     const out = { kind: o.kind };
+    if (o.recovery === true && w.carrierRecovery && o.kind === 'guard') out.recovery = true;
     if (o.x !== undefined) {
       out.x = o.x;
       out.y = o.y;
@@ -677,6 +700,7 @@ export function restore(game, save) {
     const e = made[i];
     if (!e) return;
     e.setOrder(order(o.order));
+    if (o.holdFire === true) e.playerHoldFire = true;
     e.alone = !!o.alone;
     if (o.way) e.queue = o.way.map(order);
     const t = get(o.target);
@@ -762,6 +786,9 @@ export function restore(game, save) {
     return slot===undefined ? e : e?.fighters?.[+slot];
   });
   w.time = snap.time || 0;
+  const d = snap.decoy;
+  if (w.sensorDecoys && d && w.players[d.owner]?.human && [d.x, d.y, d.until].every(Number.isFinite))
+    w.decoy = { owner: d.owner, x: d.x, y: d.y, until: Math.min(w.time + 25, d.until), investigated: d.investigated === true };
   w.recountPop();
   w.updateVisibility();
   return { refs, missing: [...new Set(missing)] };
@@ -791,32 +818,8 @@ export function restoreView(game, save, refs) {
   if (sel.length) game.ui.select(sel, false);
 }
 
-const OWN = expansion() ? '' : '-eaw';
-const LS = 'swr-save' + OWN + ':';
-async function dir() {
-  try {
-    if (!navigator.storage || !navigator.storage.getDirectory) return null;
-    const root = await navigator.storage.getDirectory();
-    const d = await root.getDirectoryHandle('saves' + OWN, { create: true });
-    return 'createWritable' in FileSystemFileHandle.prototype ? d : null;
-  } catch {
-    return null;
-  }
-}
-const meta = (id, s) => ({
-  id,
-  name: s.name,
-  saved: s.saved,
-  summary: s.summary || {},
-  family: s.summary?.family,
-  build: s.build,
-  ...(s.multiplayer ? { mp: s.multiplayer } : {})
-});
-
-const canPack = () => typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
 const pack = async text =>
   new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
-const unpack = async blob => new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text();
 // a save from another player: a few hundred KB of gzip can stand for gigabytes, so stop reading past a limit
 const PEER_SAVE_MAX = 128 * 1024 * 1024;
 const TOO_LARGE = 'The saved game is too large.';
@@ -842,62 +845,12 @@ async function unpackCapped(blob, limit) {
 // saves could otherwise each delete the payload the other one just wrote.
 const slotQueue = new Map();
 function inSlot(id, fn) {
-  if (typeof navigator !== 'undefined' && navigator.locks?.request) return navigator.locks.request('swr-save' + OWN + ':' + id, fn);
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) return navigator.locks.request(LS + id, fn);
   const run = (slotQueue.get(id) || Promise.resolve()).then(fn, fn);
   const tail = run.catch(() => {});
   slotQueue.set(id, tail);
   tail.then(() => slotQueue.get(id) === tail && slotQueue.delete(id));
   return run;
-}
-
-// the newer of id.swz / id.json: a write cut off before the old one was removed leaves both
-async function payload(d, id) {
-  const files = [];
-  for (const ext of ['.swz', '.json']) {
-    const h = await d.getFileHandle(id + ext).catch(() => null);
-    if (h) files.push({ packed: ext === '.swz', file: await h.getFile() });
-  }
-  files.sort((a, b) => b.file.lastModified - a.file.lastModified);
-  return files[0] || null;
-}
-const readPayload = async p => (p.packed ? unpack(p.file) : p.file.text());
-
-export async function listSaves() {
-  const out = [];
-  const d = await dir();
-  if (d) {
-    const listed = new Set(),
-      ids = new Set();
-    for await (const [fname, h] of d.entries()) {
-      if (h.kind !== 'file') continue;
-      if (fname.endsWith('.json') || fname.endsWith('.swz')) ids.add(fname.replace(/\.(json|swz)$/, ''));
-      if (!fname.endsWith('.meta')) continue;
-      try {
-        out.push(JSON.parse(await (await h.getFile()).text()));
-        listed.add(fname.slice(0, -5));
-      } catch {}
-    }
-    // a save whose .meta was never written is listed from its data
-    for (const id of ids) {
-      if (listed.has(id)) continue;
-      try {
-        const p = await payload(d, id);
-        if (p && p.file.size && (!p.packed || canPack())) out.push(meta(id, JSON.parse(await readPayload(p))));
-      } catch {}
-    }
-  } else {
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k.startsWith(LS)) {
-          try {
-            out.push(meta(k.slice(LS.length), JSON.parse(localStorage.getItem(k))));
-          } catch {}
-        }
-      }
-    } catch {}
-  }
-  return out.sort((a, b) => (a.saved < b.saved ? 1 : -1));
 }
 
 async function writeFile(d, name, data) {
@@ -952,12 +905,7 @@ export async function putSave(snap, id = null) {
 
 export async function getSave(id) {
   try {
-    const d = await dir();
-    let text;
-    if (d) {
-      const p = await inSlot(id, () => payload(d, id));
-      text = p ? await readPayload(p) : null;
-    } else text = localStorage.getItem(LS + id);
+    const text = await readSlot(id, inSlot);
     return text ? upgrade(JSON.parse(text)) : null;
   } catch {
     return null;
@@ -1018,7 +966,7 @@ export async function unpackSave(p, limit = PEER_SAVE_MAX) {
   return upgrade(JSON.parse(await unpackCapped(new Blob([bytes]), limit)));
 }
 
-export async function importSaveFile(file) {
+export async function readSaveFile(file) {
   if (file.size > 20 * 1024 * 1024) throw new Error('That file is too large to be a save.');
   let snap;
   try {
@@ -1028,6 +976,11 @@ export async function importSaveFile(file) {
   }
   const why = validate(snap);
   if (why) throw new Error(why);
+  return snap;
+}
+
+export async function importSaveFile(file) {
+  const snap = await readSaveFile(file);
   return { id: await putSave(snap), snap };
 }
 

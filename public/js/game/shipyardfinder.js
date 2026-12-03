@@ -9,7 +9,7 @@ export const finderEnabled = game =>
   !game.net &&
   game.me === game.galaxy.active &&
   game.galaxy.visibility?.viewer === game.me;
-const knownPort = (g, p) =>
+export const knownPort = (g, p) =>
   g.planets[p?.index] === p &&
   p?.owner === g.active &&
   p.selectable &&

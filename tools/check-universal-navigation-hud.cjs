@@ -1,9 +1,10 @@
 // Fresh mounted profile. Capture real canvas operations (not a settings/storage round trip).
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
+const {topic,stepTo}=require('./gameplay-test-fields.cjs');
 const space = process.argv.includes('--space');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }),
       errors = [];
@@ -18,20 +19,20 @@ const space = process.argv.includes('--space');
     await f.getByRole('button', { name: 'Settings', exact: true }).click();
     await tab('Gameplay');
     if (!space) {
-      await field('Battlefront mode (land battles)').check();
+      await topic(s,'battlefront');await field('Battlefront mode (land battles)').check();
       await s.getByRole('slider', { name: 'Soldiers per side' }).fill('10');
     }
     await tab('HUD');
-    await field('Overhead bar width').selectOption('1.5');
+    await stepTo(s,'Overhead bar width',1.5);await topic(s,'navigation');
     await field('Local radar zoom').fill('2');
     await s.getByRole('button', { name: 'Restore radar and compass defaults' }).click();
     assert.equal(await field('Local radar zoom').inputValue(), '1');
-    assert.equal(await field('Overhead bar width').inputValue(), '1.5');
+    await topic(s,'units');assert.equal(await field('Overhead bar width').getAttribute('aria-valuetext'), '150%');
     await s.getByRole('button', { name: 'Restore unit bar defaults' }).click();
-    assert.equal(await field('Overhead bar width').inputValue(), '1');
+    assert.equal(await field('Overhead bar width').getAttribute('aria-valuetext'), '100%');
     await field('Show overhead health bars').selectOption('focus');
-    await field('Overhead bar width').selectOption('2');
-    await field('Include shield bars').uncheck();
+    await stepTo(s,'Overhead bar width',2);
+    await field('Include shield bars').uncheck();await topic(s,'navigation');
     await field('Keep north at the top of the radar').check();
     await field('Local radar zoom').fill('2');
     await field('Radar terrain opacity').fill('0.75');

@@ -1,9 +1,9 @@
 // Fresh mounted Universal profile: persist via the actual settings control, then
 // verify the authored opening blast, two independent skin islands, and frozen-pose cleanup.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const ctx = await b.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
     const menu = await ctx.newPage(),

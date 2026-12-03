@@ -1,5 +1,5 @@
 // Mounted Universal, isolated preferences. LOOK_BACKEND=webgl tests the actual fallback, not a mocked renderer.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path');
@@ -8,7 +8,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   out = path.resolve(process.env.LOOK_SHOTS || 'tools/baselines/appearance', gl ? 'webgl' : 'webgpu');
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' }),
       bad = [];

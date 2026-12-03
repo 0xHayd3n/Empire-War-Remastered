@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
-import { buildListFor } from './sim.js';
+import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
@@ -10,8 +10,7 @@ import { activeLanguage } from '../language.js';
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
 const TICK = 1 / 30,
-  LAG = 1.5 * TICK,
-  LAG_MAX = 6 * TICK;
+  BASE_TICK = TICK;
 const SMOOTH_LOCK = typeof location === 'undefined' || !new URLSearchParams(location.search).has('nolocksmooth');
 
 export class SpaceMirror {
@@ -104,7 +103,9 @@ export class SpaceMirror {
         this.saves.delete('r' + m.id);
         s?.res(m);
       } else if (m.k === 'replayed') game.replayFinished?.(m);
-      else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
+      else if (m.k === 'result') {
+        if (!game.ui?.dropResult?.(m.cmd.receipt, m.why)) game.commandResult(m.cmd, { why: m.why });
+      }
       else if (m.k === 'vfs') SpaceMirror.answerFile(this.worker, m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
@@ -132,6 +133,7 @@ export class SpaceMirror {
       battlePhysicsRule: game.setup.battlePhysicsRule,
       // Forward visual impact coordinates only if the page has a consumer.
       presentArmorHits: !!w.presentArmorHits,
+      spaceShowcase: !!w.spaceShowcase,
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs'),
       pageroutes: new URLSearchParams(location.search).has('pageroutes')
@@ -286,7 +288,7 @@ export class SpaceMirror {
     if (!this.ready) return;
     if (g.lock) this.lockFrame(real);
     else {
-      const pace = (g.paused || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
+      const pace = (g.paused || g.replayTakeoverWaiting || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
       if (pace !== this.pace) {
         this.pace = pace;
         this.worker.postMessage({ k: 'pace', speed: g.speed, paused: pace[0] === 'p' });
@@ -327,7 +329,11 @@ export class SpaceMirror {
   steady(real, cap, single) {
     const g = this.game,
       Q = this.queue,
-      now = performance.now();
+      now = performance.now(),
+      // records come once a step from the battle thread; a network host sends one every few steps (spacenet.js)
+      TICK = this.tick || BASE_TICK,
+      LAG = 1.5 * TICK,
+      LAG_MAX = 6 * TICK;
     if (!Q.length && this.shown === undefined) return;
     // real is capped for the simulation; drawing follows the wall clock so slow frames do not fall behind
     const gap = this.playedAt === undefined ? 0 : now - this.playedAt,
@@ -447,13 +453,46 @@ export class SpaceMirror {
     this.pump();
   }
 
+  // The battle thread's player by id: Neutral, a fighting player, or a bystander a story script brought in.
+  playerById(id, missing = this.world.neutral) {
+    const w = this.world;
+    if (id === -1) return w.neutral;
+    return (id >= 0 ? w.players : w.bystanders || []).find(p => p.id === id) || missing;
+  }
+
+  // Players and teams as the battle thread has them (see SpaceRecorder.recordRoster).
+  applyRoster({ teams, players }) {
+    const w = this.world;
+    for (const [id, faction] of teams) if (!w.teams.some(t => t.id === id)) w.addTeam(new Team(id, faction));
+    for (const [id, teamId, teamFaction, faction] of players) {
+      const team =
+        w.teams.find(t => t.id === teamId) || (w.bystanders || []).map(p => p.team).find(t => t.id === teamId) || new Team(teamId, teamFaction);
+      let player = this.playerById(id, null);
+      if (!player) {
+        player = new Player(id, team, { credits: 0, name: faction });
+        if (db.faction(faction)) {
+          player.faction = db.faction(faction);
+          player.factionName = player.faction.name;
+        }
+        if (id >= 0) w.addPlayer(player);
+        else (w.bystanders ||= []).push(player);
+      } else if (player.team !== team) {
+        player.team.players = player.team.players.filter(other => other !== player);
+        player.team = team;
+        team.players.push(player);
+      }
+    }
+  }
+
   applyProps(m) {
     const w = this.world,
-      player = id => (id < 0 ? w.neutral : w.players.find(p => p.id === id) || w.neutral),
-      order = o =>
-        o
-          ? { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target: o[3] >= 0 ? this.byW.get(o[3]) || null : null }
-          : { kind: 'idle' };
+      player = id => this.playerById(id),
+      order = o => {
+        if (!o) return { kind: 'idle' };
+        const target = o[3] >= 0 ? this.byW.get(o[3]) || null : null;
+        const hp = target?.hardpoints?.[o[4]];
+        return { kind: o[0], x: o[1] ?? undefined, y: o[2] ?? undefined, target, ...(hp ? { hp } : {}) };
+      };
     for (const [wid, v] of m.props || []) {
       const e = this.byW.get(wid);
       if (!e || e.dead) continue;
@@ -544,9 +583,10 @@ export class SpaceMirror {
     if (m.stepPhases !== undefined) st.stepPhases = m.stepPhases;
     if (m.jobs) st.jobs = m.jobs;
     w.time = m.time;
+    if (m.roster) this.applyRoster(m.roster);
     for (const s of m.spawns) {
       const ty = db.type(s.type),
-        owner = s.player < 0 ? w.neutral : w.players.find(p => p.id === s.player);
+        owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
       const en = w.spawn(ty, owner, s.x, s.y, s.heading);
       if (!en) continue;
@@ -598,6 +638,18 @@ export class SpaceMirror {
       if (!e) continue;
       seen.add(U[o]);
       const flags = U[o + 1];
+      // a multiplayer page flies its own craft itself (spacenet.js): only its hull, shield and death come from here
+      if (this.netOwn && this.netOwn.has(e)) {
+        if (flags & 1) {
+          if (!e.dead && !e.isSquad) w.removeUnit(e);
+          continue;
+        }
+        if (!(flags & 16)) {
+          if (e.maxHealth) e.health = U[o + 8] * e.maxHealth;
+          if (e.maxShield) e.shield = U[o + 9] * e.maxShield;
+        }
+        continue;
+      }
       if (flags & 16) {
         e.x = U[o + 2];
         e.y = U[o + 3];
@@ -638,6 +690,7 @@ export class SpaceMirror {
       e.cloaked = !!(flags & 8);
       if (flags & 32) e.flip = true;
       e.seenBy = U[o + 13] | seeAll;
+      e.visMask = Number.isNaN(U[o + 16]) ? undefined : U[o + 16] | seeAll;
       e.target = U[o + 14] >= 0 ? this.byW.get(U[o + 14]) || null : null;
       e.aim = Number.isNaN(U[o + 15]) ? undefined : U[o + 15];
     }
@@ -664,6 +717,12 @@ export class SpaceMirror {
       if (!H[o + 2] && hp.alive) this.hardpointLost(u, hp);
       hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
       if (hp.maxHealth) hp.health = H[o + 4] * hp.maxHealth;
+      const pivot = hp.turretPivot;
+      if (pivot) {
+        pivot.yaw = H[o + 5];
+        pivot.pitch = H[o + 6];
+        pivot.stepped = true;
+      }
     }
     if (m.beams || w.beams.length)
       w.beams = (m.beams || []).flatMap(entry => {
@@ -795,6 +854,7 @@ export class SpaceMirror {
           g: f.g,
           b: f.b,
           missile: f.missile,
+          from: f.from || 0,
           age: 0,
           hidden: false,
           fxs: null,
@@ -827,7 +887,7 @@ export class SpaceMirror {
     if (a === null || typeof a !== 'object') return a;
     if (a.$w !== undefined) return this.world;
     if (a.$u !== undefined) return this.byW.get(a.$u);
-    if (a.$pl !== undefined) return a.$pl < 0 ? this.world.neutral : this.world.players.find(p => p.id === a.$pl);
+    if (a.$pl !== undefined) return this.playerById(a.$pl, undefined);
     if (a.$tm !== undefined) return this.world.teams.find(t => t.id === a.$tm) || null;
     if (a.$t !== undefined) return db.type(a.$t) || null;
     if (a.$v) return new THREE.Vector3(a.$v[0], a.$v[1], a.$v[2]);

@@ -33,6 +33,30 @@ export function normalHeightAgreement(color, surface, size = 256) {
     }
   return { heightSpan: heightHi - heightLo, normalCorrelation: xy.map((s, k) => s / Math.max(1, Math.sqrt(xx[k] * yy[k]))) };
 }
+// TED surface mode, not a planet-name heuristic. Lava and ice use other optics.
+export function shoreBranch(mode) {
+  if (!Number.isInteger(mode) || mode < 0 || mode > 3) throw Error('Unknown mounted water mode');
+  return ['dry','liquid','lava','ice'][mode];
+}
+export function checkShorePair({sheet,bed,restored}) {
+  for (const k of ['camera','guard','level','phase','hud']) {
+    if (sheet?.[k]===undefined || JSON.stringify(sheet[k])!==JSON.stringify(bed?.[k]) || JSON.stringify(sheet[k])!==JSON.stringify(restored?.[k]))
+      throw Error('Unmatched shore '+k);
+  }
+  if (sheet.hud!==true || sheet.visible!==true || bed.visible!==false || restored.visible!==true || !Number.isFinite(sheet.level))
+    throw Error('Missing liquid on/off/restored evidence');
+}
+export function shoreLeads({changed,tested,mirror,bands,seam}) {
+  const findings=[];
+  const add=(code,note)=>findings.push({code,note});
+  if(seam?.bed)add('seam-in-bed','Inspect the discontinuity on the bed before changing the water optics.');
+  else if(seam?.sheet)add('seam-with-sheet','Inspect the sheet and mirror response at the marked seam.');
+  if(tested?.['dry-bank']>=12&&changed?.['dry-bank']/tested['dry-bank']>.20)add('dry-bank-change','Check the projected dry-bank witnesses for overlap, near geometry, or a water spill.');
+  if(['bed','shallows','wet-band','dry-bank'].some(k=>!(bands?.[k]>0)))add('shore-band-missing','One or more classes were not witnessed by the sampled bank.');
+  if(mirror?.hidden>0)add('false-mirror','A reflection pass submitted while the sheet was hidden.');
+  else if(!(mirror?.shown>0))add('mirror-not-observed','No mirror pass was observed; cannot judge reflection alignment.');
+  return findings;
+}
 export function auditDonors(rows) {
   const out = {};
   for (const row of rows) {

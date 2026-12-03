@@ -1,17 +1,20 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { env } from './env.js';
+import { compactParticleDirection, env } from './env.js';
 import { cubicShader } from '../imagesampling.js';
 import { orbitShader } from '../orbitcolor.js';
 import { hullFinish } from '../hullfinish.js';
 import { BLAST_SLOTS, blastShader } from '../blastlight.js';
 import { backdropExposure } from '../game/spacebackdrop.js';
 import { LIVERY_BINDING, LIVERY_BYTES, LIVERY_WGSL, packLivery } from './livery.js';
+import { MAX_TEXTURES, MAX_REGISTERS } from '../d3d9/limits.js';
 
 import { materialEnvironmentShader, receiverShader,puffShader,waterShader } from '../fieldreceivers.js';
 import { airShader, footprintShader, bendShader } from '../battlefield.js';
 import { wetLayerShader } from '../groundrain.js';
 import { forestShader, scanSamplers } from '../forestfloor.js';
 import { slideShader } from '../game/liquid-sheet.js';
+import { tableGPU } from '../table-optics.js';
+import { siteGPU } from '../site-optics.js';
 import { reliefCutVertex, scorchedSoil } from '../game/terrain-cell.js';
 import { BANK_HEIGHT } from '../game/endor-habitat.js';
 import { landscapeBlend, applyLandscapeBlend } from '../game/endor-blend.js';
@@ -24,7 +27,9 @@ import { dustSpriteShader } from '../immersive-weather.js';
 import { skyAtmosphereShader } from '../land-atmosphere.js';
 import { canopyWindowShader } from '../canopy-view.js';
 import { woodFunctions, woodGround, woodColor, woodMist, highlightKnee } from '../woodland-light.js';
-import { naturalShade } from '../scenery-surface.js';
+import { naturalShade, sceneryProjection } from '../scenery-surface.js';
+import { grassBendShader, grassBladeColor } from '../game/painted-grass.js';
+import { authoredFresnel, terrainRelief } from '../tacticalmaterial.js';
 export const PASS_WGSL = `
 struct Pass {
   view: mat4x4f, proj: mat4x4f, shadowMatrix: mat4x4f,
@@ -45,7 +50,7 @@ struct Pass {
   orbitPos: mat3x3f, orbitNeg: mat3x3f, orbitDir: vec3f, _f: f32, orbitRadiance: vec3f, _g: f32,
   hullShadowMatrix: mat4x4f, hullShadowParams: vec3f, blastCount: f32,
   blastSource: array<vec4f, ${BLAST_SLOTS}>, blastEnergy: array<vec4f, ${BLAST_SLOTS} >,
-  planetDisk: vec4f, planetRadiance: vec3f, _pd: f32, landGround: vec4f, fieldLook: vec4f, fieldWind: vec4f, receiverMap:vec4f, receiverMode:vec4f, landStyle:vec4f, forestWeather:vec4f, wideShadow:vec3f, landProbeOn:f32, canopyView:vec4f, sceneryWet:f32,
+  planetDisk: vec4f, planetRadiance: vec3f, _pd: f32, landGround: vec4f, fieldLook: vec4f, fieldWind: vec4f, receiverMap:vec4f, receiverMode:vec4f, landStyle:vec4f, forestWeather:vec4f, wideShadow:vec3f, landProbeOn:f32, canopyView:vec4f, sceneryWet:f32, fieldAtmosphere:f32, materialResponse:f32, canopyCenter:vec2f,
 }
 @group(0) @binding(0) var<uniform> P: Pass;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
@@ -81,7 +86,7 @@ fn softFade(pos: vec4f, view: vec2f) -> f32 {
 `;
 
 const MODEL_DEFINES = [
-  'WIND_LEAVES','LEAF_CASTER','MAP_FINISH','NATURAL_STONE','NATURAL_PLANT',
+  'WIND_LEAVES','LEAF_CASTER','MAP_FINISH','NATURAL_STONE','NATURAL_PLANT','SCENERY_SCAN','TERRAIN_GRASS',
   'DEEP_BACKDROP',
   'FITTING_FINISH', 'HULL_FINISH', 'HULL_ENV', 'ENDOR_WOODLAND','ENDOR_BARK','CANOPY_STEM',
   'ADDITIVE',
@@ -105,10 +110,10 @@ const MODEL_DEFINES = [
   'LIVERY'
 ];
 const LIGHTING_KEYS = [
-  'landStyle','canopyView','forestWeather','sceneryWet','landProbeOn','wideShadow','fieldLook', 'fieldWind','receiverMap','receiverMode','fieldCloud','fieldSoil','fieldSky',
+  'landStyle','canopyView','canopyCenter','forestWeather','sceneryWet','landProbeOn','wideShadow','fieldLook','fieldAtmosphere', 'fieldWind','receiverMap','receiverMode','fieldCloud','fieldSoil','fieldSky',
   'surfaceLook',
   'textureCubic',
-  'materialFinish',
+  'materialFinish', 'materialResponse',
   'landGround','planetDisk', 'planetRadiance', 'orbitalKey', 'orbitPos', 'orbitNeg', 'orbitHDR', 'orbitDir', 'orbitRadiance',
   'sunDir',
   'sunColor',
@@ -130,12 +135,7 @@ const LIGHTING_KEYS = [
   'fowSide'
 ];
 
-function modelCode(D, instanced, depth, turned = false, incident = false) {
-  const L = [];
-  const on = k => !!D[k];
-  L.push(
-    PASS_WGSL,
-    `
+export const MODEL_DRAW_WGSL = `
 struct Draw {
   model: mat4x4f, modelView: mat4x4f,
   colorization: vec4f, tint: vec4f,
@@ -146,13 +146,22 @@ struct Draw {
   ghost: f32, dissolve: f32, time: f32, detailScale: f32,
   instBase: u32, tintBase: u32, boneBase: u32, alphaRef: f32,
 }
+@group(2) @binding(0) var<uniform> D: Draw;
+`;
+
+function modelCode(D, instanced, depth, turned = false, incident = false) {
+  const L = [];
+  const on = k => !!D[k];
+  L.push(
+    PASS_WGSL,
+    MODEL_DRAW_WGSL,
+    `
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var normalT: texture_2d<f32>;
 @group(1) @binding(3) var normalS: sampler;
 @group(1) @binding(4) var glossT: texture_2d<f32>;
 @group(1) @binding(5) var glossS: sampler;
-@group(2) @binding(0) var<uniform> D: Draw;
 ${on('LIVERY') ? LIVERY_WGSL : ''}
 `
   );
@@ -227,6 +236,7 @@ struct VOut {
   o.vShade = clamp(${on('USE_VCOLOR') ? 'i.color.rgb' : 'vec3f(1.0)'} * (2.0 * facing + 0.1), vec3f(0.0), vec3f(1.0));`
       : `var wp = mm * vec4f(i.position, 1.0); ${on('WIND_LEAVES') ? bendShader(true) : ''}`
   }
+  ${on('TERRAIN_GRASS')?grassBendShader(true):''}
   o.vWorldPos = wp.xyz;
   ${on('ENDOR_WOODLAND')?'o.stemHeight=wp.z-mm[3].z;':''}
   ${on('DETAIL') || on('HULL_FINISH') ? 'o.vObjPos = i.position;' : ''}
@@ -330,6 +340,7 @@ fn rock(p: vec3f) -> f32 {
   ${on('REFLECT') && on('UNLIT') ? 'let skyR = skyAt(reflect(normalize(v.vWorldPos - P.cameraPosition), normalize(v.vNormal) * select(-1.0, 1.0, front)));' : ''}
   ${on('REFLECT') && on('UNLIT') ? 'base = vec4f(skyR, 1.0);' : ''}
   var albedo = base.rgb;
+  ${on('TERRAIN_GRASS')?grassBladeColor(true):''}
   ${on('COLORIZE') ? 'albedo = mix(albedo, albedo * D.colorization.rgb, base.a);' : ''}
   ${on('LIVERY') ? 'albedo = liveryPaint(albedo, v.vLiveryPos);' : ''}
 `);
@@ -358,6 +369,7 @@ fn rock(p: vec3f) -> f32 {
   L.push(`
   var n = normalize(v.vNormal);
   var gloss = 0.25;
+  ${on('SCENERY_SCAN') ? sceneryProjection(true) : ''}
   ${
     on('BUMP') || on('SPECGLOW') || on('REFLECT') ? `var nt = textureSample(normalT, normalS, v.vUv); ${stable && on('BUMP')?'if(filterK>1.0){nt=textureSampleGrad(normalT,normalS,v.vUv,dx*filterK,dy*filterK);}':''}` : ''
   }
@@ -456,10 +468,10 @@ fn rock(p: vec3f) -> f32 {
     let nv=clamp(dot(n,vv),0.001,1.0); let nl=clamp(dot(n,P.sunDir),0.0,1.0); let nh=clamp(dot(n,h),0.0,1.0);
     let d=nh*nh*(a2-1.0)+1.0; let k=(rough+1.0)*(rough+1.0)/8.0;
     let f0=mix(vec3f(0.035),vec3f(0.22),g)*mask;
-    let F=f0+(1.0-f0)*pow(1.0-clamp(dot(vv,h),0.0,1.0),5.0);
+    let F=${authoredFresnel(true, 'clamp(dot(vv,h),0.0,1.0)')};
     let direct=P.sunSpecular*F*(a2/(3.14159*d*d))*(nl/max(4.0*mix(nv,1.0,k)*mix(nl,1.0,k),0.001))*sun;
     let sky=clamp(0.5+0.5*reflect(-vv,n).z,0.0,1.0);
-    let bounce=(P.ambient+P.fillColor)*sky*(f0+(1.0-f0)*pow(1.0-nv,5.0))*(1.0-0.7*rough);
+    let bounce=(P.ambient+P.fillColor)*sky*(${authoredFresnel(true, 'nv')})*(1.0-0.7*rough);
     col += P.materialFinish*(direct${on('FITTING_FINISH')?'':'+select(select(1.0,0.14,vacuum),0.0,mapped)*bounce'}-legacy);
   }
   if (P.surfaceLook.y > 0.0 && P.landProbeOn<.5) {
@@ -617,6 +629,45 @@ const model = {
 };
 
 import { compositionShader } from '../game/ground-composition.js';
+
+// A mod's own compiled effect, translated (d3d9/material.js). The material carries all of it (its WGSL, constant
+// registers and textures as uniforms), so a renderer in a worker draws it as well: the model's draw block and
+// instances, the registers in a block of their own.
+const d3d9Effect = {
+  name: 'd3d9Effect',
+  match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
+  light: model.light,
+  key: (m, instanced) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : ''),
+  code: (m, instanced) => (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
+  attributes(m) {
+    const vertex = [
+      ['position', 3, 0],
+      ['normal', 3, 1],
+      ['uv', 2, 2],
+      ['tangent', 3, 3],
+      ['binormal', 3, 4]
+    ];
+    if (m.defines.USE_VCOLOR) vertex.push(['color', 4, 5]);
+    return { vertex, instance: [] };
+  },
+  storage: true,
+  modelView: false,
+  bones: () => false,
+  layout: [
+    ...Array.from({ length: MAX_TEXTURES }, (_, slot) => texBinding(slot * 2)).flat(),
+    { binding: MAX_TEXTURES * 2, visibility: 3, buffer: { type: 'uniform' } }
+  ],
+  textures: m => Array.from({ length: MAX_TEXTURES }, (_, slot) => m.uniforms['sw_tex' + slot]?.value || null),
+  block: {
+    size: 2 * MAX_REGISTERS * 16,
+    fill(m, f32) {
+      f32.set(m.uniforms.sw_vc.value, 0);
+      f32.set(m.uniforms.sw_pc.value, MAX_REGISTERS * 4);
+    }
+  },
+  params: model.params
+};
+
 const TERRAIN_SLOTS = 64;
 const terrainCode = (mixed=false) =>
   PASS_WGSL +
@@ -689,6 +740,7 @@ fn layer(slot: f32) -> vec3f {
     if (span<1.0) { t=vec4f(mix(t.rgb,cubicRGB(at,size,i),1.0-smoothstep(0.55,1.0,span)),t.a); }
   }
   var b = textureSampleGrad(bumpT, bumpS, at, i, gx, gy).xyz * 2.0 - 1.0;
+  ${mixed ? '' : terrainRelief(true)}
   let Y = vec3f(0.299,0.587,0.114);
   var mean = 0.0;
   if (T.side.z > 0.0 || nearK > 0.0) { mean = dot(textureSampleLevel(mapT,mapS,at,i,9.0).rgb,Y); }
@@ -840,7 +892,7 @@ const terrain = {
 // the two optional earth bindings instead carry BC3 donor arrays. Same texture-unit budget.
 const reviewedTerrain={...terrain,name:'reviewed-terrain',key:()=>'reviewed-terrain',block:{size:terrain.block.size+32,fill(m,f){terrain.block.fill(m,f);const o=terrain.block.size/4;if(m.uniforms.groundMixA){vec4(f,o,m.uniforms.groundMixA.value);vec4(f,o+4,m.uniforms.groundMixB.value);}else f.fill(0,o,o+8);}}, match:m=>!!m.defines?.BIOME_RECIPE && terrain.match(m),code:()=>terrainCode(true),layout:terrain.layout.map(e=>[9,11].includes(e.binding)?{...e,texture:{...e.texture,viewDimension:'2d-array'}}:e)};
 
-const particleCode = (kind, dust) =>
+const particleCode = (kind, dust, direction) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f, ${dust ? 'dustAir: vec4f,' : ''} }
@@ -849,7 +901,7 @@ struct Draw { model: mat4x4f, modelView: mat4x4f, ${dust ? 'dustAir: vec4f,' : '
 @group(1) @binding(2) var framesT: texture_2d<f32>;
 @group(1) @binding(3) var sceneD: texture_2d<f32>;
 @group(2) @binding(0) var<uniform> D: Draw;
-struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) cell: vec4f, @location(4) slot: f32, @location(5) dir: vec4f }
+struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) cell: vec4f, @location(4) slot: f32${direction ? ', @location(5) dir: vec4f' : ''} }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec4f, @location(2) vView: vec2f, ${dust ? '@location(3) dustMask:f32,' : ''} }
 ${dust ? dustSpriteShader(true) : ''}
 ${SOFT_WGSL}
@@ -865,17 +917,19 @@ ${SOFT_WGSL}
   if (i.slot >= 0.0) {
     let row = clamp(i32(i.slot + 0.5), 0, i32(textureDimensions(framesT).y) - 1);
     let fa = textureLoad(framesT, vec2i(0, row), 0); let fb = textureLoad(framesT, vec2i(1, row), 0);
-    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x);
-    let lx = at.x * co + at.z * so; let lz = at.z * co - at.x * so;
-    at = vec3f(fa.x + cr * lx - sr * at.y, fa.y + sr * lx + cr * at.y, fa.z + lz);
+    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x); let cq = cos(fb.y); let sq = sin(fb.y);
+    let lx = at.x * co + at.z * so; let rz = at.z * co - at.x * so;
+    let ly = at.y * cq + rz * sq; let lz = rz * cq - at.y * sq;
+    at = vec3f(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
   }
   var mv = P.view * vec4f(at, 1.0);
-  if (i.dir.w > 0.0) {
+  ${direction ? `if (i.dir.w > 0.0) {
     let v = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
     let sp = length(v.xy);
     if (sp > 0.0) {
-      let c0 = P.proj * mv; let c1 = P.proj * vec4f(mv.xyz + normalize(v) * 100.0, 1.0);
-      let d = (c1.xy / c1.w - c0.xy / c0.w) / vec2f(P.proj[0][0], P.proj[1][1]);
+      // Homogeneous delta: a fixed 100-unit endpoint can pass behind the eye and flip the axis.
+      let c0 = P.proj * mv; let cv = P.proj * vec4f(normalize(v), 0.0);
+      let d = (cv.xy * c0.w - c0.xy * cv.w) / vec2f(P.proj[0][0], P.proj[1][1]);
       let dl = length(d);
       if (dl > 0.0) {
         let u = d / dl; let w = vec2f(u.y, -u.x);
@@ -884,7 +938,7 @@ ${SOFT_WGSL}
         corner = (-a * w - b * k * u) * i.center.w;
       }
     }
-  }
+  }` : ''}
   ${kind==='normal'?puffShader(true):''}
   o.vView = vec2f(-mv.z, i.center.w);
   mv = vec4f(mv.xy + corner, mv.zw);
@@ -902,6 +956,7 @@ ${SOFT_WGSL}
 }`;
 const particleKind = m =>
   m.fragmentShader.includes('t.rg, 0.0') ? 'heat' : m.fragmentShader.includes('.rgb * vTint.rgb, 1.0') ? 'add' : 'normal';
+const particleNeedsDirection = m => !compactParticleDirection || m?.userData?.particleStretch !== false;
 const particles = {
   name: 'particles',
   match: m =>
@@ -909,16 +964,16 @@ const particles = {
     !!m.uniforms &&
     !!m.uniforms.frames &&
     m.vertexShader.startsWith('attribute vec4 center; attribute vec4 tint; attribute vec4 cell; attribute float slot;'),
-  key: m => 'particles|' + particleKind(m) + (m.uniforms.dustAir ? '|dust' : ''),
-  code: m => particleCode(particleKind(m), !!m.uniforms.dustAir),
-  attributes: () => ({
+  key: m => 'particles|' + particleKind(m) + (m.uniforms.dustAir ? '|dust' : '') + (particleNeedsDirection(m) ? '' : '|nodir'),
+  code: m => particleCode(particleKind(m), !!m.uniforms.dustAir, particleNeedsDirection(m)),
+  attributes: m => ({
     vertex: [['position', 3, 0]],
     instance: [
       ['center', 4, 1],
       ['tint', 4, 2],
       ['cell', 4, 3],
       ['slot', 1, 4],
-      ['dir', 4, 5]
+      ...(particleNeedsDirection(m) ? [['dir', 4, 5]] : [])
     ]
   }),
   layout: [
@@ -1175,13 +1230,16 @@ const skydome = simple({
   ],
   code: () => `
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
-@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vDir: vec3f }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vDir = (D.model * vec4f(i.position, 1.0)).xyz - P.cameraPosition; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let base = textureSample(mapT, mapS, v.vUv).rgb;
   let c = textureSample(cloudsT, cloudsS, v.vUv * D.cloudScale + vec2f(D.time * D.cloudRate, 0.0));
-  let sky=base+c.rgb*c.a*0.35;
-  return vec4f(${showerSky(true)},1.0);
+  let sky = base + c.rgb * c.a * 0.35;
+  var col = ${showerSky(true)};
+  // The map's fog toward the horizon (see SKY_HAZE in terrain.js).
+  if (P.fogRange.y > 0.0) { col = mix(col, P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
+  return vec4f(col, 1.0);
 }`
 });
 
@@ -1424,6 +1482,13 @@ const laserOut = `
   let t = textureSample(mapT, mapS, v.vUv);
   return vec4f(t.rgb * v.vTint * t.a, 1.0);
 }`;
+const laserOverOut = `
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let t = textureSample(mapT, mapS, v.vUv);
+  let c = t.rgb * v.vTint * t.a; let m = max(c.r, max(c.g, c.b));
+  let a = clamp(m * 1.6, 0.0, 1.0);
+  return vec4f(c / max(m, 1e-3) * a, a);
+}`;
 const laserBatch = {
   textures: ['map'],
   params: [
@@ -1472,7 +1537,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) eye: vec3f, @location(
   return vec4f(t.rgb * v.tint * t.a * (1.0 - smoothstep(0.82, 1.0, radius)), 1.0);
 }`
 });
-const laserBeam = simple({
+const beamSpec = {
   ...laserBatch,
   name: 'laserBeam',
   match: laserMatch('laserBeam'),
@@ -1495,8 +1560,16 @@ const laserBeam = simple({
   return o;
 }` +
     laserOut
+};
+const laserBeam = simple(beamSpec);
+// the same bolts painted over the scene (LaserBatch over): for a daytime sky
+const laserBeamOver = simple({
+  ...beamSpec,
+  name: 'laserBeamOver',
+  match: m => m.isShaderMaterial && onlyLaser(m) && m.name === 'laserBeamOver' && m.vertexShader.startsWith(LASER_HEAD),
+  code: () => beamSpec.code().replace(laserOut, laserOverOut)
 });
-const laserKite = simple({
+const kiteSpec = {
   ...laserBatch,
   name: 'laserKite',
   match: laserMatch('laserKite'),
@@ -1518,6 +1591,14 @@ const laserKite = simple({
   return o;
 }` +
     laserOut
+};
+const laserKite = simple(kiteSpec);
+// the same bolts painted over the scene (LaserBatch over): for a daytime sky
+const laserKiteOver = simple({
+  ...kiteSpec,
+  name: 'laserKiteOver',
+  match: m => m.isShaderMaterial && onlyLaser(m) && m.name === 'laserKiteOver' && m.vertexShader.startsWith(LASER_HEAD),
+  code: () => kiteSpec.code().replace(laserOut, laserOverOut)
 });
 
 const modelReflect = {
@@ -1598,6 +1679,7 @@ fn bayLit(wp: vec3f, n: vec3f) -> f32 {
 });
 
 export const families = [
+  d3d9Effect,
   model,
   modelLivery,
   modelReflect,
@@ -1613,11 +1695,14 @@ export const families = [
   pills,
   bolts,
   ghost,
+  simple(tableGPU),simple(siteGPU),
   waterUnder,
   waterOver,
   lava,
   ice,
   blasterCapsule,
   laserBeam,
-  laserKite
+  laserBeamOver,
+  laserKite,
+  laserKiteOver
 ];

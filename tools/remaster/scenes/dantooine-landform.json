@@ -1,0 +1,13 @@
+{
+  "job":"5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "map":"_MP_LAND_DANTOOINE.TED",
+  "stamp":"8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "feature":"Ruin-crossing ledges and pasture shoulders",
+  "reference":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+  "process":{"crest":"Short, interrupted shelves rather than conical freestanding peaks.","face":"Show exposed stone only where the ledge face breaks the pasture mantle.","foot":"Small weathered fragments give way to gravel; keep the crossing legible and free of new blocking props."},
+  "window":[1840,1800,42,37],
+  "lines":[{"id":"west-ledge","ends":[[1920,2030],[2410,2060]],"samples":27},{"id":"north-shoulder","ends":[[2000,2380],[2450,2350]],"samples":25}],
+  "limits":{"flatFraction":0.28,"repeatError":0.06,"joinGap":3},
+  "looksOpen":[],
+  "views":[{"id":"ledge-profile","role":"profile","camera":[2160,2110,405,0.45,-1.48]},{"id":"ledge-reverse","role":"profile","camera":[2160,2110,470,0.48,1.04]},{"id":"crossing-command","role":"command","camera":[2280,2170,640,0.87,-1.45]},{"id":"deployment-contact","role":"troops"}]
+}

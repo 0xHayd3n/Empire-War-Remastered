@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "cases": [
+    {
+      "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+      "role": "representative",
+      "state": "blocked",
+      "reason": "technical",
+      "receipt": "run-dB09sa",
+      "priority": { "impact": 3, "uncertainty": 3, "sharedRisk": 2 },
+      "next": "For a new promotion, reproduce the two rainy WebGL capture failures without waiving either tier. Separately recheck pasture continuity and reverse tread contrast; keep the open muster as a stock control."
+    },
+    {
+      "job": "03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+      "role": "exception",
+      "state": "retained",
+      "reason": "visual",
+      "receipt": "run-FYaTZJ",
+      "priority": { "impact": 2, "uncertainty": 2, "sharedRisk": 2 },
+      "next": "Keep the opt-in binding and bare wash. Repeat the scarp-to-wash check from both directions under the same authored sky; retain stock's readable rubble edge and the quieter ground under infantry."
+    }
+  ]
+}

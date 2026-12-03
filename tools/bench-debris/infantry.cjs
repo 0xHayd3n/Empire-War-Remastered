@@ -1,5 +1,5 @@
 // Run serially against mounted Universal. Test code and Jolt never enter the game bundle.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('../brave-browser.cjs'),
   fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -11,7 +11,7 @@ const perf = opts.suite === 'perf',
 assert(['rapier', 'jolt'].includes(first) && [null, 'rapier', 'jolt'].includes(only));
 assert(Number.isInteger(n) && n >= 2 && n <= 32);
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader', '--disable-background-timer-throttling'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' }),
       errors = [];

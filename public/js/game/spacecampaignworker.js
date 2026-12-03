@@ -7,6 +7,7 @@ import { installTacticalBattle } from './tacticalbattle.js';
 import { TacticalStoryHost } from './tacticalstory.js';
 import { spaceRetreat, startCinematicRetreat, stepCinematicJumps, autoResolveBattle, campaignVictoryStep, tacticalCredits } from './spacecampaign.js';
 import { plain } from './spacebattlehooks.js';
+import { battleObjectiveView } from './battleline-objectives.js';
 import { StoryFlags } from './storyflags.js';
 import { storyTypes } from './storyart.js';
 import { isSuperweaponTarget, superweaponClipNames } from './tacticalsuperweapon.js';
@@ -14,6 +15,8 @@ import { loadALA } from '../ala.js';
 import { promoteToCinematicLayer } from './cinematiclayer.js';
 import { modelsForType } from './sim.js';
 import { preloadModels } from '../model.js';
+import { checkRetreat } from './tacticalautoresolve.js';
+import { giveEntryMarkersToAttacker } from './campaignbattle.js';
 
 const TICK = 1 / 30;
 
@@ -31,6 +34,7 @@ function presentation(game, events) {
     'retreatCameraFrame',
     'retreatCameraEnd',
     'retreatLine',
+    'message',
     'superweaponCamera',
     'openRetryDialog',
     'showScreenText',
@@ -69,6 +73,10 @@ function presentation(game, events) {
     return true;
   };
   game.ui = { refresh: tell('ui', 'refresh') };
+  game.playStoryMovie = name => {
+    tell('game', 'playStoryMovie')(String(name));
+    return true;
+  };
   // Linked mission scripts: the camera, screen effects, controls lock, music and movies are the page's; suspending
   // the AI and lifting units onto the cinematic layer change the battle and stay here.
   const cinematic = (op, ...a) => events.push(['game', 'cinematicCall', [op, ...a.map(x => plain(x))]]);
@@ -132,10 +140,12 @@ export async function campaignBattle(game, m, refs, thing, events) {
   const cb = (game.setup.campaign = { ...(save.campaign?.setup?.campaign || game.setup.campaign) });
   cb.attacker = { ...cb.attacker, units: typed(cb.attacker.units) };
   cb.defender = { ...cb.defender, units: typed(cb.defender.units) };
+  giveEntryMarkersToAttacker(w, cb);
   w.retreatDir = cs.retreatDir;
   w.retreatMarker = cs.retreatMarker;
   w.overrunSides = (cs.overrunSides || []).map(i => w.teams[i]).filter(Boolean);
   w.market = cs.market || {};
+  if (cs.powers) w.powerOverrides = cs.powers;
   if (cs.tacticalSessions) w.tacticalSessions = cs.tacticalSessions;
   if (cs.reinforcementsOff) w.reinforcementsOff = new Set(cs.reinforcementsOff);
   game.over = false;
@@ -184,6 +194,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
   );
   restoreTacticalSuperweapons(w, save.battle?.superweapons, thing);
   let weaponsShown = '';
+  let pendingWinner = null;
   game.tacticalVictory.notify = result => {
     if (result.retry) {
       events.push(['game', 'campaignWinner', [plain(result.team), !!result.suppressNotice, null, false]]);
@@ -191,15 +202,23 @@ export async function campaignBattle(game, m, refs, thing, events) {
     }
     w.onEvent('storyVictory', result);
     game.tacticalStory?.signal('STORY_VICTORY', result.team.factionName);
-    // The page reports the victory to a linked mission's galaxy, which may hand back story flags.
-    const flags = game.tacticalStory?.flags?.snapshot?.() || [];
-    events.push(['game', 'campaignWinner', [plain(result.team), !!result.suppressNotice, flags, true]]);
+    // The page reports the victory to a linked mission's galaxy, which hands back story flags. The flags go out at the
+    // next step, after the story has answered the victory: AotR's Zhar sets Zhar_Victory in a trigger that follows its
+    // VICTORY reward, and flags taken here would have the galaxy's copy overwrite it.
+    pendingWinner = result;
   };
   game.retreat = spaceRetreat(game, cb);
   if (save.battle?.retreat) game.retreat.restore(save.battle.retreat, thing);
   game.startCinematicRetreat = (id, seconds) => startCinematicRetreat(game, id, seconds);
   let retreating = false,
-    shown = '';
+    shown = '', objectiveReceipt = '';
+  function sendObjectives() {
+    const next = JSON.stringify(battleObjectiveView(game.tacticalStory));
+    if (next !== objectiveReceipt) {
+      objectiveReceipt = next;
+      events.push(['game', 'storyObjectivesChanged', [JSON.parse(next)]]);
+    }
+  }
   return {
     // Story plots need the battle scripts compiled first, and come before saved scripts are put back.
     story: async (scripts, restoring) => {
@@ -210,6 +229,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       for (const t of await storyTypes(plots).catch(() => [])) modelsForType(t, null, names, seen);
       await preloadModels([...names].filter(Boolean)).catch(() => null);
       await TacticalStoryHost.create(game, scripts, { restoring });
+      sendObjectives();
     },
     command(player, cmd) {
       if (cmd.c === 'superweapon') {
@@ -219,7 +239,8 @@ export async function campaignBattle(game, m, refs, thing, events) {
         return true;
       }
       if (cmd.c === 'autoresolve') {
-        if (!game.over && !game.tacticalVictory.winner) autoResolveBattle(game, player);
+        if (!game.over && !game.tacticalVictory.winner &&
+            (player !== game.human || checkRetreat(game, game.retreat, player))) autoResolveBattle(game, player);
         return true;
       }
       if (player === game.human) game.tacticalStory?.command?.(w, cmd);
@@ -229,12 +250,20 @@ export async function campaignBattle(game, m, refs, thing, events) {
       const story = game.tacticalStory;
       if (!story) return;
       if (c.generic) story.generic(c.generic);
+      if (c.clickGUI) story.clickGUI(c.clickGUI);
       if (c.select) for (const name of c.select) story.signal('STORY_SELECT_UNIT', name);
       if (c.speechDone) story.signal('STORY_SPEECH_DONE', c.speechDone);
+      if (c.movieDone) (story.moviesDone ||= []).push(String(c.movieDone));
       if (c.flags) story.flags = new StoryFlags(c.flags);
       if (c.escape) game.scripts?.storyEscape?.();
     },
     step() {
+      if (pendingWinner) {
+        const result = pendingWinner,
+          flags = game.tacticalStory?.flags?.snapshot?.() || [];
+        pendingWinner = null;
+        events.push(['game', 'campaignWinner', [plain(result.team), !!result.suppressNotice, flags, true]]);
+      }
       const outcome = campaignVictoryStep(game);
       if (outcome) {
         if (w.tacticalSessions) outcome.credits = tacticalCredits(w);
@@ -247,12 +276,15 @@ export async function campaignBattle(game, m, refs, thing, events) {
       stepCinematicJumps(game, TICK);
       game.scripts?.updateStory?.(TICK);
       game.tacticalStory?.update();
+      sendObjectives();
       // Story switches the page reads: reinforcements and advisor per faction, fog, skirmish rules.
       const state = JSON.stringify({
         reinforcements: game.reinforcementsEnabled || null,
         advisor: game.advisorEnabled || null,
         fog: !!w.fog,
-        skirmishRules: !!game.skirmishRules
+        skirmishRules: !!game.skirmishRules,
+        market: w.market || null,
+        powers: w.powerOverrides || null
       });
       if (state !== shown) {
         shown = state;

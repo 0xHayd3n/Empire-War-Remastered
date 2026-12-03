@@ -28,7 +28,9 @@ export function productList(k) {
     );
     return {
       name: productName(k, r),
+      sourceUnit: r.name,
       label: r.label || r.name,
+      portraitClass: r.portraitClass || '',
       cost: productCost(r),
       cls: cls < 0 ? (r.members.length ? 0 : 4) : cls,
       hero: false,

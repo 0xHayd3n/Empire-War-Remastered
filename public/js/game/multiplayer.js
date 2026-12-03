@@ -1,9 +1,21 @@
 import { db, factionColor, autoColors } from '../gamedata.js';
 import { PALETTE, ROWS, MAX_SLOTS, slotWindow, rowsOf } from './slotrows.js';
-import { openDialog, loadDialogs } from './dialogs.js';
+import { openDialog } from './dialogs.js';
+import { campaignCaps, campaignCapOptions, capText } from './campaigncaps.js';
+import { campaignCapsLayout, bindCampaignCaps } from './campaigncapsdialog.js';
 import { playlistPool, ballotSlate } from './mappool.js';
 import { mapHeader, mapTitle, controlMap, loadMapPreview } from '../ted.js';
 import { NetSession, Hall, listGames, newGameId, lobbyUrl, lobbyFromLink } from '../net.js';
+
+// The host's space Battlefront Fighter size (Options, Tweaks), sent with the setup so every player's craft are the
+// size the host deals hits at.
+const hostCraftScale = () => {
+  try {
+    return Math.max(1, Math.min(4, +JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size || 1));
+  } catch {
+    return 1;
+  }
+};
 import { LOBBY, SITE } from '../deploy.js';
 import { advancedOptions, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { openInstantBattle } from './instantmenu.js';
@@ -20,7 +32,9 @@ import { instantRoster } from './instantbattle.js';
 import { stagingInvite } from './staginginvite.js';
 import { playlistKey, searchRelay } from './playlistrelay.js';
 import { lobbyRecord, rankedFinish } from './matchrank.js';
-import { optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText } from './campaignsettings.js';
+import { optionBoxes, offersRandomEvents } from './campaignsettings.js';
+import { expansion } from '../edition.js';
+import { coopArrivalMap, splitArrivalSeats } from './coop-arrival.js';
 
 const T = (id, fallback) => {
   const s = db.text.get(id);
@@ -675,12 +689,18 @@ export async function openMultiplayer({
     if (failed) say('The game list could not be reached: ' + failed.message);
     else if (!games.length) say(T('TEXT_LAN_NO_GAMES', 'No games are open. Host one, or wait for one to appear.'));
   };
+  // each list fetch is a paid lobby-service request: skip it while the page is hidden and catch up when it's shown
+  const onShown = () => !document.hidden && refresh();
   const stop = () => {
     clearInterval(timer);
+    document.removeEventListener('visibilitychange', onShown);
     hall.close();
     dlg.close();
   };
-  if (!priv) timer = setInterval(refresh, 5000);
+  if (!priv) {
+    timer = setInterval(() => !document.hidden && refresh(), 10000);
+    document.addEventListener('visibilitychange', onShown);
+  }
   refresh();
 
   const enter = async (gameId, host, options = null, password = '') => {
@@ -831,8 +851,8 @@ export async function openMultiplayer({
 }
 
 async function campaignOptions(st, campaign) {
-  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG',
-    dlg = await openDialog(id, { ...SCREEN, ...popCapRowsLayout((await loadDialogs())?.dialogs.get(id)) });
+  const id = 'IDD_CAMPAIGN_ADVANCED_OPTIONS_DIALOG';
+  const dlg = await openDialog(id, { ...SCREEN, ...(await campaignCapsLayout(id)) });
   if (!dlg) return false;
   const was = { ...st },
     C = db.constants,
@@ -889,8 +909,8 @@ async function campaignOptions(st, campaign) {
         st.autoResolve = +v;
       }
     );
+    bindCampaignCaps(dlg, st);
     optionBoxes(dlg, st, T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'));
-    popCapSliders(dlg, st);
   };
   for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER'])
     dlg.enable(id, custom);
@@ -1291,7 +1311,10 @@ async function openStaging(args) {
     if (!menuEntry() || st.save) return;
     for (const s of slots) if (s.kind === 'human' && lead()) s.faction = lead();
   };
+  const coopOffered = () => kind === 'lan' && !rules && !st.save && st.type === 'space' && expansion() &&
+    document.querySelector('meta[name="swr-still-scope"]')?.content === 'stock:stock' && st.mapFile?.toUpperCase() === coopArrivalMap;
   const publish = () => {
+    if (!coopOffered()) delete st.reserveHandoff;
     if (manyTeams() && !isDynamic(st.mapFile)) {
       st.mapFile = dynamicMaps()[1];
       fillMaps();
@@ -1510,11 +1533,11 @@ async function openStaging(args) {
         tech: o.tech ?? st.tech,
         maxTech: o.maxTech ?? st.maxTech,
         autoResolve: o.autoResolve ?? st.autoResolve,
-        // a save from before the option keeps the old prompt until the host turns it on
+        // A save from before the option keeps the old prompt until the host turns it on.
         groundAutoResolve: o.groundAutoResolve ?? false,
         randomEvents: o.randomEvents ?? true,
-        landPopCap: o.landPopCap ?? 0,
-        spacePopCap: o.spacePopCap ?? 0
+        landPopCap: snap.galaxy?.landPopCap ?? o.landPopCap ?? 0,
+        spacePopCap: snap.galaxy?.spacePopCap ?? o.spacePopCap ?? 0
       });
     } else {
       const knownMap = isDynamic(base.mapFile)
@@ -1837,8 +1860,7 @@ async function openStaging(args) {
             ],
             [T('TEXT_GROUND_AUTORESOLVE', 'Auto-resolve all ground battles'), st.groundAutoResolve === true ? yes : no],
             ...(offersRandomEvents() ? [[T('TEXT_ALLOW_RANDOM_EVENTS', 'Allow random events'), st.randomEvents !== false ? yes : no]] : []),
-            ['Land Pop Cap', popCapText(st.landPopCap)],
-            ['Space Pop Cap', popCapText(st.spacePopCap)]
+            ...campaignCaps.map(({ key, label }) => [label, capText(st[key])])
           ]
         : [
             [
@@ -1850,7 +1872,7 @@ async function openStaging(args) {
             ['Fog of War', st.fog ? yes : no]
           ];
       if (isLand(st.mapFile)) rows.push([T('TEXT_PRE_BUILT_BASE', 'Pre-built base'), st.preBuilt !== false ? yes : no]);
-      if (isLand(st.mapFile)) rows.push(['Shooter mode', st.shooter ? yes : no]);
+      rows.push(['Battlefront mode', st.shooter ? yes : no]);
       if (st.save) rows.unshift(['Saved game', st.save.name]);
       for (const e of extraRows.splice(0)) e.remove();
       ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT'].forEach((cid, side) => {
@@ -1919,7 +1941,7 @@ async function openStaging(args) {
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (!host || rules) return;
     if (campaign()) await campaignOptions(st, campaignOf(st.mapFile)?.campaign);
-    else await advancedOptions(st);
+    else await advancedOptions(st, false, coopOffered());
     unready();
     publish();
   });
@@ -2009,6 +2031,7 @@ async function openStaging(args) {
         singlePlayerCampaign: !!entry.variants,
         humanTypes,
         ...(globalThis.shooterMode ? { shooter: true } : {}),
+        ...(globalThis.spaceShooterMode ? { spaceShooter: true, craftScale: hostCraftScale() } : {}),
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
         options: {
           credits: st.credits,
@@ -2017,8 +2040,7 @@ async function openStaging(args) {
           autoResolve: st.autoResolve,
           groundAutoResolve: st.groundAutoResolve === true,
           ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {}),
-          landPopCap: st.landPopCap || 0,
-          spacePopCap: st.spacePopCap || 0
+          ...campaignCapOptions(st)
         },
         players: players.map(s =>
           s.kind === 'human'
@@ -2055,7 +2077,8 @@ async function openStaging(args) {
       teamFactions: used.map(t => st.teamFactions[t]),
       seed,
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
-      ...(isLand(st.mapFile) && st.shooter ? { shooter: true } : {}),
+      // one Battlefront switch: soldiers on a land map, fighters and captained ships on a space map
+      ...(st.shooter ? (isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: hostCraftScale() }) : {}),
       players: fighters.map(s =>
         s.kind === 'human'
           ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false, livery: paintFor(s) }
@@ -2063,6 +2086,14 @@ async function openStaging(args) {
       ),
       ...(watchers.length ? { spectators: watchers.map(s => s.peer), spectatorNames: watchers.map(s => s.name) } : {})
     };
+    if (st.reserveHandoff && coopOffered()) {
+      const shared = !watchers.length && splitArrivalSeats(setup.players, setup.teamFactions);
+      if (!shared) {
+        note.textContent = 'Co-op reserve handoff needs two players on the same Rebel or Empire team, and one opposing computer player.';
+        return;
+      }
+      Object.assign(setup, shared, { spaceWorker: false });
+    }
     if (rules) {
       setup.variant = rules.id;
       setup.ladder = args.ladder;
@@ -2098,7 +2129,7 @@ async function openStaging(args) {
     dlg.close();
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
-    if (setup.shooter && setup.mode === 'land') {
+    if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
       launch({ ...setup, shooterNet: { role: host ? 'host' : 'client', session: net, me: net.id, name } });
       return;
     }

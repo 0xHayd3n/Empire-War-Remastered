@@ -10,6 +10,48 @@ import { forestCover } from './endor-cover.js';
 import { landDetailLevel, worldDiameter } from './land-detail.js';
 const CHUNK = 240,
   TAU = Math.PI * 2;
+const BRUSH_MARGIN = 12;
+const toneReach = tone => 0.88 + 0.24 * tone;
+const undergrowthBucketsEnabled = (() => {
+  try { return globalThis.sessionStorage?.getItem('swr-endor-undergrowth-buckets') === '1'; }
+  catch { return false; }
+})();
+
+export function prepareStandUndergrowth(chunk) {
+  let bounds;
+  for (const { kind, x, y, tone } of chunk.plants) {
+    if (kind !== 'brush' && kind !== 'bracken') continue;
+    if (!bounds) bounds = { minX: x, minY: y, maxX: x, maxY: y, maxTone: tone, mayHaveActive: false };
+    else {
+      bounds.minX = Math.min(bounds.minX, x);
+      bounds.minY = Math.min(bounds.minY, y);
+      bounds.maxX = Math.max(bounds.maxX, x);
+      bounds.maxY = Math.max(bounds.maxY, y);
+      bounds.maxTone = Math.max(bounds.maxTone, tone);
+    }
+  }
+  chunk.undergrowth = bounds;
+}
+
+export function standCandidates(chunk, x, y, reach) {
+  const b = chunk.undergrowth;
+  if (!b) return chunk.plants;
+  const dx = Math.max(b.minX - x, 0, x - b.maxX);
+  const dy = Math.max(b.minY - y, 0, y - b.maxY);
+  const radius = reach * toneReach(b.maxTone) + BRUSH_MARGIN;
+  if (!(dx * dx + dy * dy > radius * radius)) {
+    b.mayHaveActive = true;
+    return chunk.plants;
+  }
+  // Only called when the reference would visit every root. A certain miss
+  // must clear hysteresis for rapid reentry; landmark-only visits must not.
+  if (b.mayHaveActive) {
+    for (const p of chunk.plants) if (p.inBrush) p.inBrush = false;
+    b.mayHaveActive = false;
+  }
+  return chunk.landmarks;
+}
+
 export function forestPlan(t, ids, keepClear = []) {
   const width = ((t.width ?? t.size) - 1) * 20,
     height = ((t.height ?? t.size) - 1) * 20,
@@ -270,7 +312,7 @@ export async function thicket(game, ids, plants, signal, tier, rockMaps) {
   group.visible = false;
   shadowGroup.name='Endor forest shadow casters';shadowGroup.visible=false;shadowGroup.userData.casts=true;
   const safe = [...game.world.sites.map(s => ({ ...s, r: 44 })), ...game.world.points.map(s => ({ ...s, r: 31 }))];
-  const stats = {};
+  const stats = { undergrowthBuckets: undergrowthBucketsEnabled };
   let layout,
     version = -1,
     last = '',
@@ -358,6 +400,7 @@ export async function thicket(game, ids, plants, signal, tier, rockMaps) {
       // Beyond the detail neighbourhood only landmarks, not the dense fern carpet.
       for (const c of layout.chunks) {
         c.landmarks=c.plants.filter(p=>['redwood','hemlock','log','stone'].includes(p.kind));
+        if (undergrowthBucketsEnabled) prepareStandUndergrowth(c);
         c.bounds=new T.Box3();
         for(const p of c.landmarks)c.bounds.expandByPoint(trans.position.set(p.x,p.y,p.z));
         if(c.landmarks.length){c.bounds.expandByScalar(65);c.bounds.max.z+=240;}
@@ -426,14 +469,16 @@ export async function thicket(game, ids, plants, signal, tier, rockMaps) {
         az = focusZ - eye.z,
         ds = Math.max(1, ax * ax + ay * ay);
       for (const [c, dist2] of order)
-        for (const p of dist2 < (canopyReach+CHUNK)**2 ? c.plants : c.landmarks) {
+        for (const p of dist2 < (canopyReach+CHUNK)**2
+          ? (undergrowthBucketsEnabled ? standCandidates(c, v.x, v.y, brushReach) : c.plants)
+          : c.landmarks) {
           const d = (p.x - x) ** 2 + (p.y - y) ** 2,
             tree = p.kind === 'redwood',
             mid = p.kind === 'hemlock';
           if (!tree && !mid && p.kind!=='stone' && p.kind!=='log') {
             // Stagger the edge of the local fern carpet by permanent root seed.
             // A small reverse pan shouldn't toggle a whole ring of shrubs at once.
-            const limit = brushReach*(.88+.24*p.tone)+(p.inBrush ? 12 : 0);
+            const limit = brushReach * toneReach(p.tone) + (p.inBrush ? BRUSH_MARGIN : 0);
             p.inBrush = (p.x-v.x)**2+(p.y-v.y)**2 <= limit*limit;
             if (!p.inBrush) continue;
           }

@@ -1,0 +1,23 @@
+{
+  "name": "@empire-war/renderer-stack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated React Three Fiber / Three r182 WebGL2 renderer for the Universal preview. Game code keeps its vendored Three r169.",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/build.test.mjs",
+    "test:browser": "node test/browser.test.mjs"
+  },
+  "dependencies": {
+    "@react-three/fiber": "9.8.2",
+    "@takram/three-atmosphere": "0.19.1",
+    "postprocessing": "6.38.3",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "three": "0.182.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3"
+  }
+}

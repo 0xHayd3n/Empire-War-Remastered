@@ -22,6 +22,20 @@ ${wg ? 'fn airDepth(at: vec3f) -> f32' : 'float airDepth(vec3 at)'} {
  if (${p}fieldLook.x<=0.0){return 0.0;}
  ${f} eye=${p}cameraPosition.z-${p}fieldLook.y;
  ${f} endZ=at.z-${p}fieldLook.y;
+ if (${p}fieldAtmosphere>0.5) {
+  // Three-point Gaussian quadrature through a shallow layer and a broader air column.
+  // Start beyond the near clear zone. Terrain and objects at the same position agree.
+  ${f} ray=distance(${p}cameraPosition,at);
+  ${f} start=max(105.0,${p}fieldLook.w*0.45);
+  ${f} span=max(0.0,ray-start);
+  ${f} beginZ=mix(eye,endZ,min(1.0,start/max(1.0,ray)));
+  ${f} a=max(0.0,mix(beginZ,endZ,0.1127));
+  ${f} b=max(0.0,mix(beginZ,endZ,0.5));
+  ${f} c=max(0.0,mix(beginZ,endZ,0.8873));
+  ${f} layer=(5.0*(exp(-a/155.0)+exp(-c/155.0))+8.0*exp(-b/155.0))/18.0;
+  ${f} thickness=span*${p}fieldLook.x*(0.32+1.35*layer);
+  return 0.56*(1.0-exp(-thickness));
+ }
  ${f} column=1.0-(smoothstep(0.0,270.0,eye)+4.0*smoothstep(0.0,270.0,0.5*(eye+endZ))+smoothstep(0.0,270.0,endZ))/6.0;
  ${f} optical=max(0.0,distance(${p}cameraPosition,at)-max(110.0,${p}fieldLook.w))*${p}fieldLook.x*(0.2+0.8*column);
  return min(0.42,1.0-exp(-optical));

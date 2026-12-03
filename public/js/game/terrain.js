@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {dayWater} from '../daywater.js';
 import {orbitShader} from '../orbitcolor.js';
 import { groundFillShader, nearGroundShader, terrainSurfaceShader } from '../landlight.js';
+import { terrainRelief } from '../tacticalmaterial.js';
 import { airShader, footprintShader, lowland } from '../battlefield.js';
 import { wetSurface, wetLayerShader } from '../groundrain.js';
 import { waterShader } from '../fieldreceivers.js';
@@ -16,12 +17,7 @@ import { landscapeBlend, applyLandscapeBlend } from './endor-blend.js';
 import { endorFloor } from './endorfloor.js';
 import { endorLandscape } from './endor-landscape.js';
 import { reviewedLandscape } from './reviewed-landscape.js';
-import { yavinRecipe } from '../yavin-recipe.js';
-import { tatooineRecipe } from '../tatooine-recipe.js';
-import { hothRecipe } from '../hoth-recipe.js';
-import { geonosisRecipe } from '../geonosis-recipe.js';
-import { nabooRecipe } from '../naboo-recipe.js';
-import { utapauRecipe } from '../utapau-recipe.js';
+import { selectStockLandscape } from '../landscape-recipes.js';
 import { edition } from '../edition.js';
 import { lighting } from '../model.js';
 import { gfx } from '../gfx.js';
@@ -48,7 +44,7 @@ const VERT = `
     ${reliefCutVertex(false)}
   }`;
 
-const terrainFragment = mixed => `
+const terrainFragment = (mixed, survey = false) => `
   precision highp sampler2DArray;
   uniform sampler2DArray map, bump;
   uniform ${mixed?'sampler2DArray':'sampler2D'} soilColor, soilSurface;
@@ -63,6 +59,14 @@ const terrainFragment = mixed => `
   ${orbitShader('glsl')}
   ${groundFillShader(false)}
   uniform float forestSlot, fullTerrain, terrainContactMask;
+  ${survey ? `// Strategic exposures have no tactical receivers, weather, remaster passes or shadow casters.
+  #define fullTerrain 0.0
+  #define forestSlot 0.0
+  #define shadowOn 0.0
+  #define landGround vec4(0.0)
+  #define landProbeOn 0.0
+  #define receiverMap vec4(0.0)
+  #define groundWet 0.0` : ''}
   bool remasteredReceiver(){ return ${mixed?'true':'fullTerrain>.5'}; }
   float sunlit(vec3 wp,vec3 normal) {
     if (shadowOn < 0.5) return 1.0;
@@ -84,9 +88,11 @@ const terrainFragment = mixed => `
   ${woodFunctions(false)}
   ${scanSamplers(false,mixed)}
   ${landscapeBlend(false,mixed)}
-  uniform float textureCubic;
+  uniform float textureCubic, materialResponse;
   ${cubicShader('glsl', true)}
   uniform vec4 fieldLook;
+  uniform float fieldAtmosphere;
+  ${survey ? '#define fieldLook vec4(0.0)\n#define fieldAtmosphere 0.0' : ''}
   ${airShader(false)}
   ${footprintShader(false)}
   vec3 layer(float slot) {
@@ -103,6 +109,7 @@ const terrainFragment = mixed => `
       if (span < 1.0) t.rgb=mix(t.rgb,cubicRGB(at.xy,size,slot),1.0-smoothstep(0.55,1.0,span));
     }
     vec3 b = textureGrad(bump, at, gx, gy).xyz * 2.0 - 1.0;
+    ${mixed || survey ? '' : terrainRelief(false)}
     const vec3 Y = vec3(0.299, 0.587, 0.114);
     float mean = 0.0;
     if (terrainLayers > 0.0 || nearK > 0.0) mean = dot(textureLod(map,at,9.0).rgb,Y);
@@ -132,7 +139,7 @@ const terrainFragment = mixed => `
     n = normalize(vNormal); toEye = normalize(cameraPosition - vWorld);
     dPx = dFdx(vWorld); dPy = dFdy(vWorld);
     float dist = distance(cameraPosition,vWorld);
-    nearK = max(detail * (1.0 - smoothstep(25.0,260.0,dist)),terrainLayers * 0.85 * (1.0 - smoothstep(160.0,1200.0,dist)));
+    nearK = ${survey ? '0.0' : 'max(detail * (1.0 - smoothstep(25.0,260.0,dist)),terrainLayers * 0.85 * (1.0 - smoothstep(160.0,1200.0,dist)))'};
     soft = ambient + fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0);
     float vis=groundSun(vWorld,n); vec3 cl=texture(clouds,(vWorld.xy+cloudAt.xy)/cloudAt.z).rgb;
     direct=sunColor;
@@ -166,7 +173,7 @@ const terrainFragment = mixed => `
 #endif
     ${mixed?'c=orbitEncode(c);':'if(fullTerrain>.5)c=orbitEncode(c);'}
     if(landGround.w<0.5 && !remasteredReceiver()){if(receiverMap.z>0.0)c*=vis;else c*=cl*vis;}
-    ${scorchedSoil(false)}
+    ${survey ? '' : `${scorchedSoil(false)}
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       vec4 G = glowAt[i];
@@ -181,7 +188,7 @@ const terrainFragment = mixed => `
       float d = distance(vWorld.xy, O.xy) / O.z;
       if (d < 1.0) occ *= 1.0 - O.w * (1.0 - d) * (1.0 - d);
     }
-    c = c * occ + glow * (vec3(0.35) + c);
+    c = c * occ + glow * (vec3(0.35) + c);`}
     if(fullTerrain>.5){${woodMist(false,'c','vWorld')}${forestAir(false,false,'vWorld','c')}}
     if(fieldLook.x>0.0)c=mix(c,fogTint,airDepth(vWorld));
     float seen = texture(fog, vWorld.xy / side).r;
@@ -327,18 +334,77 @@ export function heightAt(t, x, y, renderedTriangles = false, surface = t.craterS
   // Only new solo battles install a gameplay surface. Resolve building pads
   // AFTER the soil so a hit below a raised platform never lowers its top.
   const offset = surface?.offsetAt(x,y) || 0;
-  const v = (renderedTriangles || offset !== 0 ? (fx >= fy ? a + fx*(b-a) + fy*(d-b) : a + fy*(c-a) + fx*(d-c))
-    : (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy) + offset,
-    L = t.padTop;
+  let v = (renderedTriangles || offset !== 0 ? (fx >= fy ? a + fx*(b-a) + fy*(d-b) : a + fy*(c-a) + fx*(d-c))
+    : (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy) + offset;
+  const L = t.padTop;
   if (L && x >= 0 && y >= 0) {
     const i = (x / L.cell) | 0,
       j = (y / L.cell) | 0;
     if (i < L.w && j < L.w) {
       const top = L.a[j * L.w + i];
-      if (top > v) return top;
+      if (top > v) v = top;
+    }
+  }
+  // Battlefront: rock faces that can be walked on (hills and ramps of rock), as ground
+  const K = t.rockTop;
+  if (K && x >= 0 && y >= 0) {
+    const i = (x / K.cell) | 0,
+      j = (y / K.cell) | 0;
+    if (i < K.w && j < K.w) {
+      const top = K.a[j * K.w + i];
+      if (top > v) v = top;
     }
   }
   return v;
+}
+
+// Return the first downward crossing of the ground over a projectile segment.
+// Terrain heights along a line are quadratic inside a bilinear grid cell;
+// inspect each crossed cell, including the interior minimum of clearance.
+export function terrainStrike(t, x0, y0, z0, x1, y1, z1, max = 1) {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+  if (!(dx || dy || dz) || !(max > 0)) return -1;
+  const clearance = f => z0 + dz * f - heightAt(t, x0 + dx * f, y0 + dy * f);
+  const root = (a, b) => {
+    for (let i = 0; i < 14; i++) {
+      const m = (a + b) * 0.5;
+      if (clearance(m) > 0) a = m;
+      else b = m;
+    }
+    return b;
+  };
+  const boundary = (p, d) => (d > 0 ? (Math.floor(p / CELL) + 1) * CELL - p : (Math.ceil(p / CELL) - 1) * CELL - p) / d;
+  const stepX = dx ? CELL / Math.abs(dx) : Infinity,
+    stepY = dy ? CELL / Math.abs(dy) : Infinity;
+  let tx = dx ? boundary(x0, dx) : Infinity, ty = dy ? boundary(y0, dy) : Infinity;
+  let a = 0, za = clearance(0);
+  while (a < max) {
+    const b = Math.min(tx, ty, max);
+    if (b > a) {
+      const m = (a + b) * 0.5, zm = clearance(m), zb = clearance(b);
+      if (za > 0) {
+        if (zm <= 0) return root(a, m);
+        // Probe an interior trough even if neither the ends nor the midpoint
+        // are below the surface. Recheck against the real height (pads/scars).
+        const curvature = 2 * (za - 2 * zm + zb);
+        if (curvature > 0) {
+          const u = (curvature + za - zb) / (2 * curvature);
+          if (u > 0 && u < 1) {
+            const q = a + (b - a) * u;
+            if (clearance(q) <= 0) return root(a, q);
+          }
+        }
+      }
+      // Do not hit the launching cell just because the muzzle was below its
+      // surface. Once the projectile clears the ground, it can strike again.
+      if (zm > 0 && zb <= 0) return root(m, b);
+      a = b;
+      za = zb;
+    }
+    if (tx <= b) tx += stepX;
+    if (ty <= b) ty += stepY;
+  }
+  return -1;
 }
 
 export function fogTexture(t) {
@@ -360,9 +426,13 @@ export function paintFog(t, eyes, remember = true, dt = 0, regrow = 6) {
     cell = CELL * 2;
   const light = (t.fogLight ||= new Float32Array(d.length));
   if (!eyes) {
+    // A temporary reveal only changes what the fog texture shows. Remembered
+    // exploration stays untouched so the next normal tick restores it.
     d.fill(255);
-    light.fill(1);
-    if (remember) seen.fill(1);
+    if (remember) {
+      light.fill(1);
+      seen.fill(1);
+    }
     tex.needsUpdate = true;
     return;
   }
@@ -382,6 +452,146 @@ export function paintFog(t, eyes, remember = true, dt = 0, regrow = 6) {
   }
   for (let i = 0; i < d.length; i++) d[i] = seen[i] ? 150 + Math.round(105 * light[i]) : 0;
   tex.needsUpdate = true;
+}
+
+// The ground round the map, so its edge is not a cliff into nothing (ours: the battlefield's edge was where the
+// scene ended). The map's heights and textures carry on mirrored across each edge, so the ground runs on without a
+// seam, on grid lines (in cells past the edge) `near` of them one cell apart, then each `grow` times further than
+// the last out to `reach`, and a last line at `horizon`. Heights are averaged over each line's spacing (no
+// sparkle far off) and level out to the map's mean height from `flat` of `reach` to `reach`.
+const APRON = { near: 6, grow: 1.28, reach: 700, horizon: 2000, flat: 0.55 };
+
+function apronLines() {
+  const out = [];
+  let d = 0,
+    s = 1;
+  for (let k = 0; d < APRON.reach; k++) {
+    d += Math.max(1, Math.round(s));
+    out.push(d);
+    if (k >= APRON.near) s *= APRON.grow;
+  }
+  out.push(APRON.horizon);
+  return out;
+}
+
+// The ring's grid (cached on the terrain): its lines on each axis (cells), and at each crossing the height,
+// shade and the map cell it mirrors.
+export function apronGrid(t) {
+  if (t.apron) return t.apron;
+  const n = t.size,
+    N = n - 1,
+    H = t.heights,
+    L = apronLines(),
+    axis = [...L.slice().reverse().map(d => -d), ...Array.from({ length: n }, (_, i) => i), ...L.map(d => N + d)],
+    m = axis.length,
+    P = 2 * N,
+    mir = i => {
+      i = ((Math.round(i) % P) + P) % P;
+      return i > N ? P - i : i;
+    },
+    gap = k => Math.max(k > 0 ? axis[k] - axis[k - 1] : 1, k < m - 1 ? axis[k + 1] - axis[k] : 1);
+  let mean = 0;
+  for (let i = 0; i < H.length; i++) mean += H[i];
+  mean /= H.length;
+  const h = new Float32Array(m * m),
+    shade = new Float32Array(m * m),
+    cell = new Int32Array(m * m);
+  for (let j = 0; j < m; j++)
+    for (let i = 0; i < m; i++) {
+      const x = axis[i],
+        y = axis[j],
+        out = Math.max(0, -x, x - N, -y, y - N),
+        k = j * m + i,
+        c = mir(y) * n + mir(x);
+      cell[k] = c;
+      shade[k] = t.shade ? Math.min(1, t.shade[c] / 254) : 1;
+      if (!out) {
+        h[k] = H[c];
+        continue;
+      }
+      // averaged over the spacing round it (a few samples a side)
+      const wx = gap(i),
+        wy = gap(j),
+        sx = Math.min(5, wx),
+        sy = Math.min(5, wy);
+      let sum = 0;
+      for (let b = 0; b < sy; b++)
+        for (let a = 0; a < sx; a++) {
+          const px = x + (sx > 1 ? (a / (sx - 1) - 0.5) * wx : 0),
+            py = y + (sy > 1 ? (b / (sy - 1) - 0.5) * wy : 0);
+          sum += H[mir(py) * n + mir(px)];
+        }
+      const z = sum / (sx * sy),
+        f = Math.min(1, Math.max(0, (out - APRON.flat * APRON.reach) / ((1 - APRON.flat) * APRON.reach))),
+        e = f * f * (3 - 2 * f);
+      h[k] = z + (mean - z) * e;
+    }
+  return (t.apron = { axis, m, N, h, shade, cell });
+}
+
+// The ring of ground as a mesh, drawn with the map's own ground material (so both renderers draw it alike).
+function buildApron(t, slot, material) {
+  const { axis, m, N, h, shade, cell } = apronGrid(t);
+  const normals = new Float32Array(m * m * 3);
+  for (let j = 0; j < m; j++)
+    for (let i = 0; i < m; i++) {
+      const i0 = Math.max(0, i - 1),
+        i1 = Math.min(m - 1, i + 1),
+        j0 = Math.max(0, j - 1),
+        j1 = Math.min(m - 1, j + 1),
+        nx = -(h[j * m + i1] - h[j * m + i0]) / ((axis[i1] - axis[i0]) * CELL),
+        ny = -(h[j1 * m + i] - h[j0 * m + i]) / ((axis[j1] - axis[j0]) * CELL),
+        len = Math.hypot(nx, ny, 1),
+        o = (j * m + i) * 3;
+      normals[o] = nx / len;
+      normals[o + 1] = ny / len;
+      normals[o + 2] = 1 / len;
+    }
+  const quads = [];
+  for (let j = 0; j < m - 1; j++)
+    for (let i = 0; i < m - 1; i++) if (!(axis[i] >= 0 && axis[i + 1] <= N && axis[j] >= 0 && axis[j + 1] <= N)) quads.push(j * m + i);
+  const tris = quads.length * 2,
+    pos = new Float32Array(tris * 9),
+    nor = new Float32Array(tris * 9),
+    lay = new Float32Array(tris * 12),
+    cor = new Float32Array(tris * 6),
+    sh = new Float32Array(tris * 3);
+  let v = 0;
+  for (const a of quads) {
+    const b = a + 1,
+      c = a + m,
+      d = c + 1,
+      L = quadLayers(t, slot, [cell[a], cell[b], cell[c], cell[d]]),
+      i0 = a % m,
+      j0 = (a / m) | 0;
+    for (const k of [a, b, d, a, d, c]) {
+      const i = k % m,
+        j = (k / m) | 0,
+        o = v * 3;
+      pos[o] = axis[i] * CELL;
+      pos[o + 1] = axis[j] * CELL;
+      pos[o + 2] = h[k];
+      nor[o] = normals[k * 3];
+      nor[o + 1] = normals[k * 3 + 1];
+      nor[o + 2] = normals[k * 3 + 2];
+      lay.set(L, v * 4);
+      cor[v * 2] = i - i0;
+      cor[v * 2 + 1] = j - j0;
+      sh[v] = shade[k];
+      v++;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('layers', new THREE.BufferAttribute(lay, 4));
+  geo.setAttribute('corner', new THREE.BufferAttribute(cor, 2));
+  geo.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  mesh.name = 'GroundApron';
+  return mesh;
 }
 
 function quadLayers(t, slot, quad) {
@@ -498,7 +708,7 @@ export async function buildTerrain(t, map, render, signal) {
   const mat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: VERT,
-    fragmentShader: terrainFragment(false),
+    fragmentShader: terrainFragment(false, render?.surveyExposure),
     uniforms: {
       map: { value: tex },
       bump: { value: bump },
@@ -514,6 +724,7 @@ export async function buildTerrain(t, map, render, signal) {
       side: { value: (n - 1) * CELL },
       detail: { value: 0 },
       textureCubic: lighting.textureCubic,
+      materialResponse: lighting.materialResponse,
       groundWet: { value: 0 },
       waterLine: { value: t.water?.mode ? t.water.level : -1e20 },
       terrainLayers: {
@@ -536,6 +747,7 @@ export async function buildTerrain(t, map, render, signal) {
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       fieldLook: lighting.fieldLook,
+      fieldAtmosphere: lighting.fieldAtmosphere,
       landGround: lighting.landGround, receiverMap:lighting.receiverMap,
       landProbeOn:lighting.landProbeOn, orbitPos:lighting.orbitPos, orbitNeg:lighting.orbitNeg, wideShadow:lighting.wideShadow,
       hullShadowMatrix: lighting.hullShadowMatrix,
@@ -548,6 +760,7 @@ export async function buildTerrain(t, map, render, signal) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   if (!render?.isMirror) enableTerrainCulling(mesh,t,triAt);
+  mesh.add(buildApron(t, slot, mat));
   const drift = C.drift || [0, 0, 0];
   mesh.userData.tick = dt => {
     if (updateForest) updateForest(gfx.endorForestFloor === true && !gfx.endorLandscape);
@@ -563,8 +776,7 @@ export async function buildTerrain(t, map, render, signal) {
   if (profile==='stock' && map?.file?.toUpperCase()==='_MP_LAND_ENDOR.TED' && signal)
     mesh.userData.landscape=endorLandscape(mesh,t,used,map,render,signal);
   else if(signal && profile==='stock'){
-    const key=map?.sourcePath?.toUpperCase().replaceAll('\\','/');
-    const recipe=[yavinRecipe,tatooineRecipe,hothRecipe,geonosisRecipe,nabooRecipe,utapauRecipe].find(r=>edition()===r.edition&&key===r.path);
+    const recipe=selectStockLandscape(profile,edition(),map?.sourcePath);
     if(recipe){t.paint.trackConstruction=true;mesh.userData.landscape=reviewedLandscape(mesh,t,used,map,render,signal,recipe,palette,()=>terrainFragment(true));}
   }
   return mesh;
@@ -609,6 +821,7 @@ const WATER_VERT = `
   void main() { vWorld = position; vDepth = depth; vMirror = mirror * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const HAZE = `
   uniform vec4 fieldLook;
+  uniform float fieldAtmosphere;
   ${airShader(false)}
   uniform vec3 fogTint; uniform vec2 fogRange;
   float haze(vec3 at) { return (1.0-airDepth(at))*(fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, at)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0); }`;
@@ -704,14 +917,21 @@ function mirrorOf(level) {
     clip = new THREE.Vector4(),
     q = new THREE.Vector4(),
     size = new THREE.Vector2();
+  // Half of the drawing buffer, so a resize is known before the cadence decides.
+  const halfSize = renderer => {
+    renderer.getDrawingBufferSize(size);
+    return { w: Math.max(4, size.x >> 1), h: Math.max(4, size.y >> 1) };
+  };
   return {
     target,
     matrix,
+    sized: renderer => {
+      const { w, h } = halfSize(renderer);
+      return target.width === w && target.height === h;
+    },
     render(renderer, camera, draw) {
       camAt.setFromMatrixPosition(camera.matrixWorld);
-      renderer.getDrawingBufferSize(size);
-      const w = Math.max(4, size.x >> 1),
-        h = Math.max(4, size.y >> 1);
+      const { w, h } = halfSize(renderer);
       if (target.width !== w || target.height !== h) target.setSize(w, h);
       view.subVectors(at, camAt).reflect(up).negate().add(at);
       turn.extractRotation(camera.matrixWorld);
@@ -776,7 +996,7 @@ export function buildWater(t) {
       new THREE.ShaderMaterial({
         vertexShader: WATER_VERT,
         fragmentShader,
-        uniforms: { time, fog, side: sideU, shore, fogTint, fogRange, fieldLook:lighting.fieldLook, ...uniforms },
+        uniforms: { time, fog, side: sideU, shore, fogTint, fogRange, fieldLook:lighting.fieldLook, fieldAtmosphere:lighting.fieldAtmosphere, ...uniforms },
         ...more
       })
     );
@@ -833,10 +1053,28 @@ export function buildWater(t) {
   }
   const frustum = new THREE.Frustum(),
     pv = new THREE.Matrix4();
-  // Usually the last visible region is still on screen. This is only a culling
-  // aid; both optical layers continue to share the original single sheet.
+  // Reviewed shore continuations share the existing optical passes and mirror.
+  // Parenting under the sheet also hides them during reflections and water-off.
+  let exterior = null;
+  if (w.mode === 1) group.userData.attachExterior = geometry => {
+    if (exterior) throw Error('Water already has a scenic continuation');
+    const extension = new THREE.Group();
+    extension.name = 'Exterior shallows';
+    extension.visible = false;
+    for (const original of group.children) {
+      const mesh = new THREE.Mesh(geometry, original.material);
+      mesh.renderOrder = original.renderOrder;
+      mesh.raycast = () => {};
+      extension.add(mesh);
+    }
+    group.add(extension);
+    exterior = { group: extension, bounds: geometry.boundingBox };
+    return { group: extension, detach: () => { extension.removeFromParent(); exterior = null; } };
+  };
+  // Usually the last visible region is still on screen.
   let lastRegion = 0;
   function inView() {
+    if (exterior?.group.visible && frustum.intersectsBox(exterior.bounds)) return true;
     if (!frustum.intersectsBox(geo.boundingBox)) return false;
     if (regions.length === 1 || frustum.intersectsBox(regions[lastRegion])) return true;
     for (let i = 0; i < regions.length; i++) {
@@ -855,7 +1093,9 @@ export function buildWater(t) {
       reusableBy = null;
       return;
     }
-    if (reusableBy === renderer) { reusableBy = null; return; }
+    // Half rate may only skip while the target still matches this device's frame;
+    // a stale, narrower reflection would clamp the newly exposed shoreline.
+    if (reusableBy === renderer && glass.sized(renderer)) { reusableBy = null; return; }
     reusableBy = null;
     group.visible = false;
     try {
@@ -869,16 +1109,24 @@ export function buildWater(t) {
 }
 
 const SKY_VERT = `
-  varying vec2 vUv;
-  void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  varying vec2 vUv; varying vec3 vDir;
+  void main() { vUv = uv; vDir = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// With the map's fog on, the sky goes to the fog's colour toward the horizon (below SKY_HAZE of up, all of it at
+// the horizon): the ground far off is all fog, and met the sky in a hard line (ours).
+const SKY_HAZE = 0.2;
 const SKY_FRAG = `
   uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec4 forestWeather;
-  varying vec2 vUv;
+  uniform vec3 fogTint; uniform vec2 fogRange;
+  varying vec2 vUv; varying vec3 vDir;
   void main() {
     vec3 base = texture2D(map, vUv).rgb;
     vec4 c = texture2D(clouds, vUv * cloudScale + vec2(time * cloudRate, 0.0));
     vec3 sky=base+c.rgb*c.a*.35;
-    gl_FragColor = vec4(${showerSky(false)},1.0);
+    // Authored sky, then the dome's shower response, then the fog thickness the
+    // drawn apron meets the sky with: far ground is all fog, not a hard horizon line.
+    sky=${showerSky(false)};
+    if (fogRange.y > 0.0) sky = mix(sky, fogTint, 1.0 - smoothstep(-0.02, ${SKY_HAZE}, normalize(vDir).z));
+    gl_FragColor = vec4(sky, 1.0);
   }`;
 
 export function skyMaterial(params) {
@@ -895,6 +1143,8 @@ export function skyMaterial(params) {
       clouds: { value: loadTexture(params.CloudTexture || params.BaseTexture || '') },
       cloudScale: { value: params.CloudScale ?? 1 },
       cloudRate: { value: params.CloudScrollRate ?? 0 },
+      fogTint: lighting.fogTint,
+      fogRange: lighting.fogRange,
       time
     }
   });

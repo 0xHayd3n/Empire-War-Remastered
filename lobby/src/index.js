@@ -23,6 +23,8 @@ const ROOM_PER_IP = 16;
 const JOIN_BURST = 20,
   JOIN_RATE = 0.1;
 const META_GAP = 3000;
+// how long a data centre reuses the game list before asking the registry again
+const LIST_CACHE_SECONDS = 5;
 // relayed messages a socket may send: a burst (a saved game in pieces) and a steady rate after it
 const RELAY_BURST = { host: 8000, join: 2000 };
 const RELAY_RATE = { host: 800, join: 200 };
@@ -65,7 +67,7 @@ const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const c = cors(req, env);
     if (req.method === 'OPTIONS')
@@ -81,9 +83,33 @@ export default {
       return new Response(reply.body,{status:reply.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store',...c.headers}});
     }
     if (url.pathname === '/lobbies' && req.method === 'GET') {
-      const reg = env.REGISTRY.get(env.REGISTRY.idFromName('main'));
-      const list = await (await reg.fetch('https://registry/list')).json();
-      return json(list, 200, c.headers);
+      // every player's browser polls the list: keep it a few seconds in this data centre's cache, so those polls
+      // share one registry call instead of each costing a Durable Object request
+      const key = new Request('https://lobby-cache.internal/lobbies');
+      const cache = globalThis.caches?.default;
+      let body =
+        cache &&
+        (await cache
+          .match(key)
+          .then(r => r?.text())
+          .catch(() => null));
+      if (!body) {
+        const reg = env.REGISTRY.get(env.REGISTRY.idFromName('main'));
+        body = await (await reg.fetch('https://registry/list')).text();
+        if (cache)
+          ctx.waitUntil(
+            cache
+              .put(
+                key,
+                new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${LIST_CACHE_SECONDS}` } })
+              )
+              .catch(() => {})
+          );
+      }
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...c.headers }
+      });
     }
     if (url.pathname === '/hall') {
       if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket expected' }, 426, c.headers);
@@ -301,7 +327,7 @@ export class Lobby {
     }
   }
   find(id) {
-    return this.sockets().find(s => s.a.id === id);
+    return Number.isSafeInteger(id) ? this.sockets().find(s => s.a.id === id && s.a.role !== 'watch') : null;
   }
   send(ws, msg) {
     try {
@@ -337,6 +363,15 @@ export class Lobby {
       server.close(code, why);
       return new Response(null, { status: 101, webSocket: client });
     };
+    const watch = url.searchParams.get('watch');
+    if (watch !== null) {
+      if (!host || !/^[a-f0-9]{32}$/.test(watch) || host.a.watch !== watch) return refuse(4004, 'invalid spectator invite');
+      if (present.filter(s => s.a.role === 'watch').length >= 8) return refuse(4010, 'spectator seats full');
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ role: 'watch', at: Date.now() });
+      this.send(server, { t: 'watch-ready', delay: 60 });
+      return new Response(null, { status: 101, webSocket: client });
+    }
     const resume = url.searchParams.get('resume'),
       token = url.searchParams.get('token');
     let id, role;
@@ -354,7 +389,7 @@ export class Lobby {
       if (role === 'host' && open) return refuse(4009, 'game already has a host');
       if (role === 'join' && (!open || !host)) return refuse(4004, 'no such game');
       if (role === 'join' && (await this.ctx.storage.get('locked'))) return refuse(4011, 'the game has already started');
-      if (present.length >= MAX_PEERS) return refuse(4010, 'game is full');
+      if (present.filter(s => s.a.role !== 'watch').length >= MAX_PEERS) return refuse(4010, 'game is full');
       if (ip && present.filter(s => s.a.ip === ip).length >= ROOM_PER_IP) return refuse(4010, 'too many connections from this address');
       if (role === 'join' && ip && !this.joinAllowed(ip)) return refuse(4010, 'too many tries from this address: wait a minute');
       if (role === 'join') {
@@ -371,7 +406,7 @@ export class Lobby {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ id, role, name, ip, at: Date.now() });
     this.send(server, { t: 'welcome', id, token: tok, resumed: resume !== null });
-    if (host && resume === null) this.send(host.ws, { t: 'join', id, name });
+    if (host && id !== 0) this.send(host.ws, resume === null ? { t: 'join', id, name } : { t: 'peer-back', id });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -385,6 +420,21 @@ export class Lobby {
     }
     const me = ws.deserializeAttachment() || {};
     if (msg.t === 'ping') return this.send(ws, { t: 'pong' });
+    // Spectator sockets have no player ID, token, join, broadcast or command route.
+    if (me.role === 'watch' || me.counted) return;
+    if (msg.t === 'watch-config' && me.role === 'host') {
+      if (msg.token !== null && !/^[a-f0-9]{32}$/.test(msg.token)) return;
+      me.watch = msg.token;
+      me.watchAfter = Date.now() + 60_000;
+      ws.serializeAttachment(me);
+      for (const s of this.sockets()) if (s.a.role === 'watch') s.ws.close(4003, 'invite replaced');
+      return this.send(ws, { t: 'watch-config', ok: !!me.watch });
+    }
+    if (msg.t === 'watch-frame' && me.role === 'host' && me.watch && Date.now() >= me.watchAfter && raw.length <= 9000) {
+      if (!spend(ws, RELAY_BURST.host, RELAY_RATE.host)) return;
+      for (const s of this.sockets()) if (s.a.role === 'watch') this.send(s.ws, { t: 'watch-frame', frame: msg.frame });
+      return;
+    }
     if (msg.t === 'bye') {
       me.bye = true;
       ws.serializeAttachment(me);
@@ -398,7 +448,7 @@ export class Lobby {
       if (!spend(ws, RELAY_BURST[me.role] || RELAY_BURST.join, RELAY_RATE[me.role] || RELAY_RATE.join)) return;
       if (msg.to === '*') {
         if (me.role !== 'host') return;
-        for (const s of this.sockets()) if (s.ws !== ws) this.send(s.ws, { t: 'from', from: me.id, d: msg.d });
+        for (const s of this.sockets()) if (s.ws !== ws && s.a.role !== 'watch') this.send(s.ws, { t: 'from', from: me.id, d: msg.d });
         return;
       }
       if (me.role !== 'host' && msg.to !== 0) return;
@@ -478,6 +528,8 @@ export class Lobby {
     away[me.id] = Date.now() + AWAY_GRACE;
     await this.ctx.storage.put('away', away);
     await this.ctx.storage.setAlarm(Math.min(...Object.values(away)));
+    const host = this.sockets().find(s => s.a.role === 'host');
+    if (host && me.id !== 0) this.send(host.ws, { t: 'peer-away', id: me.id });
   }
 
   async alarm() {

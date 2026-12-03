@@ -18,7 +18,7 @@ import PIL
 ROOT=Path(__file__).resolve().parents[2]; ART=ROOT/'public/art'; CACHE=Path(os.environ.get('COOK_CACHE') or (Path(tempfile.gettempdir())/'polyhaven-terrain-inputs')); CACHE.mkdir(exist_ok=True)
 RECEIPTS=CACHE/'cook-receipts'
 channels={'color':'diffuse','normal':'nor_gl','roughness':'rough','height':'displacement'}
-RECIPE='cook-polyhaven/2'  # bump with any pixel-recipe change below
+RECIPE='cook-polyhaven/2'  # bump when the default pixel recipe changes
 FLAGS=('-nologo','-y','-bc','u','-f','BC3_UNORM','-if','BOX','-m','0')
 DDS_SIZE=5592560  # 2048 BC3_UNORM, 12 mips
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -79,12 +79,36 @@ def tool_identity(exe):
          'pillow':PIL.__version__,'numpy':np.__version__,'python':sys.version.split()[0],'recipe':RECIPE,'cookerSHA256':sha(Path(__file__))}
 def tools(): texconv();return texconv.identity
 def texconv_cmd(f,stage): return [texconv()]+list(FLAGS)+['-o',str(stage),str(f)]
-def key(pack,name,asset,k,inputs,level):
+def key(pack,name,asset,k,inputs,level,tone=None):
  body={'pack':pack,'id':name,'asset':asset,'output':k,'tools':tools(),
        'transform':{'recipe':RECIPE,'levelTangent':(level is True) if k=='surface' else None,'alpha':('height' if k=='color' else 'roughness'),
                     'rgb':('color' if k=='color' else 'normal'),'ops':('rgba' if k=='color' else 'rgba+flipGreen')},
        'inputs':inputs}
+ if k=='color' and tone is not None:body['transform']['bc3AlbedoTone']=tone
  return hashlib.sha256(json.dumps(body,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def albedo_tone(spec):
+ if 'albedoTone' not in spec:return None
+ t=spec['albedoTone']
+ if (spec.get('reuse') or spec.get('role')!='rock' or not isinstance(t,dict) or set(t)!={'gain','lift'} or
+     type(t['gain']) is not int or not 80<=t['gain']<=120 or not isinstance(t['lift'],list) or
+     len(t['lift'])!=3 or any(type(x) is not int or not 0<=x<=30 for x in t['lift'])):
+  raise ValueError('Need a bounded albedo tone on an owned rock donor')
+ return t
+
+def tone_bc3_color(file,tone):
+ # BC3 color interpolates RGB565 endpoints. Change those only, after encoding,
+ # so the height block, color selectors and all mip boundaries remain exact.
+ b=bytearray(file.read_bytes())
+ if len(b)!=DDS_SIZE or b[84:88]!=b'DXT5':raise ValueError('Albedo tone needs native BC3 mips')
+ blocks=np.frombuffer(b,dtype='<u2',offset=128).reshape(-1,8)
+ endpoints=blocks[:,4:6].astype(np.int32); result=np.zeros_like(endpoints)
+ for shift,maximum,lift in zip((11,5,0),(31,63,31),tone['lift']):
+  c=(endpoints>>shift)&maximum
+  result|=np.clip((c*tone['gain']+maximum*lift+50)//100,0,maximum)<<shift
+ blocks[:,4:6]=result
+ file.write_bytes(b)
+
 def receipt(rec,pack,name,k): return rec/pack/(name+'-'+k+'.json')
 def known(p,tgt,kk):
  """Return the authenticated sha256 of an existing output, else None (treat as a miss)."""
@@ -135,7 +159,7 @@ def cook(review,rows,out,force=False,art=None,rec=None):
  with tempfile.TemporaryDirectory() as tmp:
   stage=Path(tmp)
   for d in review['families']:
-   a=token(d['asset']);name=token(d['id']);r=rows[a];pins=r['inputs']
+   a=token(d['asset']);name=token(d['id']);r=rows[a];pins=r['inputs'];tone=albedo_tone(d)
    if set(pins)!=set(channels) or any(not re.fullmatch('[0-9a-f]{64}',str(v.get('sha256',''))) for v in pins.values()):raise ValueError('Need four locked source hashes for '+a)
    maps={k:source(a,v) for k,v in pins.items()}  # validates each actual file against both hashes on hits too
    hashed={k:v['sha256'] for k,v in pins.items()}
@@ -149,14 +173,17 @@ def cook(review,rows,out,force=False,art=None,rec=None):
    m={'pack':review['pack'],'id':name,'asset':a,'role':d['role'],'tileMeters':d['tileMeters']};level=d.get('levelTangent');samples=None
    dense=d.get('liveBlades') is True
    if dense and a!='forrest_ground_01':raise ValueError('Blade coverage not reviewed for '+a)
+   if tone is not None:m['albedoTone']=tone
    for k in ['color','surface']:
     inputs={'rgb':hashed['color' if k=='color' else 'normal'],'alpha':hashed['height' if k=='color' else 'roughness']}
     if dense:inputs['liveBladeMask']=hashed['color']
-    kk=key(review['pack'],name,a,k,inputs,level);rp=receipt(rec,review['pack'],name,k);tgt=out/(name+'-'+k+'.dds')
+    kk=key(review['pack'],name,a,k,inputs,level,tone);rp=receipt(rec,review['pack'],name,k);tgt=out/(name+'-'+k+'.dds')
     h=None if force else known(rp,tgt,kk)
     if h is not None:m[k+'Hash']=h;print('cook: keep %s (%s)'%(name+'-'+k,'forced' if force else 'unchanged'),file=sys.stderr);continue
     if dense and samples is None:samples=sward_samples(maps['color'])
-    f=render(maps,name,k,level,stage,samples) if dense else render(maps,name,k,level,stage);h=sha(f);m[k+'Hash']=h;staged.append((f,tgt,rp,h,kk,name+'-'+k));print('cook: make %s'%(name+'-'+k),file=sys.stderr)
+    f=render(maps,name,k,level,stage,samples) if dense else render(maps,name,k,level,stage)
+    if k=='color' and tone is not None:tone_bc3_color(f,tone)
+    h=sha(f);m[k+'Hash']=h;staged.append((f,tgt,rp,h,kk,name+'-'+k));print('cook: make %s'%(name+'-'+k),file=sys.stderr)
    mats.append(m)
   # Nothing below runs unless every family above validated.
   for f,tgt,rp,h,kk,label in staged:

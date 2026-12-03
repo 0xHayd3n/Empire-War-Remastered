@@ -1,0 +1,361 @@
+/* Orbital briefing: type and portraits on the scene. Only the heading rules
+   tether this information to the planet; functional controls keep focus cues. */
+.surface-command {
+  --sc-plate: #101113d4;
+  --sc-rule: #babab471;
+  --sc-outline: url('art/surface-briefing-frame.svg') 9 12 7 54 fill / 9px 12px 7px 54px;
+  --sc-edge: clamp(12px, 2.15vw, 44px);
+}
+body.surface-command-on .sc-owner {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: clamp(8px, 1.6vh, 20px);
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  max-width: min(48vw, 640px);
+  text-align: center;
+  line-height: 1.12;
+  pointer-events: none;
+  text-shadow: 0 1px 6px #060c14;
+}
+.surface-command[data-camera='ground'] .sc-owner::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -14px -26px -10px;
+  background: radial-gradient(62% 128% at 50% 38%, #050b12bd, #050b1200 76%);
+}
+.sc-script-name {font:400 clamp(9px, .79vw, 13px)/1 'Aurebesh AF Canon', sans-serif;letter-spacing:.13em;color:#cbcbc8;max-width:100%;overflow:hidden;white-space:nowrap;}
+.sc-owner .sc-title {
+  margin: 0;
+  font: 650 clamp(26px, min(3.45vw, 5.2vh), 64px) / .99 var(--ui-font, system-ui);
+  text-transform:uppercase;
+  letter-spacing: -.018em;
+  color: #fafaf8;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.sc-owner-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42em;
+  max-width: 100%;
+  color: #e6edf1;
+}
+body.surface-command-on .sc-owner-name {
+  font-weight: 350;
+  font-size: clamp(13px, 1.15vw, 21px);
+  letter-spacing:.055em;
+  text-transform:uppercase;
+  padding: 1px 2px;
+  border-bottom:0;
+  overflow-wrap: anywhere;
+}
+/* Three solid registration ticks, not a cold gradient shader during the zoom. */
+.sc-owner::after {content:'';box-sizing:content-box;width:4px;height:3px;margin:3px 20px 0 0;border-left:3px solid #b3b3b0;border-right:4px solid #b3b3b0;box-shadow:11px 0 #b3b3b0,20px 0 #b3b3b0;}
+.sc-owner-emblem {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.sc-owner-crest {
+  width: 1.15em;
+  height: 1.15em;
+  background: var(--sc-crest-art, none) center / contain no-repeat;
+}
+.sc-owner[data-known='false'] {
+  opacity: 0.88;
+}
+
+.sc-orbit-leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+  color: #cecec9;
+}
+.sc-orbit-leaders path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.53;
+}
+.sc-orbit-leaders circle {
+  fill: currentColor;
+  stroke: #292b2c;
+  stroke-width: 1;
+}
+.sc-invasion .sc-orbit-leaders [data-source='fleet-1'] {
+  color: #ff9180;
+}
+/* Overview connectors inherit the same flight opacity as their headings. */
+.surface-command[data-camera='ground'] .sc-orbit-leaders {
+  visibility: hidden;
+}
+
+body.surface-command-on .surface-command .sc-fleet,
+.sc-brief[data-page='planet'] :is(.sd-summary, .sd-section) {
+  box-sizing: border-box;
+  background:none;
+  border:0;
+  box-shadow:none;
+  color:#efefeb;
+}
+/* The terrain display still needs its contrast plate against a bright map. */
+.surface-command[data-camera='ground'] .sc-brief[data-page='planet'] :is(.sd-summary,.sd-section) {
+  border:1px solid var(--sc-rule);
+  border-image:var(--sc-outline);
+}
+.surface-command[data-camera='overview'] :is(.sc-fleet-heading,.sc-cards,.sc-head,.sd-fields,.sd-heading,.sd-para,.sd-note,.sc-stats) {
+  text-shadow:0 1px 3px #030509, 0 0 8px #030509b8;
+}
+.surface-command[data-camera='overview'] .sd-well:not([data-shot='photo']):has(.sd-globe:not([hidden])) {
+  clip-path: circle(closest-side);
+}
+body.surface-command-on .surface-command .sc-fleet {
+  transform: none;
+  min-width: 0;
+  padding: 10px 13px 9px;
+  pointer-events: auto;
+}
+body.surface-command-on .surface-command .sc-fleet:is([data-target='true'], [data-current='true']) {
+  box-shadow:inset 3px 0 #d6b878;
+}
+.sc-fleet:is([data-target='true'], [data-current='true']) .sc-fleet-heading {
+  color: #ffe2a7;
+}
+.surface-command .sc-fleets .sc-fleet-heading {
+  margin: 0 0 3px;
+  padding: 1px 0;
+  text-align: left;
+  font:550 clamp(15px,1.35vw,22px)/1.2 var(--ui-font);
+  text-transform:uppercase;
+  letter-spacing:.045em;
+  color:#f5f5f2;
+}
+.surface-command .sc-fleets .sc-fleet-heading:disabled {opacity:1;}
+.sc-fleets .sc-empty {font-weight:350;color:#c6c6c2;}
+.surface-command .sc-fleets .sc-card {
+  grid-template-rows: minmax(0, 1fr);
+  /* Prefer four across on a full rail; wrap rather than squash a portrait. */
+  flex-basis: clamp(40px, calc((100% - 9px) / 4), 59px);
+  max-width: 100%;
+}
+.surface-command .sc-fleets .sc-card img {height:100%;min-height:0;}
+.sc-fleets .sc-card:has(.surface-portrait) > :is(img:not(.surface-portrait),.sc-missing-icon) {visibility:hidden;}
+.sc-fleets .sc-card > img.surface-portrait {position:absolute;inset:0;width:100%;object-fit:contain;pointer-events:none;}
+.sc-fleets .sc-card > b {z-index:1;}
+.sc-fleets .sc-card .sc-missing-icon {align-self:center;grid-row:1;font:500 17px/1 system-ui;color:#c2c9cc;}
+.sc-fleets .sc-cards {
+  padding: 0;
+  min-height: 0;
+}
+.sc-fleets .sc-card:not([aria-pressed='true']) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.sc-fleets .sc-card:is(:hover, :focus-visible):enabled {
+  border-bottom-color: #efe1bd;
+}
+.sc-fleets .sc-empty {
+  margin: 0;
+}
+
+/* One natural-height stack. The column scrolls when the mounted prose is
+   long; its individual reports have no text clamp or miniature scrollbars. */
+body.surface-command-on .surface-command .sc-brief[data-page='planet'] {
+  display: block;
+  padding: 2px;
+  height: auto;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: #797977 transparent;
+}
+.sc-brief[data-page='planet'] :is(.sc-planet-face, .surface-dossier, .sd-sections) {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.sc-brief[data-page='planet'] :is(.sd-summary, .sd-section) {
+  padding: 11px 15px 10px;
+  min-width: 0;
+}
+.sc-brief .sd-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(60px, 32%);
+  align-items: start;
+  gap: 6px 9px;
+}
+.sc-brief .sd-summary .sc-head {
+  grid-area: auto;
+  grid-column: 1/-1;
+}
+.sc-brief[data-page='planet'] :is(.sc-head h1, .sd-heading) {
+  font: 550 clamp(15px,1.3vw,22px)/1.18 var(--ui-font, system-ui);
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:#f8f8f5;
+  margin: 0 0 4px;
+}
+.sc-brief .sd-summary .sd-well {
+  grid-column: 2;
+  grid-row: 2;
+  border: 0;
+  border-radius: 3px;
+  height: auto;
+  aspect-ratio: 1.2;
+  width: 100%;
+}
+.sc-brief .sd-summary .sd-well[data-shot='photo'] {
+  grid-column: 1/-1;
+  grid-row: auto;
+  aspect-ratio: 16/9;
+  max-height: 16vh;
+}
+.sc-brief .sd-fields {
+  grid-column: 1;
+  margin: 0;
+}
+.sc-brief .sd-summary:has(.sd-well[data-shot='photo']) .sd-fields {
+  grid-column: 1/-1;
+}
+.sc-brief .sd-row {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.sc-brief .sd-label,
+.sc-brief .sd-value {
+  display: inline;
+}
+.sc-brief .sd-label::after {
+  content: ': ';
+}
+.sc-brief .sd-note,
+.sc-brief .sc-stats {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.sc-brief .sc-stats:empty {
+  display: none;
+}
+.sc-brief .sd-para,.sc-brief .sd-fields {font:350 clamp(13px,.98vw,16px)/1.37 var(--ui-font);color:#d6d6d2;}
+.sc-brief .sd-label,.sc-brief .sc-stats {color:#b9b9b6;}
+.sc-brief .sd-value{color:#ecece9;font-weight:400;}
+.surface-command .sc-roster h2 {font-weight:450;text-transform:uppercase;letter-spacing:.055em;}
+.sc-brief .sd-para:last-child {
+  margin-bottom: 0;
+}
+.sc-brief .sd-section[data-field='buildings'] .sd-para {
+  margin: 0;
+  padding: 3px 0;
+}
+.sc-brief .sd-section[data-field='buildings'] .sd-para + .sd-para {
+  border-top: 1px solid #91afbd2b;
+}
+/* Construction temporarily occupies the report column and needs its own
+   backing now that there is no permanent wing under it. */
+body.surface-command-on .surface-command .sc-brief:not([data-page='planet']) {
+  background: var(--sc-plate);
+  border: 1px solid var(--sc-rule);
+  border-radius:3px;
+}
+.surface-command .sc-catalog-title,.surface-command .sc-confirm {text-transform:uppercase;letter-spacing:.04em;}
+@media (min-width: 850px), (min-width: 620px) and (min-aspect-ratio: 13/10) {
+  body.surface-command-on .surface-command .sc-fleets {
+    grid-area: auto;
+    left: var(--sc-edge);
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    width: min(262px, calc(50% - var(--sc-limb, 36vh) - var(--sc-edge) - 25px));
+    grid-template-rows: repeat(3, auto);
+    gap: clamp(20px, 7.8vh, 70px);
+  }
+  body.surface-command-on .surface-command .sc-brief[data-page='planet'] {
+    right: var(--sc-edge);
+    left: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    width: min(330px, calc(50% - var(--sc-limb, 36vh) - var(--sc-edge) - 20px));
+    max-height: calc(100svh - 72px);
+  }
+}
+@media (max-width: 619px), (max-width: 849px) and (aspect-ratio < 13/10) {
+  body.surface-command-on .sc-owner {
+    top: 5px;
+    gap: 2px;
+    max-width: min(44vw, calc(100vw - 2 * (clamp(98px, 31vw, 205px) + 16px)));
+  }
+  .sc-owner .sc-title {
+    font-size: clamp(13px, 4.4vw, 20px);
+  }
+  body.surface-command-on .sc-owner-name {
+    font-size: clamp(12px, 3.6vw, 16px);
+    letter-spacing:.025em;
+  }
+  .sc-script-name {font-size:8px;}
+  .sc-owner::after {width:23px;height:2px;margin-top:1px;}
+  .sc-owner-crest {
+    width: 1em;
+    height: 1em;
+  }
+  .surface-command .sc-fleets {
+    grid-area: auto;
+    gap: 6px;
+    pointer-events: none;
+  }
+  body.surface-command-on .surface-command .sc-fleet {
+    padding: 7px 7px 5px;
+  }
+  .surface-command .sc-fleets .sc-card { flex-basis: clamp(32px, calc((100% - 6px) / 3), 37px); }
+  .surface-command .sc-fleets .sc-fleet-heading {
+    margin-bottom:1px;font-size:13px;
+  }
+  body.surface-command-on .surface-command .sc-brief[data-page='planet'] {
+    max-height: min(25svh, 225px);
+    width: min(78vw, 340px);
+  }
+  .sc-brief[data-page='planet'] :is(.sd-summary, .sd-section) {
+    padding: 9px 11px 7px;
+  }
+  .sc-orbit-leaders path {
+    opacity: 0.34;
+  }
+}
+/* Placement uses one fleet rail, not three windows on a second backdrop.
+   Orbit keeps its linked reports; all states use the same mounted buttons. */
+body.surface-command-on .surface-command[data-camera='ground'] .sc-fleets {
+  background:var(--sc-plate); border-inline-start:1px solid var(--sc-rule);
+  gap:0; padding:3px 0; box-sizing:border-box;
+}
+body.surface-command-on .surface-command[data-camera='ground'] .sc-fleets > .sc-fleet {
+  background:none; border:0; border-radius:0; box-shadow:none;
+}
+body.surface-command-on .surface-command[data-camera='ground'] .sc-fleet + .sc-fleet { border-top:1px solid var(--sc-rule); }
+body.surface-command-on .surface-command[data-camera='ground'] .sc-fleet:is([data-current='true'],[data-target='true']) {box-shadow:inset 2px 0 #dec391;}
+@media (min-width:850px), (min-width:620px) and (min-aspect-ratio:13/10) {
+  body.surface-command-on .surface-command[data-camera='ground'] .sc-fleet {padding:14px 12px;}
+}
+@media (forced-colors: active) {
+  body.surface-command-on .surface-command .sc-fleet,.sc-brief[data-page='planet'] :is(.sd-summary,.sd-section) {border-image:none;background:Canvas;border:1px solid CanvasText;color:CanvasText;}
+  .sc-orbit-leaders {
+    color: CanvasText;
+  }
+  .sc-owner-crest {
+    background: CanvasText;
+    mask: var(--sc-crest-art, none) center / contain no-repeat;
+  }
+}

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import { VehicleWrecks, loadWreckPhysics } from '../public/js/game/vehicle-wrecks.js';
 import { SpaceWrecks } from '../public/js/game/space-wrecks.js';
+import { Renderer } from '../public/js/game/render.js';
+import { AnimState } from '../public/js/ala.js';
+import { releaseTime } from '../public/js/game/wreck-skin.js';
 import { cutCap } from '../public/js/game/fracture-caps.js';
 import { HullCuts } from '../public/js/game/hull-cut-cache.js';
 const R = await loadWreckPhysics();
@@ -239,3 +242,151 @@ for (const mode of ['land', 'space'])
     }
     assert.equal(scene.children.length, 0);
   });
+
+// A render frame can span the point where the authored DIE clip hides the hull
+// (real playback here runs up to 2x and a slow frame reaches 0.13s). The wreck
+// capture has to see that hull, so the handoff frame advances in two parts and
+// the coarse frame must match the fine one: same sections, same clip end, one
+// handoff. A spin path or a failed capture keeps its previous single-step path.
+const DEATH_CLIP = {
+  frames: 61,
+  fps: 30,
+  duration: 2,
+  tracks: [{ index: 0, name: 'Hull', offset: [0, 0, 0], vis: Uint8Array.of(255, 255, 255, 255, 255, 255, 255, 7) }]
+};
+function deathClone() {
+  const holder = new T.Group(),
+    root = new T.Group(),
+    hull = new T.Group(),
+    geo = new T.BoxGeometry(36, 8, 5),
+    mat = new T.MeshBasicMaterial();
+  hull.name = 'Hull';
+  hull.add(new T.Mesh(geo, mat));
+  root.add(hull);
+  holder.add(root);
+  const inst = { root, bones: [hull], boneByName: new Map(), skins: [], syncFromBones: () => root.updateWorldMatrix(true, true) },
+    state = new AnimState(inst, DEATH_CLIP, { time: 1.88 });
+  state.step(0);
+  return {
+    geo,
+    mat,
+    state,
+    hull,
+    clone: {
+      holder,
+      inst,
+      state,
+      proxies: [],
+      age: 1.88,
+      limit: 3,
+      path: null,
+      flight: { x: 0, y: 0, z: 0 },
+      releaseAt: releaseTime(state),
+      radius: 24
+    }
+  };
+}
+function cloneFrame(dts, { fill = 0, patch = {}, setup = () => {} } = {}) {
+  const scene = new T.Scene(),
+    wrecks = new SpaceWrecks(R, scene),
+    f = deathClone(),
+    clone = Object.assign(f.clone, patch),
+    spare = [];
+  scene.add(clone.holder);
+  if (fill) {
+    const src = new T.Group(),
+      g = new T.BoxGeometry(),
+      m = new T.MeshBasicMaterial();
+    src.add(new T.Mesh(g, m));
+    spare.push(g, m);
+    for (let guard = 0; wrecks.pieces.length < fill && guard < fill * 4; guard++) wrecks.spawn(src, { x: 0, y: 0, z: 0 }, 10);
+    assert.equal(wrecks.pieces.length, fill);
+  }
+  const ctx = { spaceWrecks: wrecks, clones: [clone], scene, spinStep: Renderer.prototype.spinStep };
+  setup(f);
+  for (const dt of dts) Renderer.prototype.updateClones.call(ctx, dt);
+  return {
+    scene,
+    wrecks,
+    clone,
+    ctx,
+    state: clone.state,
+    hull: f.hull,
+    dispose() {
+      wrecks.dispose();
+      f.geo.dispose();
+      f.mat.dispose();
+      for (const r of spare) r.dispose();
+    }
+  };
+}
+
+test('space: a frame crossing the release point hands the visible hull to debris instead of hiding it', () => {
+  const fine = cloneFrame(Array(13).fill(0.01)),
+    coarse = cloneFrame([0.13]);
+  try {
+    assert.equal(fine.clone.releaseAt, 1.9, 'authored hide key pins the release point');
+    for (const [label, run] of [
+      ['fine', fine],
+      ['coarse', coarse]
+    ]) {
+      assert.equal(run.wrecks.pieces.length, 3, label + ': three hull sections captured');
+      assert.equal(run.clone.detached, true, label + ': one-time handoff marked');
+      assert.equal(run.clone.holder.visible, false, label + ': debris replaced the clone art');
+      assert.equal(run.ctx.clones.length, 1, label + ': clone keeps its own clock');
+      assert.equal(run.hull.visible, false, label + ': terminal keys still hide the authored hull');
+    }
+    assert(Math.abs(coarse.clone.age - 2.01) < 1e-9, 'full clone age preserved across the split frame');
+    assert(Math.abs(coarse.state.time - fine.state.time) < 1e-9, 'coarse frame ends where fine frames end');
+    assert(coarse.state.done && coarse.state.time > 1.999, 'clip advanced to its clamped end');
+    const before = coarse.wrecks.pieces.length;
+    Renderer.prototype.updateClones.call(coarse.ctx, 0.016);
+    assert.equal(coarse.wrecks.pieces.length, before, 'the handoff happens once');
+    assert(Math.abs(coarse.clone.age - (2.01 + 0.016)) < 1e-9);
+  } finally {
+    fine.dispose();
+    coarse.dispose();
+  }
+});
+
+test('space: the handoff frame still stops a proxy hidden by the terminal animation key', () => {
+  let stops = 0;
+  const run = cloneFrame([0.13], {
+    setup: ({ clone, hull }) => clone.proxies.push({ bone: hull, on: true, sys: { stop: () => stops++ } })
+  });
+  try {
+    assert.equal(run.wrecks.pieces.length, 3);
+    assert.equal(stops, 1, 'proxy visibility uses the end-of-frame pose, not the captured pose');
+  } finally {
+    run.dispose();
+  }
+});
+
+test('space: a crossing frame without section capacity keeps the authored clone as before', () => {
+  const run = cloneFrame([0.13], { fill: 64 });
+  try {
+    assert.equal(run.wrecks.pieces.length, 64, 'pool stays saturated');
+    assert.equal(run.clone.detached, true);
+    assert.equal(run.clone.holder.visible, true, 'failed capture leaves the clone in charge');
+    assert.equal(run.state.time, 1.9999, 'same full animation advance as a single step');
+  } finally {
+    run.dispose();
+  }
+});
+
+test('space: a spin path and a stateless clone keep their single-step frame', () => {
+  const path = { p: [0, 0, 0, 10, 0, 0, 20, 0, 0, 30, 0, 0], speed: 100, done: 0, length: 300, heading: 0, pitch: 0, roll: 0, rate: 1 },
+    spin = cloneFrame([0.05], { patch: { path } }),
+    flat = cloneFrame([0.13], { patch: { state: null, releaseAt: 1 } });
+  try {
+    assert.equal(spin.wrecks.pieces.length, 0, 'the scripted spin owns the art');
+    assert.equal(spin.state.time, 1.93, 'path clone animates the whole frame at once');
+    assert.equal(spin.clone.detached, undefined);
+    assert.equal(flat.wrecks.pieces.length, 3, 'stateless clone still releases its hull');
+    assert.equal(flat.clone.holder.visible, false);
+    assert.equal(flat.clone.detached, true);
+  } finally {
+    spin.dispose();
+    flat.dispose();
+  }
+});

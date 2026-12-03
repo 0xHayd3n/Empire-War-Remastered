@@ -1,5 +1,5 @@
 // Reviewed Thrawn start: compare the chooser request with the same native Options order.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -18,7 +18,7 @@ const { chromium } = require('playwright-core'),
       });
       host.once('exit', () => no(Error('Port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (const fromSetup of [true, false]) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       page.setDefaultTimeout(100000);

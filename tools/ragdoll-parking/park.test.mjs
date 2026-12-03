@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene, Vector3 } from 'three';
-import { VehicleWrecks } from '../../public/js/game/vehicle-wrecks.js';
+import { VehicleWrecks, VEHICLE_WRECK_LIMITS } from '../../public/js/game/vehicle-wrecks.js';
 import { loadWreckPhysics } from '../../public/js/game/rapier-runtime.js';
 import { BONE_POSITIONS, FLOOR, buildUnit, belowGround, drawnVertices, flat, liftNeeded, ridge } from './fixture.mjs';
 
@@ -213,5 +213,41 @@ test('rigid kit hanging below the skin is fitted, not left in the ground', async
   const after = drawnVertices(d.root).filter(r => r.mesh === 'kit');
   const teeth = Math.min(...after.map(p => p.z - flat(p.x, p.y)));
   assert.ok(Math.abs(teeth - FLOOR) < 1e-4, `parked kit clearance ${teeth.toFixed(4)} should be ${FLOOR}`);
+  layer.dispose();
+});
+
+test('a casualty that never sleeps still bakes its final pose at the deadline', async () => {
+  const { layer } = await setup(flat);
+  const unit = buildUnit();
+  const { d } = spawn(layer, unit);
+  // Contact jitter between limbs and the ground can keep every body awake while
+  // the skin is already lying still. The five-second deadline, not the sleep flag,
+  // has to end the solver work and keep the exact drawn pose.
+  for (const s of d.nodes) s.body.isSleeping = () => false;
+  const deadline = Math.ceil(VEHICLE_WRECK_LIMITS.BAKE_AGE * 60);
+  let frames = 0;
+  while (!layer.settled.length && frames < deadline + 240) {
+    layer.step(1 / 60);
+    frames++;
+  }
+  assert.equal(layer.settled.length, 1, 'the deadline must park the awake casualty');
+  assert.ok(frames <= deadline + 2, `parked at ${frames} frames, deadline ${deadline}`);
+  assert.ok(frames > deadline - 120, 'the casualty must not be baked while it is still falling');
+  assert.equal(d.parked, true);
+  assert.ok(freed(layer), 'bodies, joints and the ground patch must be released');
+
+  // The baked pose is the exact floor fit the player keeps for the whole session.
+  const after = drawnVertices(d.root);
+  assert.ok(belowGround(after, flat) <= 0, `baked skin is ${belowGround(after, flat).toFixed(3)} below ground`);
+  assert.ok(liftNeeded(after, flat).worst <= 1e-4);
+  assert.equal(d.root.visible, true);
+  const frozen = after.map(p => [p.x, p.y, p.z]);
+  for (let i = 0; i < 120; i++) layer.step(1 / 60);
+  assert.deepEqual(
+    drawnVertices(d.root).map(p => [p.x, p.y, p.z]),
+    frozen,
+    'a casualty baked at the deadline must not be re-synced'
+  );
+  assert.ok(freed(layer));
   layer.dispose();
 });

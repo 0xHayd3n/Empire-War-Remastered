@@ -29,6 +29,11 @@ const BATCH_DELAY = 20;
 const BATCH_MAX = 8;
 const RETRY = 2;
 const LATE_MS = 3000;
+const mobileTeam = o => o.isMobile && !o.isStructure && !o.isPad && !o.isStation ? o.player?.team?.id : undefined;
+// A player can replace an order with a point closer than the moving-goal
+// replan threshold. Request identity, not target drift, decides that case.
+const replacedMove = (world, u, order) =>
+  world.battlePhysicsRule >= 2 && order !== u.order && (u.order?.kind === 'move' || u.order?.kind === 'attackmove');
 const newRouteThread = () => {
   if (typeof Worker !== 'undefined' && !globalThis.SWR_PAGE_ROUTES)
     return new Worker(new URL('./pathworker.js', import.meta.url), { type: 'module' });
@@ -216,13 +221,15 @@ export class Pathfinder extends PathCore {
     return {
       kind: 'world',
       time: t,
+      battlePhysicsRule: w.battlePhysicsRule,
       min: { x: w.min.x, y: w.min.y },
       max: { x: w.max.x, y: w.max.y },
       scell: SCELL,
       fields: w.fields.map(f => ({ x: f.x, y: f.y, r: f.r, asteroid: !!f.asteroid, ion: !!f.ion })),
-      still: this.still.map(e => ({ id: e.o.id, x: e.x, y: e.y, dx: e.dx, dy: e.dy, ext: e.ext, layer: e.layer, structure: e.structure })),
+      still: this.still.map(e => ({ id: e.o.id, x: e.x, y: e.y, dx: e.dx, dy: e.dy, ext: e.ext, layer: e.layer, structure: e.structure, mobileTeam: mobileTeam(e.o) })),
       tracks: this.tracking().map(r => ({
         id: r.o.id,
+        mobileTeam: mobileTeam(r.o),
         ext: r.ext,
         layer: r.layer,
         ts: r.ts,
@@ -241,7 +248,7 @@ export class Pathfinder extends PathCore {
   ask(u, goal, face) {
     const t = this.world.time,
       a = this.asked.get(u.id);
-    if (a && a.gx === goal.x && a.gy === goal.y && a.face === face && (t - a.at < 2 || this.fixed)) return;
+    if (a && !replacedMove(this.world, u, a.order) && a.gx === goal.x && a.gy === goal.y && a.face === face && (t - a.at < 2 || this.fixed)) return;
     if (this.fixed && this.batch.length >= BATCH_MAX) return;
     if (!this.fixed) this.sendWorld();
     const rid = ++this.rid;
@@ -254,6 +261,7 @@ export class Pathfinder extends PathCore {
       face,
       ship: {
         id: u.id,
+        mobileTeam: mobileTeam(u),
         x: u.x,
         y: u.y,
         heading: u.heading,
@@ -275,7 +283,7 @@ export class Pathfinder extends PathCore {
     if (!a || a.rid !== m.rid) return;
     this.asked.delete(m.id);
     const u = a.u;
-    if (u.dead) return;
+    if (u.dead || replacedMove(this.world, u, a.order)) return;
     const t = this.world.time;
     if (m.deferred) {
       if (u.route) u.route.check = u.route.again = t;
@@ -447,6 +455,7 @@ export class Pathfinder extends PathCore {
   next(u, goal, park = false, face = undefined, chaseDistance = 0) {
     const t = this.world.time;
     let r = u.route;
+    if (r && replacedMove(this.world, u, r.order)) r = u.route = null;
     if (park && (t >= (u.slotCheck || 0) || t < (u.slotCheck || 0) - 2 || u.slotX !== goal.x || u.slotY !== goal.y)) {
       u.slotCheck = t + 1 + (u.id % 7) * 0.05;
       u.slotX = goal.x;

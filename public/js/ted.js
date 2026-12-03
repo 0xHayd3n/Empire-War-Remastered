@@ -1,5 +1,6 @@
 import { ChunkReader, fetchBinary, fetchHead, findFiles, pageOverlay } from './vfs.js';
 import { expansion } from './edition.js';
+import { mapPaths } from './mapreference.js';
 import { db } from './gamedata.js';
 import { loadTextureCanvas, decodeTGA } from './dds.js';
 
@@ -72,13 +73,22 @@ export function parseMapHeader(buffer) {
 }
 const mapHeaders = new Map();
 const mapDirs = new Map();
-const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || 'Data/Art/Maps/') + name;
+// Campaign zoom may be the first map access; it cannot rely on the skirmish browser warming mapDirs.
+async function readMapFile(name, read, wanted) {
+  for (const path of mapPaths(name, mapDirs.get(String(name).toUpperCase()))) {
+    if (wanted && !wanted()) return null;
+    const bytes = await read(path);
+    if (bytes) return { bytes, path };
+  }
+  return null;
+}
+const mapHead = async (name, n) => (await readMapFile(name, path => fetchHead(path, n)))?.bytes;
 export function loadMapHeader(name) {
   const key = name.toUpperCase();
   if (!mapHeaders.has(key))
     mapHeaders.set(
       key,
-      fetchHead(mapPath(name), 4096)
+      mapHead(name, 4096)
         .then(b => (b ? parseMapHeader(b) : null))
         .catch(() => null)
     );
@@ -151,7 +161,7 @@ export function loadMapPlayers(name) {
   if (!mapPlayerCounts.has(key))
     mapPlayerCounts.set(
       key,
-      fetchHead(mapPath(name), 4096)
+      mapHead(name, 4096)
         .then(b => (b ? parseMapPlayers(b) : null))
         .catch(() => null)
     );
@@ -160,7 +170,7 @@ export function loadMapPlayers(name) {
 
 export async function loadMapPicture(name) {
   const at = async (off, end) => {
-    const b = await fetchHead(mapPath(name), end);
+    const b = await mapHead(name, end);
     return b && b.byteLength >= end ? b : null;
   };
   for (let off = 0, i = 0; i < 8; i++) {
@@ -202,7 +212,7 @@ export function loadMapLayoutHeader(name) {
   if (!markerHeaders.has(key))
     markerHeaders.set(
       key,
-      fetchBinary(mapPath(name)).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
+      readMapFile(name, fetchBinary).then(file => (file ? parseMapLayoutHeader(file.bytes) : { markers: [], extent: 0 }))
     );
   return markerHeaders.get(key);
 }
@@ -266,10 +276,10 @@ function parseEnvironment(r, c) {
   return env;
 }
 
-// the passability flag the land game reads as impassable (TERRAIN.IMPASSABLE)
+// The passability flag the land game reads as impassable (TERRAIN.IMPASSABLE).
 const OUTSIDE_MAP = 256;
 
-export function parseTED(buffer) {
+export function parseTED(buffer, { survey = false } = {}) {
   const r = new ChunkReader(buffer);
   const map = {
     textId: '',
@@ -308,9 +318,10 @@ export function parseTED(buffer) {
       } else if (c.type === 0x101 && c.container && depth === 1) {
         map.terrain = parseTerrain(r, c);
       } else if (c.type === 0x10a && !c.container && depth === 1) {
-        passability = c;
+        if (!survey) passability = c;
       } else if (c.type === 0x10b && c.container && depth === 1) {
-        map.zones = parseZones(r, c);
+        // The strategic hologram draws terrain and authored sites, not pathfinding cells or links.
+        if (!survey) map.zones = parseZones(r, c);
       } else if (c.type === 0x44c && c.container) {
         const o = parseObject(r, c);
         if (o) map.objects.push(o);
@@ -552,21 +563,37 @@ export function startEnvironment(map, setup = {}) {
 // Hash the bytes that were parsed, not a later read of the same filename. Only a
 // briefing with a candidate photo needs this digest; map loading never awaits it.
 const sourceBuffers = new WeakMap();
+// A surface discards its parsed terrain once composed. Keep only the source
+// attestation, not the whole scene, while that planet can still open its card.
+export function mapPhotoReference(map) {
+  const ref = {sourcePath:map.sourcePath, terrain:!!map.terrain};
+  const source = sourceBuffers.get(map);
+  if (source) sourceBuffers.set(ref,source);
+  return ref;
+}
 export async function mapSourceDigest(map) {
-  const bytes = sourceBuffers.get(map);
-  if (!bytes || !globalThis.crypto?.subtle) return null;
-  const hash = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+  const src = sourceBuffers.get(map);
+  if (!src || !globalThis.crypto?.subtle) return null;
+  if (!src.hash) {
+    src.hash = crypto.subtle.digest('SHA-256',src.bytes).then(hash => Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join(''));
+    src.bytes=null;
+  }
+  return src.hash;
 }
 
 export async function loadMap(name, opts = {}) {
   if (dynamicOf(name)) return dynamic.load(name, opts);
-  const buf = await fetchBinary(mapPath(name));
-  if (!buf) throw new Error('map not found: ' + name);
-  const map = parseTED(buf);
+  const file = await readMapFile(name, fetchBinary, opts.wanted);
+  // Start I/O during the flight; the strategic miniature needn't parse heights and
+  // instantiate scenery on the camera's render thread before the user reaches orbit.
+  if (file && opts.beforeDecode) await opts.beforeDecode();
+  // The VFS read may be shared. Cancel this caller's decode, not the shared bytes.
+  if (opts.wanted && !opts.wanted()) return null;
+  if (!file) throw new Error('map not found: ' + name);
+  const map = parseTED(file.bytes, opts);
   map.file = name;
-  map.sourcePath = mapPath(name);
-  sourceBuffers.set(map, buf);
+  map.sourcePath = file.path;
+  sourceBuffers.set(map, {bytes:file.bytes});
   return map;
 }
 

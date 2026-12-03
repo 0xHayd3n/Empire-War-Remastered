@@ -36,6 +36,7 @@ import { aidebug as D, who, group, nameOf } from '../aidebug.js';
 import { flashSpawned, tutorialFx } from './tutorialrewards.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
+import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 
 const SIDE_LIVE = new Set([
   'Find_Player',
@@ -169,6 +170,8 @@ export class GalacticStoryHost extends StoryPlots {
     this.disposed = false;
     this.suspended = false;
     this.time = 0;
+    // seconds the Lua clock runs ahead of the story clock after a pause trial (GalacticGame.runScriptPauseBypass)
+    this.scriptLead = 0;
     this.serviceTime = 0;
     this.lastLogicTick = -1;
     this.resetDepth = 0;
@@ -572,9 +575,9 @@ export class GalacticStoryHost extends StoryPlots {
     vm.global('GetCurrentTime', {
       __wrap: true,
       __name: 'GetCurrentTime',
-      __call: () => Math.fround(Math.fround(Math.floor(this.time * 30 + 1e-6)) * Math.fround(1 / 30)),
-      Frame: () => Math.fround(Math.fround(Math.floor(this.time * 30 + 1e-6)) * Math.fround(1 / 30)),
-      Galactic_Time: () => Math.fround(Math.fround(Math.floor(this.time * 30 + 1e-6)) * Math.fround(1 / 30))
+      __call: () => Math.fround(Math.fround(Math.floor(this.luaTime() * 30 + 1e-6)) * Math.fround(1 / 30)),
+      Frame: () => Math.fround(Math.fround(Math.floor(this.luaTime() * 30 + 1e-6)) * Math.fround(1 / 30)),
+      Galactic_Time: () => Math.fround(Math.fround(Math.floor(this.luaTime() * 30 + 1e-6)) * Math.fround(1 / 30))
     });
     vm.global('GlobalValue', {
       __wrap: true,
@@ -1214,7 +1217,7 @@ export class GalacticStoryHost extends StoryPlots {
     for (const fleet of this.game.galaxy.fleets)
       for (const record of fleet.units) {
         if (record.dead) continue;
-        const wrapper = this.object(record, this.game.galaxy.planets[fleet.planet], fleet.owner);
+        const wrapper = this.object(record, this.game.galaxy.planets[fleet.planet], shipOwner(record, fleet));
         if (wrapper) out.push(wrapper.__object);
       }
     return (this.objectCache = out);
@@ -1353,6 +1356,13 @@ export class GalacticStoryHost extends StoryPlots {
       Is_Valid: () => !object.dead && !record.dead,
       Get_Type: () => this.type(object.type),
       Get_Owner: () => this.ownerPlayer(object.owner),
+      // changes owner where it is (galacticowner.js); a ship stays in its fleet
+      Change_Owner: player => {
+        if (!player?.__faction || object.dead || record.dead || !object.planet) return;
+        changeGalacticOwner(this.game, record, player.__faction);
+        object.owner = player.__faction;
+        this.objectCache = null;
+      },
       Get_Planet_Location: () => this.planet(object.planet),
       Get_Game_Scoring_Type: () => this.type(record.carries || object.type),
       Get_Final_Blow_Player: () => this.player(object.finalBlowOwner || this.neutralOwner()),
@@ -1490,7 +1500,7 @@ export class GalacticStoryHost extends StoryPlots {
     const g = this.game.galaxy,
       at = f.leg ? null : g.planets[f.planet];
     const wrap = this.fleet(
-      f.units.filter(u => !u.dead).map(u => this.object(u, at || undefined, f.owner)),
+      f.units.filter(u => !u.dead).map(u => this.object(u, at || undefined, shipOwner(u, f))),
       f
     );
     return wrap;
@@ -2041,18 +2051,6 @@ export class GalacticStoryHost extends StoryPlots {
         }
         break;
       }
-      case 'REMOVE_STORY_GOAL': {
-        const index = this.storyGoals.findIndex(g => g.tag === p[0]);
-        if (index >= 0) this.storyGoals.splice(index, 1);
-        this.game.storyDialog?.refreshSummary();
-        break;
-      }
-      case 'STORY_GOAL_COMPLETED': {
-        const goal = this.storyGoals.find(g => g.tag === p[0]);
-        if (goal) goal.completed = true;
-        this.game.storyDialog?.refreshSummary();
-        break;
-      }
       case 'SET_TECH_LEVEL': {
         const player = game.galaxy.players.find(player => key(player.faction) === key(p[0]));
         if (player) {
@@ -2441,9 +2439,20 @@ export class GalacticStoryHost extends StoryPlots {
     }
   }
 
+  // The Lua clock (GetCurrentTime, and so Sleep) is the story clock plus a lead a pause trial gave it; XML timers read
+  // the story clock alone. The lead is paid back as the galaxy runs again: the Lua clock holds until the story catches up.
+  luaTime() {
+    return this.time + (this.scriptLead || 0);
+  }
+  advanceScriptClock(dt) {
+    this.scriptLead = (this.scriptLead || 0) + Math.max(0, +dt || 0);
+  }
+
   update(dt = 0, force = false, serviceDt = dt) {
     if (this.disposed || this.running) return;
-    this.time += Math.max(0, +dt || 0);
+    const step = Math.max(0, +dt || 0);
+    if (this.scriptLead) this.scriptLead = Math.max(0, this.scriptLead - step);
+    this.time += step;
     this.serviceTime = (this.serviceTime ?? 0) + Math.max(0, +serviceDt || 0);
     const tick = Math.floor(this.serviceTime * 30 + 1e-6),
       service = force || tick !== this.lastLogicTick;
@@ -2542,7 +2551,7 @@ export class GalacticStoryHost extends StoryPlots {
         for (const record of list || []) visit(record, p, record.owner || p.owner);
     for (const fleet of g.fleets || []) {
       const planet = fleet.leg ? null : g.planets[fleet.planet];
-      for (const record of fleet.units) visit(record, planet, fleet.owner);
+      for (const record of fleet.units) visit(record, planet, shipOwner(record, fleet));
     }
     for (const entry of members) out.push(entry);
     return out;

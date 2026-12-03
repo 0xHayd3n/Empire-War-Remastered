@@ -1,6 +1,6 @@
 // Hold real ticket issue/consume on a disposable host. Verify the same opaque
 // host-owned plate covers both requests, navigation/boot, and actual galaxy start.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -19,7 +19,7 @@ const { chromium } = require('playwright-core'),
       });
       server.once('exit', () => no(Error('Disposable test host unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (const kind of ['conquest', 'cross-profile conquest', 'native story']) {
       const cross = kind === 'cross-profile conquest', story = kind === 'native story';
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });

@@ -1,13 +1,13 @@
 // Exercise the two actual launcher links in separate, clean browser contexts. Capture the
 // displayed frame (after grading, AA and downsampling), not a terrain-only buffer. OS TEMP only.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
 const out = path.join(os.tmpdir(), 'universal-endor-ultra'+(process.env.LOOK_BACKEND==='webgl'?'-gl':''));
 const views=[['clearing',1482.37,3407.28,163,.5,-1.48],['south',4220,1920,72,.2,-Math.PI/2],['ground',1472.37,3406.28,50,.24,-1.48],['command',1474.37,3389.28,495,.9,-1.48],['trail',1900,4500,72,.2,-Math.PI/2]];
 (async()=>{
   fs.mkdirSync(out,{recursive:true});
   const gl=process.env.LOOK_BACKEND==='webgl';
-  const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     for(const mode of ['original','ultra']){
       const page=await browser.newPage({viewport:{width:1600,height:900},deviceScaleFactor:1});

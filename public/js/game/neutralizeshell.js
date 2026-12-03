@@ -86,7 +86,7 @@ export class NeutralizeShell {
       if (!row) continue;
       const price = Math.trunc(row.cost + 0.5),
         ok = credits >= price;
-      ui.icon(name, row.type.str('Icon_Name') || 'i_button_temporary.tga', ...(ok ? [1, 1, 1, 1] : [128 / 255, 128 / 255, 128 / 255, 1]));
+      ui.setIcon(name, row.type.str('Icon_Name') || 'i_button_temporary.tga', ok ? [] : [128 / 255, 128 / 255, 128 / 255, 1], row.type);
       ui.enable(name, ok);
       this.handlers.set(name, () => {
         const pick = this.rows?.[k];

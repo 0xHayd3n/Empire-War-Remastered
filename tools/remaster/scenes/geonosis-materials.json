@@ -1,0 +1,18 @@
+{
+  "job":"03c5994c8a8ae367ceabbc3fab0af4b6c29df55f35e8d464a85b1c3a3b14a434",
+  "map":"_MP_LAND_GEONOSIS.TED",
+  "stamp":"e12cbf8236a089b6c6bec84621ef14e8988a807f7dccff4d0f44b7f6b4c5c328",
+  "legend":{
+    "alluvial-grit":{"neighbors":"Crust, talus and shallow mineral traces.","forbid":"Tower faces and construction footprints.","near":"Fine grain at infantry scale.","mid":"Continuous along a dry wash.","broad":"Sediment connects the flats."},
+    "scoured-crust":{"neighbors":"Wash fines and weathered gravel.","forbid":"Do not extend across sharp faces.","near":"Crust rather than manufactured joints.","mid":"Patchy dry breaks on shoulders.","broad":"Hard ground distinct from the wash."},
+    "fan-gravel":{"neighbors":"Ledge toe, crust and fine wash.","forbid":"No large blanket on bare steep faces.","near":"Spare coarse grains below the face.","mid":"Debris grades toward finer sediment.","broad":"Subordinate apron below the scarp."},
+    "mineral-skin":{"neighbors":"Fine deposits beside dry channels.","forbid":"Avoid bright sheets on summits and flats.","near":"Thin dry crust, not white pebbles.","mid":"Locally traces the hollow.","broad":"Sparse mineral interruptions."},
+    "scarp-stone":{"neighbors":"Coarse foot debris and wind-scoured crust.","forbid":"Avoid painting broad flat travel corridors.","near":"Inspect grain on tilted ground, not the spire prop.","mid":"Exposed benches above finer toe debris.","broad":"Break the silhouette into distinct rock masses."},
+    "concrete":{"neighbors":"Natural fallback at an active build pad.","forbid":"No paving on barren flats or benches.","near":"Aligned grain on real made ground.","mid":"An intentionally bounded footprint.","broad":"An isolated construction mark."}
+  },
+  "regions":[
+    {"view":"scarp","role":"natural-edge","cause":"Rock at the scarp foot gives way to coarse lag and fines; preserve the visible transition beneath the authored orange sky.","scale":"Use the side pan on the tilted ground behind the spire; the spire mesh is not a ground channel sample.","area":[{"slots":[25,1,6],"share":[0.05,0.26]},{"slots":[5,13,2,28],"share":[0.70,0.95]}],"edge":{"slots":[[25,1,6],[5,13,2,28]],"transect":[[1440,3760],[1480,3760]],"maxMixed":40,"points":[[0.59,0.35],[0.74,0.44]],"basis":"Exposed hill flank behind the spire and bare fines beyond its toe; avoid the prop and shadow.","minContrast":0.045,"keepStock":0.8}},
+    {"view":"eastern-wash","role":"open-control","cause":"Dry weathered crust and alluvium should remain readable without vegetation or paving.","scale":"At command height the wash should be quieter than the exposed scarp.","area":[{"slots":[5,13],"share":[0.55,0.90]},{"slots":[25,1,6],"share":[0,0.12]}]},
+    {"view":"squad","role":"open-control","cause":"The deployed squad supplies scale on otherwise open dry ground.","scale":"Compare boots against sediment grain, not the apparent grain in the distant spires."}
+  ]
+}

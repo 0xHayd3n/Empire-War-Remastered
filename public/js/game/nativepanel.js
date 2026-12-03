@@ -1,10 +1,12 @@
+import { markAtlasImage } from './portraitbadge.js';
+import {panelArt} from './panelart.js';
 import { db } from '../gamedata.js';
 import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconAdditiveUrl, iconCanvasRect, iconUrl } from '../icons.js';
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText, componentTextAlign } from './componenttext.js';
-import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh } from './hud.js';
+import { loadHudAssets, uiMeshes, uiBoneTransforms } from './hud.js';
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 const css = url => (url ? `url("${url}")` : 'none');
 
@@ -154,6 +156,7 @@ export class NativePanel {
     this.prefix = db.faction(game.me)?.str('Alternate_Icon_Prefix') || '';
     this.root = document.createElement('div');
     this.root.className = 'native-panel ' + className;
+    this.layoutArt=panelArt(this,className);
     this.root.hidden = true;
     this.root.setAttribute('aria-label', label);
     document.body.appendChild(this.root);
@@ -201,6 +204,7 @@ export class NativePanel {
   }
 
   paintShell(only = null) {
+    this.layoutArt.begin(()=>this.paintShell(only));
     const b = this.bounds,
       k = Math.min(3, Math.max(1, Math.ceil(this.scale * devicePixelRatio)), Math.sqrt(12e6 / (b.w * b.h)));
     const cv = this.plate;
@@ -209,7 +213,7 @@ export class NativePanel {
     const ctx = cv.getContext('2d');
     for (const [name, mesh] of this.shell) {
       const img = this.images?.get(name);
-      if (!mesh.hidden && mesh.texture && img && (!only || only(name))) drawMesh(ctx, img, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
+      if (!mesh.hidden && mesh.texture && img && (!only || only(name))) this.layoutArt.draw(ctx,name,img,mesh,k);
     }
   }
 
@@ -331,6 +335,7 @@ export class NativePanel {
     const icon = record ? overviewIcon(type, this.prefix, big) : '',
       r = iconCanvasRect(icon),
       scale = packed && r?.w >= 52 ? 0.5 : 1;
+    markAtlasImage(slot.img, type, icon);
     const key = icon + '|' + scale;
     if (slot.icon !== key) {
       slot.icon = key;

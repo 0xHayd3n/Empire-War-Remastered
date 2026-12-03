@@ -140,12 +140,39 @@ export function layoutSelectionPanels(units, heldBy, skipColumns, scrollColumns 
   return { items, columns, totalColumns, scrollColumns: scroll };
 }
 
+// Battle line's space roster is a presentation of the selection, not an
+// ability-state panel. The authored panels still supply native hotkey groups.
+export function layoutSpaceStackCards(units, heldBy, skipColumns, scrollColumns = 0) {
+  const byType = new Map(), cards = [];
+  for (const unit of units) {
+    if (unit.dead) continue;
+    const held = heldBy.get(unit);
+    const entry = { unit, held, direct: true };
+    if (held) {
+      cards.push(entry);
+      continue;
+    }
+    if (!byType.has(unit.type)) byType.set(unit.type, new Map());
+    const owners = byType.get(unit.type);
+    const previous = owners.get(unit.player);
+    if (!previous) {
+      owners.set(unit.player, entry);
+      cards.push(entry);
+    } else (previous.group ||= [previous.unit]).push(unit);
+  }
+  const totalColumns = Math.ceil(cards.length / 2), visibleColumns = COLUMNS - skipColumns;
+  const scroll = Math.max(0, Math.min(totalColumns - visibleColumns, scrollColumns));
+  const items = new Array(COLUMNS * 2).fill(null);
+  cards.slice(scroll * 2, (scroll + visibleColumns) * 2).forEach((entry, i) => (items[skipColumns * 2 + i] = entry));
+  return { items, totalColumns, scrollColumns: scroll };
+}
+
 // What a click on a unit slot selects, narrowing step by step: while the bar shows more than one panel, the
 // whole panel of the clicked unit (every unit sharing its primary ability); once one panel is left, every unit of
 // the clicked type (and owner); once one type is left, the clicked slot alone (a unit, or the stack behind a count).
 export function slotClickSelection(entry) {
   const slotUnits = entry.group || [entry.unit];
-  if (!entry.panel || !entry.selection) return slotUnits;
+  if (entry.direct || !entry.panel || !entry.selection) return slotUnits;
   if (entry.panel.length < entry.selection.length) return entry.panel;
   const sameType = entry.panel.filter(unit => unit.type === entry.unit.type && unit.player === entry.unit.player);
   if (sameType.length < entry.panel.length) return sameType;

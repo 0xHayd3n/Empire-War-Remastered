@@ -1,10 +1,9 @@
 // SWR_GAME=<your install> node server.mjs, then NODE_PATH=<...> node tools/test-army-painter-browser.cjs.
-// Disposable Chrome profile; reads real mounted models but never writes game art to the repository.
+// Disposable Brave profile; reads real mounted models but never writes game art to the repository.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const b = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   try {

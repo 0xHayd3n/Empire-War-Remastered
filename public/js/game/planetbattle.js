@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { isMarkerRole } from './markerrole.js';
 
 // Only the planet board can request adaptation of an authored campaign TED.
 // Validate the reference again when restoring a solo save, against this mount.
@@ -19,7 +20,7 @@ export function groundForces(faction) {
 
 export function battleAnchor(map, i) {
   const name = i ? 'DEFENDING FORCES POSITION' : 'ATTACKER ENTRY POSITION';
-  const at = map.objects.find(o => o.type.name.toUpperCase().replaceAll('_', ' ') === name);
+  const at = map.objects.find(o => isMarkerRole(o.type, name));
   if (at) return at.pos;
   const lo = map.playMin || map.min,
     hi = map.playMax || map.max;

@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads';
 import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { openGame } from './megfs.mjs';
+import { linkGlobes } from './planet-quality.mjs';
 import { rosterColor, rgbBytes } from '../public/js/game/commandgroups.js';
 import { linkCommandHeraldry } from './command-heraldry.mjs';
 import { linkCommandExhibits } from './command-exhibits.mjs';
@@ -12,7 +13,9 @@ import { languageId } from '../public/js/language.js';
 import { thrawnRevision } from './universal-loader-table.mjs';
 import { fallCustomRevision } from './universal-fall-layouts.mjs';
 import { appearances, appearanceEligible, validPaint } from '../public/js/game/appearancechoices.js';
+import { campaignCaps, validCap, campaignCapOptions } from '../public/js/game/campaigncaps.js';
 import { canonEligible, fractalEligible, envoyStart, equalFootingStart } from '../public/js/game/universaleligibility.js';
+import { frontierEligible } from '../public/js/game/frontiermission.js';
 import { validValue, validLoss, rescueCampaign } from '../public/js/game/universalrules.js';
 const digest = s => createHash('sha256').update(s).digest('hex');
 function stockStamp(game, fieldsOnly = false) {
@@ -43,7 +46,7 @@ function build(args) {
   return new Promise((ok, no) => {
     const w = new Worker(
       new URL(
-        args.solo ? './universal-solo-worker.mjs' : args.upgrade ? './universal-atlas-upgrade.mjs' : './universal-atlas-worker.mjs',
+        args.planetQuality ? './planet-quality-worker.mjs' : args.solo ? './universal-solo-worker.mjs' : args.upgrade ? './universal-atlas-upgrade.mjs' : './universal-atlas-worker.mjs',
         import.meta.url
       ),
       {
@@ -64,6 +67,11 @@ export function launchPlan(atlas, q) {
     v = r?.variants.find(v => v.id === q.target);
   if (!v || !['easy', 'medium', 'hard'].includes(q.difficulty)) throw Error('Invalid campaign selection.');
   const options = {};
+  if (Object.hasOwn(q, 'frontier')) {
+    if (q.frontier !== true || !frontierEligible(p, r, v) || [q.envoy, q.expedition, q.heroRescue, q.convoy, q.recovery, q.relief].some(Boolean))
+      throw Error('Hold the Frontier is available only as the stock Rebel Equal Footing objective.');
+    options.frontier = true;
+  }
   for (const k of ['treasury', 'politics'])
     if (q[k] != null) {
       if (!validValue(k, q[k]) || !atlas.profiles.some(p => p.donor?.values[k] === q[k])) throw Error('Unknown rule value.');
@@ -103,6 +111,11 @@ export function launchPlan(atlas, q) {
       throw Error('Hero rescue unavailable.');
     options.heroRescue = true;
   }
+  if (Object.hasOwn(q, 'relief')) {
+    if (q.relief !== true || [q.frontier, q.recovery, q.convoy, q.envoy, q.heroRescue, q.expedition].some(Boolean) || !equalFootingStart(p, r, v))
+      throw Error('Relief Line unavailable.');
+    options.relief = true;
+  }
   if (Object.hasOwn(q, 'recovery')) {
     if (q.recovery !== true || q.convoy || q.envoy || q.heroRescue || q.expedition || !equalFootingStart(p, r, v))
       throw Error('Derelict recovery unavailable.');
@@ -113,7 +126,7 @@ export function launchPlan(atlas, q) {
       throw Error('Freight charter unavailable.');
     options.convoy = true;
   }
-  for (const key of ['mercenaries', 'fighterSupport'])
+  for (const key of ['mercenaries', 'fighterSupport', 'supplyLanes', 'orbitalRecon', 'rebuild', 'raids', 'veteranCrews', 'fightingRetreat', 'blockades', 'frontTruce'])
     if (Object.hasOwn(q, key)) {
       if (q[key] !== true || !equalFootingStart(p, r, v)) throw Error('Station services unavailable.');
       options[key] = true;
@@ -163,6 +176,10 @@ export function launchPlan(atlas, q) {
     universalPath: 1,
     universalOptions: options
   };
+  for (const spec of campaignCaps)
+    if (Object.hasOwn(q, spec.key) && !validCap(spec, q[spec.key])) throw Error('Invalid campaign battle limit.');
+  const caps = campaignCapOptions(q);
+  if (Object.keys(caps).length) setup.options = caps;
   if (q.opening !== undefined) {
     if (!r.customOpening || !['learner', 'static', 'progressive'].includes(q.opening) || q.progressive !== undefined)
       throw Error('Custom opening unavailable.');
@@ -220,9 +237,10 @@ export function atlasStore({ home, library, eras }) {
     const rev = id === 'stock' ? 'stock' : JSON.parse(fs.readFileSync(path.join(home, 'profiles', id + '.json'))).revision;
     // Only the two reviewed selector revisions gained maps. Warm profiles can
     // add rules and campaign eligibility without re-baking planetary art.
+    // -2 renames rows whose authored CAMPAIGN_HEADER text this pack never shipped.
     const schema =
       id === '1125571106' && rev === thrawnRevision
-        ? 'thrawn-custom-opening-1:'
+        ? 'thrawn-custom-opening-2:'
         : id === '1976399102' && rev === fallCustomRevision
           ? 'fall-custom-layouts-1:'
           : 'planet-portraits-2:';
@@ -250,6 +268,16 @@ export function atlasStore({ home, library, eras }) {
     }
     return p;
   }
+  async function globeSurvey(p) {
+    const files = [...new Set(p.planets.filter(w => !w[7] && w[5]).map(w => w[5].toUpperCase()))].sort();
+    const filename = path.join(directory, 'planet-survey-1-' + digest(JSON.stringify([p.id, p.revision, stamp, files])) + '.gz');
+    try { return JSON.parse(gunzipSync(fs.readFileSync(filename))); } catch {}
+    const data = await build({ planetQuality: true, game: library.game, home, id: p.id, revision: p.revision, folder: library.items.get(p.id)?.folder, files });
+    const tmp = filename + '.' + randomUUID() + '.tmp';
+    try { fs.writeFileSync(tmp, gzipSync(JSON.stringify(data))); fs.renameSync(tmp, filename); }
+    finally { fs.rmSync(tmp, { force: true }); }
+    return data;
+  }
   function get(lang) {
     lang = languageId(lang);
     if (lang === null) throw Error('Unsupported language.');
@@ -276,7 +304,13 @@ export function atlasStore({ home, library, eras }) {
         // An empty playable set can still describe the supported mods for discovery.
         for (const p of profiles) for (const s of p.sheets) allowedSheets.add(s);
         const atlas = { profiles, eras: eras(), unavailable, language: lang };
-        return { atlas, bytes: gzipSync(JSON.stringify(atlas)) };
+        const surveys = Object.create(null);
+        if (profiles.length > 1) for (const p of profiles) {
+          try { surveys[p.id] = await globeSurvey(p); }
+          catch (e) { console.warn('Planet detail:', p.name, e.message); }
+        }
+        const globes = linkGlobes(profiles, surveys);
+        return { atlas, globes, bytes: gzipSync(JSON.stringify(atlas)) };
       });
       sets.set(lang, job);
       queue = job.catch(() => {});
@@ -298,7 +332,7 @@ export function atlasStore({ home, library, eras }) {
           unavailable = [];
         for (const p of atlas.profiles) {
           const schema = p.id === '1976399102' ? 'solo-native-stature1' : 'solo-device-palette1';
-          const file = path.join(directory, `${schema}-combat3-maneuver1-landaim2-${p.id}-${lang}-${digest(stamp + fieldStamp + p.revision)}.gz`);
+          const file = path.join(directory, `${schema}-combat3-maneuver1-landaim2-role1-${p.id}-${lang}-${digest(stamp + fieldStamp + p.revision)}.gz`);
           try {
             solo[p.id] = JSON.parse(gunzipSync(fs.readFileSync(file)));
             continue;

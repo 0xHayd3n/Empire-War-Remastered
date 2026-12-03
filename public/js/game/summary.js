@@ -2,6 +2,8 @@ import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { openDialog } from './dialogs.js';
 import { battlePlanetName } from './battleplanet.js';
+import { mountBattleTimeline } from './battle-timeline.js';
+import { captureReplay, downloadReplay, replayUnavailableReason, startReplay } from './replay.js';
 
 const isHero = ty => [...ty.categories()].some(c => c.includes('HERO'));
 let ranked = null,
@@ -52,7 +54,7 @@ export function fillSummary(dlg, { title, time, planet, yours, enemy, bounty = 0
         if (!it) continue;
         const [ty] = it,
           c = dlg.ctl(prefix + i);
-        dlg.setImage(prefix + i, iconUrl(icon(ty)));
+        dlg.setImage(prefix + i, iconUrl(icon(ty)), ty);
         dlg.imageFrame(prefix + i, false);
         c.title = db.t(ty.str('Text_ID')) || ty.name;
         if (namePrefix) dlg.setText(namePrefix + i, c.title);
@@ -102,6 +104,15 @@ function reportScreen(game, losses, won, me, again = false) {
     losses,
     planet: game.setup?.campaign ? battlePlanetName(game) : '',
     ...(watching ? {} : { me, won, exitLabel: db.t('TEXT_CONTINUE') || 'Continue' }),
+    timeline: game.world.spaceShowcase && !replayUnavailableReason(game)
+      ? panel => {
+          let recorded;
+          const load = () => recorded ||= captureReplay(game).catch(e => { recorded = null; throw e; });
+          const jump = (replay, moment) => startReplay(replay, moment), save = replay => downloadReplay(replay, 'battle-original');
+          mountBattleTimeline(panel, load, jump, save);
+          mountBattleTimeline(panel, load, jump, save, true);
+        }
+      : null,
     onExit: () => {
       resume();
       if (watching || again) return game.toggleMenu();
@@ -109,6 +120,7 @@ function reportScreen(game, losses, won, me, again = false) {
       if (game.campaignOutcome) game.returnToGalaxy();
       else game.toggleMenu();
     },
+    retry: game.screenDrill ? () => { resume(); game.screenDrill.retry(); } : null,
     rehost: rehost
       ? () => {
           resume();
@@ -165,13 +177,14 @@ export async function showSummary(game, won, me) {
     else game.toggleMenu();
   });
   const rehost = !game.campaignOutcome && game.setup?.net?.rehost;
-  if (rehost) {
+  if (rehost || game.screenDrill) {
     dlg.show('IDC_SAVE_REPLAY_BUTTON', true);
-    dlg.setText('IDC_SAVE_REPLAY_BUTTON', 'Back to Game Setup');
+    dlg.setText('IDC_SAVE_REPLAY_BUTTON', game.screenDrill ? 'Retry drill' : 'Back to Game Setup');
     dlg.on('IDC_SAVE_REPLAY_BUTTON', () => {
       dlg.close();
       resume();
-      rehost();
+      if (game.screenDrill) game.screenDrill.retry();
+      else rehost();
     });
   }
   game.summary = dlg;

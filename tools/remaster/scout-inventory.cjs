@@ -29,7 +29,30 @@ function scoutInventory(_body, g = globalThis.game) {
     r.count++;
     foot.set(u.side, r);
   }
+  // A bounded, evenly spaced sample of the authored rectangle, not the padded/square
+  // arrays or the renderer's expanded horizon. Force the real edge into the last row/column.
+  const stride = Math.max(1, Math.ceil((Math.max(t.width, t.height) - 1) / 112));
+  const axis = n => Array.from({ length: Math.ceil((n - 1) / stride) + 1 }, (_, i) => Math.min(n - 1, i * stride));
+  const xs = axis(t.width), ys = axis(t.height), water = t.water;
+  const point = (x, y) => Number.isFinite(x) && Number.isFinite(y);
   return {
+    playSpace: {
+      extent: [(t.width - 1) * 20, (t.height - 1) * 20],
+      xs: xs.map(x => x * 20), ys: ys.map(y => y * 20),
+      cells: ys.flatMap(y => xs.map(x => {
+        const i = y * t.size + x, slot = t.layerIndex[i], height = t.heights[i];
+        return [slot, Math.round(height * 10) / 10,
+          (t.passability?.[i] & 256 ? 1 : 0) | (water?.mode === 1 && height < water.level ? 2 : 0) | (t.layers[slot]?.hole ? 4 : 0)];
+      })),
+      play: g.map?.playMin && g.map?.playMax ? [...g.map.playMin, ...g.map.playMax] : null,
+      passability: !!t.passability,
+      water: { mode: water?.mode ?? 0, level: water?.mode ? water.level : null, sheet: !!g.water },
+      props: g.props.filter(p => !p.scriptHidden && point(p.x,p.y)).map(p => [p.x,p.y,p.modelFile || '(unresolved)']),
+      deployment: [...foot.values()].map(r => [r.side, ...r.example]),
+      spawns: (g.map?.objects || []).filter(o => o.pos && point(o.pos[0],o.pos[1]) && /^TEAM_0\d+_SPAWN_POINT_MARKER$/i.test(o.type?.name || ''))
+        .map(o => [o.pos[0],o.pos[1],o.type.name]),
+      zones: (g.map?.zones || []).filter(z => point(z.x,z.y)).map(z => [z.x,z.y,z.name || 'Unnamed zone'])
+    },
     slots: [...rows.values()].map(r => {
       const v = r.slopes.sort((a, b) => a - b),
         n = v.length,

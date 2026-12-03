@@ -1,10 +1,10 @@
 // Real mounted renderer + sheet materials. A two-axis test texture exposes UV collapse
 // on turned liquid layers even on maps where the authored default happens to be zero.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 (async () => {
   const gl = process.env.LOOK_BACKEND === 'webgl',
-    browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+    browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 800, height: 460 } }),
       errors = [];

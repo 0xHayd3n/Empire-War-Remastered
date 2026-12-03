@@ -1,8 +1,8 @@
 // Mounted acceptance: apply preferences on a phone-size screen, then use real touch input in a live space spectator match.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }),
       errors = [];
@@ -30,8 +30,8 @@ const assert = require('node:assert/strict');
     await page.setViewportSize({ width: 1280, height: 800 });
     await tab('Gameplay').click();
     await tab('Replays and Spectate').click();
-    await s.getByLabel('Group repeated events within').selectOption('0');
-    await s.getByLabel('Maximum displayed event rows').selectOption('20');
+    const {stepTo}=require('./gameplay-test-fields.cjs');
+    await stepTo(s,'Group repeated events within',0);await stepTo(s,'Maximum displayed event rows',20);
     await s.getByLabel('Jump to event location instead of following the unit').check();
     if (process.env.SWR_OBSERVER_SHOT) await page.screenshot({ path: process.env.SWR_OBSERVER_SHOT });
     await s.getByRole('button', { name: 'Back', exact: true }).click();

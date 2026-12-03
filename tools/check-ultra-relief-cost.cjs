@@ -1,11 +1,11 @@
 // Optional LOOK_SHARED_REFERENCE_DIR: compare with pre-change endor-relief.js
 // and endor-tiles.js in the SAME mounted scene. No installed textures are saved.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const yavin of process.env.LOOK_WORLD ? [process.env.LOOK_WORLD === 'yavin'] : [false, true]) {
       const p = await b.newPage({ viewport: { width: 1280, height: 720 } }),

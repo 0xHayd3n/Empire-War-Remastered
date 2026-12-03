@@ -1,9 +1,9 @@
 // Time a real Start click, including any profile remount, through the host reveal.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const cases = process.env.CASE ? process.env.CASE.split(',') : ['conquest', 'story', 'clone-wars'];
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     for (const kind of cases) {
       const story = kind === 'story',

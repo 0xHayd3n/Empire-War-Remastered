@@ -6,6 +6,7 @@ import { el, action, option, universalHost, profile, switchProfile, askDesk } fr
 import { loadContent } from '../content.js';
 import { factionBadge } from './faction-badges.js';
 import './armorystage.js';
+import { markAtlasImage, markPortrait } from './portraitbadge.js';
 import { flightCards } from './armorycard.js';
 import { armoryStyle } from './armorystyle.js';
 
@@ -16,11 +17,17 @@ const role = r => roles[r.cls] || 'Space unit';
 const typeLabel = t => db.t(t.str('Text_ID')) || t.name.replaceAll('_', ' ');
 const number = n => n.toLocaleString();
 const qty = n => `${number(n)} ${n === 1 ? 'unit' : 'units'}`;
-function thumbnail(url, label = '') {
-  if (!url) return el('i', 'armory-no-icon', '—');
+function thumbnail(row) {
+  const url = iconUrl(row.icon);
+  if (!url) {
+    const placeholder = el('i', 'armory-no-icon', '—');
+    markPortrait(placeholder,row.type);
+    return placeholder;
+  }
   const img = el('img');
   img.src = url;
-  img.alt = label;
+  img.alt = '';
+  markAtlasImage(img, row.type, row.icon);
   return img;
 }
 export async function customizeDesk(root) {
@@ -169,6 +176,8 @@ export async function customizeDesk(root) {
         hull: hull ? typeLabel(hull) : r.label,
         label: r.label,
         portrait,
+        type: r.type,
+        iconName: r.icon,
         color: factionColor(faction)
       });
       const data = el('dl', 'unit-data');
@@ -247,7 +256,7 @@ export async function customizeDesk(root) {
       const label = el('strong', '', r.label);
       label.append(saved);
       copy.append(label, el('small', '', `${r.hero ? 'Unique hero · ' : ''}${role(r)} · ${number(r.cost)} cr`));
-      inspectBtn.append(thumbnail(iconUrl(r.icon)), copy, count);
+      inspectBtn.append(thumbnail(r), copy, count);
       const plus = action(
         row,
         '+',

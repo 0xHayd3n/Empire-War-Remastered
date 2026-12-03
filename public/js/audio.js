@@ -1,6 +1,7 @@
 import { diag } from './diag.js';
 import { playableWave } from './wavadpcm.js';
 import { viewOptions as prefs } from './game/viewpreferences.js';
+import { postCombatCaption } from './game/combat-captions.js';
 import { db } from './gamedata.js';
 import { fetchBinary, fetchText, mediaUrl } from './vfs.js';
 import { SpeechPlayer } from './speech.js';
@@ -182,8 +183,16 @@ export class Audio {
     return this.play(name, at.x, at.y);
   }
 
-  reach(sat, x, y, voice) {
-    const h = this.hear(sat, x, y);
+  // A sound at a height (an aircraft overhead): the next play() is placed at z instead of on the ground under it,
+  // heard `reach` times as far as its event says (a battle in the sky is far bigger than one on the ground).
+  playHigh(name, x, y, z, reach = 1) {
+    this.zNext = Number.isFinite(z) ? z : undefined;
+    this.reachNext = reach;
+    return this.play(name, x, y);
+  }
+
+  reach(sat, x, y, voice, z) {
+    const h = this.hear(sat, x, y, z);
     if (voice) h.gain = Math.max(VOICE_FLOOR, h.gain);
     return h;
   }
@@ -192,7 +201,7 @@ export class Audio {
     return this.heightAt ? this.heightAt(x, y) || 0 : 0;
   }
 
-  placedPanner(saturation, x, y, flat = false) {
+  placedPanner(saturation, x, y, flat = false, z) {
     const M = this.space3D;
     if (!M || !this.ear.placed || !this.ctx.createPanner) return null;
     const panner = this.ctx.createPanner();
@@ -201,7 +210,8 @@ export class Audio {
     panner.refDistance = Math.max(1, saturation * M.sat);
     panner.rolloffFactor = flat ? 0 : M.roll;
     panner.maxDistance = MAX_HEARING_DISTANCE;
-    this.placePanner(panner, x, y);
+    if (z !== undefined) this.setPanner(panner, x, y, z);
+    else this.placePanner(panner, x, y);
     return panner;
   }
 
@@ -293,6 +303,30 @@ export class Audio {
     return p;
   }
 
+  // Decode the most common cues before a tactical scene starts. This does
+  // not start sounds, reserve mixer voices, or change the user's volume.
+  async warmEvents(events, { limit = 96, signal } = {}) {
+    if (!this.ctx || signal?.aborted) return;
+    const jobs = new Map(), language = activeLanguage;
+    const rows = [...new Set(events.filter(Boolean).map(n => n.trim().toUpperCase()))]
+      .map(n => db.sfx.get(n)).filter(Boolean);
+    const samples = rows.map(ev => ({ files: ev.list('Samples'), local: ev.bool('Localize') }));
+    // Give every requested cue one sample before taking its variations.
+    for (let i = 0; i < 3 && jobs.size < limit; i++) for (const { files, local } of samples) {
+      if (!files[i]) continue;
+      const file = local ? localizedAudioFile(files[i], language) : files[i];
+      jobs.set(file.toUpperCase(), file);
+      if (jobs.size >= limit) break;
+    }
+    const pending = jobs.values();
+    await Promise.all(Array.from({ length: Math.min(6, jobs.size) }, async () => {
+      for (const file of pending) {
+        if (signal?.aborted) return;
+        await this.buffer(file, language);
+      }
+    }));
+  }
+
   loopable(buf) {
     const rate = buf.sampleRate,
       over = n => (n / rate) * rate > n;
@@ -308,13 +342,13 @@ export class Audio {
     return clean;
   }
 
-  hear(sat, x, y) {
+  hear(sat, x, y, z) {
     const M = this.space3D;
     if (M && this.ear.placed) {
       const ear = this.ear,
         dx = x - ear.x,
         dy = y - ear.y,
-        dz = this.soundHeight(x, y) - ear.z,
+        dz = (z ?? this.soundHeight(x, y)) - ear.z,
         d = Math.hypot(dx, dy, dz),
         s = Math.max(1, sat * M.sat),
         held = Math.min(d, MAX_HEARING_DISTANCE);
@@ -373,8 +407,12 @@ export class Audio {
   }
 
   play(name, x, y, language = activeLanguage) {
-    const from = this.followNext;
+    const from = this.followNext,
+      zAt = this.zNext,
+      reachK = this.reachNext || 1;
     this.followNext = null;
+    this.zNext = undefined;
+    this.reachNext = 0;
     if (!name || !this.ctx) return false;
     if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
     const ev = db.sfx.get(name.trim().toUpperCase());
@@ -408,7 +446,7 @@ export class Audio {
       priority = ev.num('Priority', 3),
       positional = spoken || (x !== undefined && !voice && ev.bool('Is_3D', !ev.bool('Is_2D'))),
       counted = positional && !spoken,
-      distance = positional ? this.listenerDistance(x, y) : 0,
+      distance = positional ? this.listenerDistance(x, y, zAt) : 0,
       instances = this.instances.get(key) || this.instances.set(key, new Set()).get(key);
     let replaced = null,
       displaced = null;
@@ -427,15 +465,16 @@ export class Audio {
     }
 
     let gain = (ev.num('Min_Volume', 80) + Math.random() * (ev.num('Max_Volume', 80) - ev.num('Min_Volume', 80))) / 100;
-    const saturation = ev.num('Volume_Saturation_Distance', spoken ? VOICE_SATURATION : 400),
+    const saturation = ev.num('Volume_Saturation_Distance', spoken ? VOICE_SATURATION : 400) * reachK,
       placed = positional && !this.spatial && !!this.space3D && this.ear.placed && !!this.ctx.createPanner;
     let pan = 0,
       far = 1;
     if (positional) {
-      const h = this.reach(saturation, x, y, spoken);
+      const h = this.reach(saturation, x, y, spoken, zAt);
       far = h.gain;
       pan = h.pan;
       if (gain * far < 0.02) return true;
+      if (!voice) postCombatCaption(key, pan);
     }
     // Apply the quietest matching channel when a mounted event has overlapping voice flags.
     const channel = Math.min(/^GUI_/i.test(key) ? prefs.guiGain : 1, reply ? prefs.replyGain : 1, hud ? prefs.hudGain : 1,
@@ -498,7 +537,7 @@ export class Audio {
       instance.gain = g;
       let node = g;
       const S = positional ? this.spatial : null,
-        panner = placed ? this.placedPanner(saturation, x, y, spoken) : null;
+        panner = placed ? this.placedPanner(saturation, x, y, spoken, zAt) : null;
       if (panner) {
         g.connect(panner);
         node = panner;
@@ -512,7 +551,7 @@ export class Audio {
       }
       if (instance.from && !S) this.following.add(instance);
       src.connect(g);
-      if (S) S.route(g, x, y);
+      if (S) S.route(g, x, y, zAt);
       else node.connect(this.master);
       const at = this.ctx.currentTime + delay,
         end = at + buf.duration / rate;
@@ -538,8 +577,8 @@ export class Audio {
     return true;
   }
 
-  listenerDistance(x, y) {
-    if (this.space3D && this.ear.placed) return Math.hypot(x - this.ear.x, y - this.ear.y, this.soundHeight(x, y) - this.ear.z);
+  listenerDistance(x, y, z) {
+    if (this.space3D && this.ear.placed) return Math.hypot(x - this.ear.x, y - this.ear.y, (z ?? this.soundHeight(x, y)) - this.ear.z);
     return Math.hypot(x - this.listener.x, y - this.listener.y);
   }
 
@@ -723,11 +762,12 @@ export class Audio {
     return this.play(name, x, y);
   }
 
-  setPlaylist(files, fade = false, once = false) {
+  // xfade (seconds): the old track fades out and the new one fades in over that time.
+  setPlaylist(files, fade = false, once = false, xfade = 0) {
     this.musicMode = -1;
     this.musicEvent = null;
     this.musicGain = 1;
-    this.fadeIn = this.fadeOut = 0;
+    this.fadeIn = this.fadeOut = Math.max(0, xfade);
     this.playlist = files.slice();
     this.once = once;
     this.playIndex = Math.floor(Math.random() * Math.max(1, files.length));
@@ -769,7 +809,16 @@ export class Audio {
     this.musicMix.duck(r?.state === 'playing' && r.source && r.event?.volume > 0 && this.voiceVolume > 0 ? prefs.speechMusic : 1);
   }
   musicLevel() {
-    return this.musicVolume * this.masterVolume * this.musicGain;
+    return this.musicVolume * this.masterVolume * this.musicGain * (this.musicSwell ?? 1);
+  }
+
+  // A live multiplier on the music (the Battlefront mode swells the battle music with the fight).
+  setMusicSwell(k) {
+    k = Math.max(0, Math.min(1, k));
+    const was = this.musicSwell ?? 1;
+    this.musicSwell = was + (k - was) * 0.05;
+    const el = this.music;
+    if (el && !el.fading && Math.abs(el.volume - this.musicLevel()) > 0.005) el.volume = this.musicLevel();
   }
 
   nextTrack(fade = false) {
@@ -790,7 +839,7 @@ export class Audio {
     const old = this.music;
     if (old) {
       old.onended = old.onerror = null;
-      if (fade && this.musicEvent && this.fadeOut > 0) {
+      if (fade && this.fadeOut > 0) {
         const from = this.musicMix.levels.get(old),
           start = performance.now(),
           span = this.fadeOut * 1000;
@@ -825,15 +874,17 @@ export class Audio {
       }
     }
     this.musicMix.write(el, this.musicLevel());
-    if (prefs.musicFade && this.musicEvent && this.fadeIn > 0) {
+    if (prefs.musicFade && this.fadeIn > 0) {
       const start = performance.now(),
         span = this.fadeIn * 1000;
       this.musicMix.write(el, 0);
+      el.fading = true;
       const step = () => {
         if (this.music !== el) return;
         const k = Math.min(1, (performance.now() - start) / span);
         this.musicMix.write(el, this.musicLevel() * k);
         if (k < 1) setTimeout(step, 50);
+        else el.fading = false;
       };
       el.addEventListener('playing', step, { once: true });
     }

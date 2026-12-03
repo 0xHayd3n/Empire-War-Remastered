@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { hideSplash } from '../splash.js';
 import { battleMapLabel, mountBattleArt } from './battleart.js';
 import { battleBriefing } from './battlebriefing.js';
 
@@ -7,8 +8,7 @@ export const activeLoadScreen = () => active;
 
 // The same plate for every player-facing tactical load. Neither a native dialog
 // resource, an illustration, nor authored lore is required to show or finish it.
-export function showLoadScreen({ setup, map, land, staged = false }) {
-  const { title, site, description } = battleBriefing(db, { map, mapFile: setup.mapFile, campaign: setup.campaign });
+export function showLoadScreen({ setup, land, staged = false }) {
   const kind = land ? 'Land battle' : 'Space battle';
   const plate = document.createElement('section');
   plate.className = 'battle-plate';
@@ -16,37 +16,56 @@ export function showLoadScreen({ setup, map, land, staged = false }) {
   plate.setAttribute('aria-label', kind + ' briefing');
   plate.innerHTML = '<div class="battle-scene"></div><div class="battle-copy"><h2></h2><div class="battle-subtitle"></div></div><footer><progress max="1" aria-label="Battle loading progress"></progress><span class="loading-caption"><i aria-hidden="true"></i>Loading battle</span></footer>';
   const heading = plate.querySelector('h2');
-  heading.textContent = battleMapLabel(title);
-  // This is the same place name in another script, not a second accessible title.
-  // A missing or slow decorative font must never delay a battle or duplicate Latin text.
-  document.fonts.load('1em "Aurebesh AF Canon"', heading.textContent).then(faces => {
-    if (!faces.length || !heading.isConnected) return;
-    const glyphs = document.createElement('span');
-    glyphs.className = 'battle-aurebesh';
-    glyphs.setAttribute('aria-hidden', 'true');
-    glyphs.textContent = heading.textContent;
-    heading.before(glyphs);
-  }).catch(() => {});
-  plate.querySelector('.battle-subtitle').textContent = [site, kind].filter(Boolean).join(' · ');
-  if (description) {
-    const p = document.createElement('p');
-    p.className = 'battle-description';
-    p.textContent = description;
-    plate.querySelector('.battle-copy').append(p);
-  }
+  const subtitle = plate.querySelector('.battle-subtitle'), copy = plate.querySelector('.battle-copy');
+  const updateCopy = (map, preliminary = false) => {
+    const { title, site, description } = battleBriefing(db, { map, mapFile: setup.mapFile, campaign: setup.campaign });
+    heading.textContent = battleMapLabel(title);
+    subtitle.textContent = !preliminary && site ? `${site} · ${kind}` : kind;
+    if (!preliminary && description) {
+      const p = document.createElement('p');
+      p.className = 'battle-description';
+      p.textContent = description;
+      copy.append(p);
+    }
+  };
+  // The chooser or campaign may already know the world. Until the TED is parsed,
+  // show that name (or the filename) but never guess which map photo to use.
+  const initial = setup.planetBattle?.id;
+  updateCopy({ planet: initial }, true);
   // A replacement screen must not inherit the previous battle's peer listener or art.
   if (active) closeScreen(active);
-  active = { plate, staged, meter: plate.querySelector('footer progress'), rows: setup.net ? playerRows(plate, setup) : null };
+  const screen = (active = {
+    plate, staged, meter: plate.querySelector('footer progress'), rows: setup.net ? playerRows(plate, setup) : null
+  });
+  hideSplash();
+  document.getElementById('loading')?.classList.add('hidden');
   document.body.append(plate);
-  mountBattleArt(plate.querySelector('.battle-scene'), { land, map, campaign: setup.campaign })
-    .catch(error => console.warn('Could not load the battle illustration.', error))
-    .then(shown => {
-      if (shown || !plate.isConnected) return;
-      const note = document.createElement('small');
-      note.className = 'battle-photo-note';
-      note.textContent = 'No verified map photograph';
-      plate.querySelector('.battle-copy').append(note);
-    });
+  return {
+    close: () => { if (active === screen) closeScreen(screen); },
+    setMap(map) {
+      if (active !== screen) return;
+      copy.querySelector('.battle-description')?.remove();
+      updateCopy(map);
+      // The same place name in another script, not a second accessible title.
+      document.fonts.load('1em "Aurebesh AF Canon"', heading.textContent).then(faces => {
+        if (!faces.length || !heading.isConnected) return;
+        const glyphs = document.createElement('span');
+        glyphs.className = 'battle-aurebesh';
+        glyphs.setAttribute('aria-hidden', 'true');
+        glyphs.textContent = heading.textContent;
+        heading.before(glyphs);
+      }).catch(() => {});
+      mountBattleArt(plate.querySelector('.battle-scene'), { land, map, campaign: setup.campaign })
+        .catch(error => console.warn('Could not load the battle illustration.', error))
+        .then(shown => {
+          if (shown || !plate.isConnected) return;
+          const note = document.createElement('small');
+          note.className = 'battle-photo-note';
+          note.textContent = 'No verified map photograph';
+          copy.append(note);
+        });
+    }
+  };
 }
 
 export function loadProgress(frac) {

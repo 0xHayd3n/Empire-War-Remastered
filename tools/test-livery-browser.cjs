@@ -1,28 +1,15 @@
 // Optional integration test: compiles the generated Army Painter shader in a
-// real WebGL context and reads pixels back. Requires Chrome, no retail data.
-// CHROME=<path to chrome> node tools/test-livery-browser.cjs
+// real WebGL context and reads pixels back. Requires Brave, no retail data.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
+const { launchBrave } = require('./brave-browser.cjs');
 
 globalThis.fetch = async () => new Response(null, { status: 404 });
-
-const CHROME =
-  process.env.CHROME ||
-  [
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium'
-  ].find(f => fs.existsSync(f));
 
 const SIZE = 64;
 
 (async () => {
-  assert(CHROME, 'Chrome not found; set CHROME=<path>');
   const livery = await import(pathToFileURL(path.join(__dirname, '../public/js/livery.js')).href);
   const { programSources } = await import(pathToFileURL(path.join(__dirname, '../public/js/model.js')).href);
   const full = JSON.stringify({ vert: programSources.VERT, frag: programSources.FRAG });
@@ -220,17 +207,16 @@ result.stripes = draw(stripe, ${livery.LIVERY_AMOUNT});
 document.body.textContent = JSON.stringify(result);
 </script>`;
 
-  const file = path.join(os.tmpdir(), 'livery-browser-check.html');
-  fs.writeFileSync(file, page);
-  const run = spawnSync(
-    CHROME,
-    ['--headless=new', '--enable-unsafe-swiftshader', '--allow-file-access-from-files', '--dump-dom', pathToFileURL(file).href],
-    { encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 }
-  );
-  const dom = run.stdout || '';
-  const json = /(<body>)({[\s\S]*?})(<\/body>)/.exec(dom);
-  assert(json, 'no result from Chrome: ' + (run.stderr || dom).slice(0, 800));
-  const result = JSON.parse(json[2]);
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
+  let result;
+  try {
+    const tab = await browser.newPage();
+    tab.on('pageerror', error => console.error(error));
+    await tab.setContent(page);
+    result = JSON.parse(await tab.locator('body').textContent());
+  } finally {
+    await browser.close();
+  }
   assert.deepEqual(result.errors, [], 'the generated shader compiles cleanly');
   assert.equal(result.webgl >= 1, true);
   assert.deepEqual(result.full, { plain: true, colorized: true, alpha: true, stock: true }, 'full model shader compiles with LIVERY');

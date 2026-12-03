@@ -15,6 +15,7 @@ export class TacticalSuperweaponHUD {
       noticePoint = db.constants.num('Win_Lose_Message_Font_Size');
     if (noticeFace && noticePoint) loadComponentFont(noticeFace, fontPixels(innerHeight, noticePoint));
     const root = (this.root = document.createElement('div'));
+    root.className = 'tactical-weapon-hud';
     root.style.cssText = 'position:fixed;left:50%;bottom:50%;width:0;height:0;transform-origin:0 0;z-index:12;pointer-events:none';
     document.body.appendChild(root);
     this.centered = assets.superweapon.centered;
@@ -28,19 +29,24 @@ export class TacticalSuperweaponHUD {
       comps: assets.comps,
       shell: assets.superweapon.shell
     }));
-    this.button = bar.button('deathstar_switch', { nativeArtwork: true });
+    // the bar's own click path: a story can block the button (DISABLE_EVENT TUTORIAL_CLICK_GUI deathstar_switch, as AotR's
+    // Endor does until Endor may be destroyed) and hears the press (STORY_CLICK_GUI)
+    this.button = bar.button('deathstar_switch', {
+      nativeArtwork: true,
+      onClick: () => {
+        const manager = game.world.tacticalSuperweapons,
+          unit = manager.first(game.human);
+        if (this.clicked || !unit || !manager.ready(unit) || !manager.eligible()) return;
+        this.clicked = true;
+        this.elapsed = 0;
+        game.audio.play(unit.type.str('TSW_SFXEvent_GUI_Bttton_Press'));
+      }
+    });
     this.button.style.pointerEvents = 'auto';
     this.button.style.position = 'absolute';
     this.button.setAttribute('role', 'button');
-    this.button.onclick = () => {
-      const manager = game.world.tacticalSuperweapons,
-        unit = manager.first(game.human);
-      if (this.clicked || !unit || !manager.ready(unit) || !manager.eligible()) return;
-      this.clicked = true;
-      this.elapsed = 0;
-      game.audio.play(unit.type.str('TSW_SFXEvent_GUI_Bttton_Press'));
-    };
     const timer = (this.timer = document.createElement('div'));
+    timer.className='tactical-superweapon-timer';
     timer.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:0;transform-origin:0 0;z-index:12;pointer-events:none';
     document.body.appendChild(timer);
     const point = assets.superweapon.timer,
@@ -75,6 +81,7 @@ export class TacticalSuperweaponHUD {
     this.noticeWon = won;
     if (!this.notice) {
       this.notice = document.createElement('div');
+      this.notice.className='tactical-victory-notice';
       this.notice.style.cssText = 'position:fixed;pointer-events:none;z-index:12;white-space:pre';
       this.notice.setAttribute('role', 'status');
       document.body.appendChild(this.notice);

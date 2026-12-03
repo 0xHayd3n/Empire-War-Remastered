@@ -1,9 +1,9 @@
 // Drive the actual Universal window. Stock alone is supported; if installed,
 // an Awakening story and a Thrawn field must retain their own faction/world.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }),
       errors = [];

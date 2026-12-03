@@ -1,19 +1,20 @@
 // Native title -> disposable stock galaxy -> staged tactical encounter -> OPFS
 // tactical reload -> actual retreat/result -> fleet split/galactic reload -> re-entry.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
 (async () => {
-  const port = +(process.env.SWR_TEST_WINDOW_PORT || 8940),
-    host = spawn(process.execPath, ['server.mjs', '--universal'], {
+  const mounted = process.argv.includes('--checkout'),
+    port = +(process.env.SWR_TEST_WINDOW_PORT || 8940),
+    host = !mounted && spawn(process.execPath, ['server.mjs', '--universal'], {
       cwd: path.join(__dirname, '..'),
       env: { ...process.env, SWR_UNIVERSAL_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'pipe']
     });
   let browser;
   try {
-    await new Promise((ok, no) => {
+    if (host) await new Promise((ok, no) => {
       const timeout = setTimeout(() => no(Error('Startup timed out')), 40000);
       host.stdout.on('data', b => {
         if (b.toString().includes('Universal game:')) {
@@ -26,14 +27,15 @@ const { chromium } = require('playwright-core'),
         no(Error('Port unavailable'));
       });
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     page.setDefaultTimeout(90000);
     page.on('pageerror', e => console.error('page', e));
     page.on('console', m => {
       if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) console.error('console:', m.text().slice(0, 1500));
     });
-    await page.goto(`http://127.0.0.1:${port}`);
+    if (mounted) await require('./use-checkout-universal.cjs').useCheckout(page);
+    await page.goto(mounted ? 'http://127.0.0.1:8590/' : `http://127.0.0.1:${port}`);
     const f = page.frameLocator('#game');
     await f.locator('[data-id="TITLE_PLAY"]').click();
     await f.locator('[data-id="IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"]').click();
@@ -46,14 +48,83 @@ const { chromium } = require('playwright-core'),
     await board.getByRole('tab', { name: 'Settings', exact: true }).click();
     const option = board.getByLabel('Rebel flagship', { exact: true });
     assert.equal(await option.inputValue(), '');
-    await option.selectOption('commission');
-    await board.locator('.uc-start').click();
+    const relief = process.env.EW_CHECK_RELIEF;
+    const logistics = process.env.EW_CHECK_LOGISTICS;
+    const patrol = process.env.EW_CHECK_PATROL;
+    const maneuvers = process.env.EW_CHECK_MANEUVERS;
+    const aftermath = process.env.EW_CHECK_AFTERMATH;
+    const planner = process.env.EW_CHECK_BATTLE_PLANNER;
+    const ledger = process.env.EW_CHECK_LEDGER;
+    const deals = process.env.EW_CHECK_NEUTRAL_DEALS;
+    const operations = process.env.EW_CHECK_OPERATIONS;
+    const campaignSix = process.env.EW_CHECK_CAMPAIGN_SIX;
+    const waveSeven = process.env.EW_CHECK_WAVE_SEVEN;
+    const waveTwo = process.env.EW_CHECK_WAVE_TWO;
+    if (waveTwo) await board.getByLabel('Fleet supply lanes', { exact: true }).selectOption('offer');
+    if (waveSeven) await board.getByLabel('Limited ceasefire', { exact: true }).selectOption('offer');
+    if (campaignSix) await board.getByLabel('Orbital blockades', { exact: true }).selectOption('offer');
+    if (maneuvers) for (const name of ['Fighting retreat', 'Veteran flagship crew'])
+      await board.getByLabel(name, { exact: true }).selectOption('offer');
+    if (aftermath) for (const name of ['Post-conquest priorities', 'Surface raids'])
+      await board.getByLabel(name, { exact: true }).selectOption('offer');
+    if (logistics) {
+      await board.getByLabel('Fleet supply lanes', { exact: true }).selectOption('offer');
+      await board.getByLabel('Orbital support', { exact: true }).selectOption('offer');
+    }
+    if (relief) await board.getByRole('radio', { name: /Operation Relief Line/ }).check();
+    else await option.selectOption('commission');
+    if (waveSeven) await require('./check-galaxy-desk.cjs').launchCard(page, board);
+    else await board.locator('.uc-start').click();
     await page.locator('.battle-plate').waitFor();
     await page.locator('.battle-plate').waitFor({ state: 'hidden' });
     const run = page.frames().find(x => x.parentFrame() === page.mainFrame());
     await run.waitForFunction(
       () => window.game?.galaxy?.campaign.name === 'Sandbox_Equal_Footing_Rebel' && game.renderer.domElement.width > 0
     );
+    if (relief) {
+      await require('./check-relief-line.cjs').checkRelief(run, relief === 'win');
+      return;
+    }
+    if (logistics) {
+      await require('./check-conquest-logistics.cjs').checkLogistics(run, f);
+      return;
+    }
+    if (patrol) {
+      await require('./check-conquest-patrol.cjs').checkPatrol(run, f, page, `http://127.0.0.1:${port}`);
+      return;
+    }
+    if (aftermath) {
+      await require('./check-conquest-aftermath.cjs').checkAftermath(run, f);
+      return;
+    }
+    if (planner) {
+      await require('./check-battle-planner.cjs').checkBattlePlanner(run, f);
+      return;
+    }
+    if (ledger) {
+      await require('./check-economy-ledger.cjs').checkLedger(run, f);
+      return;
+    }
+    if (waveTwo) {
+      await require('./check-quartermaster.cjs').check(run, f, { mounted });
+      return;
+    }
+    if (waveSeven) {
+      await require('./check-galaxy-desk.cjs').check(run, f);
+      return;
+    }
+    if (campaignSix) {
+      await require('./check-campaign-operations.cjs').check(run, f);
+      return;
+    }
+    if (operations) {
+      await require('./check-operations-board.cjs').check(run, f);
+      return;
+    }
+    if (deals) {
+      await require('./check-neutral-deals.cjs').checkDeals(run, f);
+      return;
+    }
     const btn = s => f.getByRole('button', { name: s, exact: true });
     await run.evaluate(async () => {
       const g = game.galaxy,
@@ -156,6 +227,25 @@ const { chromium } = require('playwright-core'),
       { timeout: 120000 }
     );
     console.log('Tactical OPFS reload');
+    if (maneuvers) {
+      await run.evaluate(() => {
+        game.paused = true;
+        game.world.time += game.retreat.allowedAfter() + 1;
+        const e = [...game.campaignBook.entity.values()].find(e => e.vesselId);
+        game.ui.select([e]);
+      });
+      await f.locator('.fighting-retreat summary').click();
+      await btn('Withdraw selected ships').click();
+      const partial = await run.evaluate(() => {
+        const r = game.retreat;
+        if (!r.active?.partial) throw Error('Native countdown was not started');
+        for (let i = 0; i < 2000 && (r.active || r.flight); i++) r.step(1/30);
+        const twins = [...game.campaignBook.entity.values()].filter(e => e.type.name === 'Calamari_Cruiser');
+        return { withdrew: twins.find(e => e.vesselId).retreated === true, held: !twins.find(e => !e.vesselId).dead, continues: !r.done && !game.over };
+      });
+      assert.deepEqual(partial, { withdrew: true, held: true, continues: true });
+      console.log('PASS Fighting retreat: selected damaged flagship withdrew while escort stayed in battle');
+    }
     await run
       .evaluate(async ({ a, hull, save }) => {
         const e = [...game.campaignBook.entity.values()].find(e => e.vesselId === a);
@@ -225,6 +315,26 @@ const { chromium } = require('playwright-core'),
       { timeout: 90000 }
     );
     console.log('Galactic OPFS reload');
+    if (maneuvers) {
+      const service = await run.evaluate(id => game.galaxy.fleets.flatMap(f => f.units).find(u => u.vessel?.id === id)?.vessel.service, flagId);
+      assert.equal(service, 1);
+    }
+    if (process.env.EW_CHECK_READINESS) {
+      const seen = await run.evaluate(async () => {
+        const g = game.galaxy, fleet = g.fleets.find(f => f.units.some(u => u.vessel?.condition));
+        const p = fleet.planet;
+        await game.pendingBattle.show({ p, mode: 'space', attacker: 'Empire', defender: game.me, options: {} });
+        return { p, open: !!game.pendingBattle.request };
+      });
+      assert(seen.open, 'Native pending battle remains open');
+      const readiness = f.getByRole('complementary', { name: 'Fleet readiness' });
+      await readiness.waitFor();
+      assert.match(await readiness.textContent(), /92% hull/);
+      await run.evaluate(() => game.pendingBattle.close());
+      await readiness.waitFor({ state: 'detached' });
+      console.log('PASS fleet readiness uses reloaded vessel condition in the pending battle');
+      return;
+    }
     const next = await enter(false);
     assert.notEqual(next, nonce);
     await ready(next);
@@ -277,6 +387,12 @@ const { chromium } = require('playwright-core'),
     }, ids);
     assert.deepEqual(after, { damaged: ids.hull, other: ids.other, hp: ids.hp });
     console.log('PASS: rendered second battle, selected exact reserves', after);
+    if (maneuvers) {
+      const boost = await run.evaluate(id => game.world.units.find(u => u.vesselId === id)?.mods.shieldRegen, flagId);
+      assert.equal(boost, 1.05);
+      console.log('PASS Veteran flagship crew: one engagement survived and +5% shield recharge after campaign reload');
+      return;
+    }
     // Independent repair branch from the same disposable split-fleet save.
     const loadGalaxy = async id => {
       await run.evaluate(async id => {
@@ -344,7 +460,7 @@ const { chromium } = require('playwright-core'),
     console.log('PASS: cancelled quote unchanged; confirmed once and reloaded', { before, price, after: before - price });
   } finally {
     await browser?.close();
-    host.kill();
+    if (host) host.kill();
   }
 })().catch(e => {
   console.error(e);

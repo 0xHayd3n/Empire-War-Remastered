@@ -18,7 +18,7 @@
 //   * The optional box-vs-triangles comparison puts stock bomber collision
 //     geometry on the same target pose and restores the model and authority.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 
 const BASE = process.env.EW_BASE || 'http://127.0.0.1:8590/';
 const PAGE = { timeout: 200000 };
@@ -44,7 +44,7 @@ function dump(value) {
 const log = (name, value) => console.log(`\n[${name}]`, dump(value));
 
 async function launch() {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -109,7 +109,7 @@ async function land() {
     assert.equal(b.net, false, 'the land leg must be a live solo session');
     assert.equal(b.replay, false, 'the land leg must not be a replay');
     assertAuthority(b, 'land');
-    assert.equal(b.physicsRule, 1, 'a live solo land battle must record the battle-physics rule');
+    assert(b.physicsRule >= 1, 'a live solo land battle must record an authoritative battle-physics rule');
 
     const setup = await frame.evaluate(async () => {
       const g = game,

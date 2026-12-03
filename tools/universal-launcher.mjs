@@ -1,8 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import { campaignOrbit } from './workshop-battle-art.mjs';
-import { execFile } from 'node:child_process';
-import path from 'node:path';
+import { openBraveGame } from './open-brave-game.mjs';
 import { titleWorkshop } from './title-workshop.mjs';
 import { atlasStore } from './universal-atlas.mjs';
 import { readLibrary } from './workshop-library.mjs';
@@ -13,28 +12,18 @@ const hostFiles = new Map(
   [
     ['/', 'universal-host.html', 'text/html; charset=utf-8'],
     ['/universalhost.js', 'js/universalhost.js', 'text/javascript'],
+    ['/campaign-save-host.js', 'js/campaign-save-host.js', 'text/javascript'],
     ['/socialidentity.js', 'js/socialidentity.js', 'text/javascript'],
     ['/briefing.css', 'briefing.css', 'text/css'],
     ['/art/briefings.svg', 'art/briefings.svg', 'image/svg+xml'],
     ['/fonts/aurebesh-af/AurebeshAF-Canon.otf', 'fonts/aurebesh-af/AurebeshAF-Canon.otf', 'font/otf']
   ].map(([route, file, type]) => [route, { url: new URL('../public/' + file, import.meta.url), type }])
 );
-function openWindowsURL(url) {
-  if (process.platform === 'win32')
-    execFile(
-      path.join(process.env.SystemRoot, 'System32', 'rundll32.exe'),
-      ['url.dll,FileProtocolHandler', url],
-      { windowsHide: true },
-      e => {
-        if (e) console.warn('Open the printed game address.');
-      }
-    );
-}
 export async function serveUniversal(
   port,
   openBrowser,
   startGame,
-  { home = libraryHome(), library = readLibrary(), open = openWindowsURL } = {}
+  { home = libraryHome(), library = readLibrary(), open = openBraveGame } = {}
 ) {
   if (!Number.isInteger(port) || port < 1 || port + order.length > 65535)
     throw new Error('Universal needs eight consecutive loopback ports.');
@@ -62,6 +51,7 @@ export async function serveUniversal(
           eras,
           atlas,
           workshop,
+          portraitHome: home,
           profileId: id
         })
       );
@@ -92,6 +82,8 @@ export async function serveUniversal(
       const { url, type } = hostFiles.get(req.url);
       return send(200, fs.readFileSync(url), type);
     }
+    if (req.method === 'GET' && req.url === '/api/campaign-save-profiles')
+      return send(200, JSON.stringify(eras().filter(row => row.ready)), 'application/json');
     if (req.method === 'GET' && req.url === '/campaign-orbit.jpg') {
       const bytes = await campaignOrbit();
       return send(bytes ? 200 : 204, bytes, 'image/jpeg');

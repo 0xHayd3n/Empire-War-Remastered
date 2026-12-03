@@ -1,5 +1,6 @@
 // Browsing uses only the setup catalog. Mount a runtime on confirmed Start or on entry to another mode.
 import { deviceKey } from './socialidentity.js';
+import { campaignSaveHost } from './campaign-save-host.js';
 const frame = document.querySelector('#game'),
   veil = document.querySelector('aside'),
   status = veil.querySelector('p'),
@@ -7,6 +8,11 @@ const frame = document.querySelector('#game'),
 const plate = document.querySelector('.battle-plate'),
   stage = plate.querySelector('[role="status"]'),
   expose = plate.querySelector('#expose');
+// A per-tab preview; never persist it or change profile/save origins.
+const homePreview = ['#launch-deck', '#campaign-survey', '#flight-deck', '#battlefield-first', '#patrol-home'].includes(location.hash) ? location.hash.slice(1) : '';
+// Forward only supported renderer overrides when switching mounted origins.
+const rendererParams = new URLSearchParams(location.search);
+const rendererFragment = location.hash.slice(1);
 let currentProfile = 'stock';
 let recents = {};
 try { recents = JSON.parse(localStorage.getItem('universal-conquest-checkpoints') || '{}') || {}; } catch {}
@@ -52,14 +58,18 @@ function transition(m) {
     if (m.action === 'end') uncover();
   }
 }
-async function enter(id, mode, ticket, field, endorLook) {
+async function enter(id, mode, ticket, field, endorLook, checkpoint) {
   if (busy) return;
   busy = true;
   try {
-    const r = await fetch('/api/mount/' + encodeURIComponent(id), { method: 'POST' });
+    const r = await fetch('/api/mount/' + encodeURIComponent(id), { method: 'POST', ...(checkpoint ? { signal: AbortSignal.timeout(12000) } : {}) });
     if (!r.ok) throw Error(await r.text());
     const u = new URL((await r.json()).url);
     if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1') throw Error('Unavailable local game.');
+    if (homePreview) u.searchParams.set('universal-home', homePreview);
+    const backend = rendererParams.get('renderer') || rendererFragment;
+    if (['native', 'legacy', 'webgl', 'fiber'].includes(backend)) u.searchParams.set('renderer', backend);
+    for (const flag of ['webgl', 'worker']) if (rendererParams.has(flag) || rendererFragment === flag) u.searchParams.set(flag, '');
     if (ticket) {
       u.searchParams.set('universal-start', ticket);
       if (presentation) {
@@ -67,6 +77,7 @@ async function enter(id, mode, ticket, field, endorLook) {
         working('Opening the selected mod');
       }
     } else if (mode !== 'title') u.searchParams.set('universal-mode', mode);
+    if (checkpoint) u.searchParams.set('campaign-save-token', checkpoint);
     if (field) {
       u.searchParams.set('world',field.world); u.searchParams.set('domain',field.domain);
       if (typeof field.file === 'string') u.searchParams.set('field-map', field.file.slice(0, 260));
@@ -86,7 +97,12 @@ async function enter(id, mode, ticket, field, endorLook) {
       u.searchParams.set('endor-presentation',endorLook==='showers'?'ultra':endorLook);
       if(endorLook==='showers')u.searchParams.set('endor-forecast','showers');
     }
-    if(id==='stock' && /^(yavin|tatooine|hoth|geonosis|naboo|utapau)-(remaster|original)$/.test(endorLook)){const [planet,mode]=endorLook.split('-');u.searchParams.set(planet+'-presentation',mode==='remaster'?'ultra':'original');}
+    const landscape = landscapeLook(endorLook);
+    if (id==='stock' && landscape) {
+      const [,planet,mode,sky] = landscape;
+      u.searchParams.set(planet+'-presentation',mode==='remaster'?'ultra':'original');
+      if (sky) u.searchParams.set('dantooine-sky', sky);
+    }
     if (id === 'stock' && ['vehicle-wrecks', 'infantry-ragdolls', 'combined-arms', 'ground-offensive'].includes(endorLook))
       u.searchParams.set('wreck-battle', endorLook === 'vehicle-wrecks' ? 'armor' : endorLook === 'combined-arms' ? 'combined' : endorLook === 'ground-offensive' ? 'offensive' : 'infantry');
     current = u.origin;
@@ -94,8 +110,10 @@ async function enter(id, mode, ticket, field, endorLook) {
     veil.hidden = true;
     frame.src = u.href;
     if (!presentation) frame.focus();
+    return true;
   } catch (e) {
     if (presentation) uncover();
+    if (checkpoint) throw e;
     if (current) frame.contentWindow.postMessage({ kind: 'universal-error', error: e.message }, current);
     else {
       status.textContent = e.message;
@@ -106,9 +124,14 @@ async function enter(id, mode, ticket, field, endorLook) {
     busy = false;
   }
 }
+const campaignSaves = campaignSaveHost(frame, (id, token) => enter(id, 'recent-save', null, null, null, token));
 addEventListener('message', e => {
   const m = e.data;
   if (!current || e.source !== frame.contentWindow || e.origin !== current) return;
+  if (typeof m?.kind === 'string' && m.kind.startsWith('campaign-save-')) {
+    void campaignSaves(m, e.origin);
+    return;
+  }
   if (m?.kind === 'read-player-preferences' || m?.kind === 'save-player-preferences') {
     // A private launcher record, never a request to read or write an arbitrary storage key.
     // Read the current record for each merge so another tab's unrelated edit survives.
@@ -155,5 +178,9 @@ addEventListener('message', e => {
   else if (m.kind === 'universal-select' && ['title', 'modes', 'customize', 'campaigns', 'profile-play', 'conquest', 'story', 'skirmish', 'instant', 'continue', 'load', 'load-conquest', 'load-story', 'load-skirmish', 'load-instant', 'load-tutorial'].includes(m.mode))
     enter(m.id, m.mode);
 });
+// The host deliberately serves only exact paths. Put the optional authored sky in
+// the local showcase fragment, not a query on the host URL.
+const landscapeLook = look => /^(dantooine)-(remaster|original)(?::(Dantooine_Morning|(?:Sunrise|Noon)_(?:Clear|Rain)))?$/.exec(look) ||
+  /^(yavin|tatooine|hoth|geonosis|naboo|utapau)-(remaster|original)$/.exec(look);
 const play=location.hash.slice(1);
-enter('stock','title',null,null,['vehicle-wrecks','infantry-ragdolls','combined-arms','ground-offensive'].includes(play) || /^(yavin|tatooine|hoth|geonosis|naboo|utapau)-(remaster|original)$/.test(play)?play:play==='endor-showers'?'showers':play==='endor-ultra'?'ultra':play==='endor-original'?'original':null);
+enter('stock','title',null,null,['vehicle-wrecks','infantry-ragdolls','combined-arms','ground-offensive'].includes(play) || landscapeLook(play)?play:play==='endor-showers'?'showers':play==='endor-ultra'?'ultra':play==='endor-original'?'original':null);

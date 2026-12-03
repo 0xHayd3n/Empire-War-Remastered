@@ -12,6 +12,7 @@ import { shaderScene } from './landinstances.js';
 import { prepareJungle } from './jungle-canopy.js';
 import { drawFloorSlots } from './endor-habitat.js';
 import { composeGround } from './ground-composition.js';
+import { rootSteppeGround } from './steppe-cover.js';
 import { prepareOutskirts } from './scenic-outskirts.js';
 import { groundZones } from './ground-zones.js';
 import { landscapeBinding } from './landscape-binding.js';
@@ -22,9 +23,9 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
     originalGrid = ground.userData.makeSoilGrid;
   const status = (ground.userData.reviewedLandscape = { state: 'idle', active: false }),
     old = used.map((_, s) => [U.texU.value[s].w, U.texV.value[s].w]);
-  let data, jungle, outskirts, floor, material, patch, ids, palette, mean, weightsMap;
+  let data, jungle, outskirts, detail, scenery, floor, material, patch, ids, palette, mean, weightsMap;
   function soilAt(i,raw){const s=t.paint.slot.get(raw);if(s===undefined)return null;if(!floor?.corner||floor.authorized(i,s))return palette[raw];
-    const key=Math.floor(i/t.size)*floor.width+i%t.size,color=[0,0,0];for(let q=0;q<7;q++){const w=floor.corner(key,q),rgb=palette[used[floor.slots[q]]];if(w)for(let k=0;k<3;k++)color[k]+=w*rgb[k];}return color;}
+    const key=Math.floor(i/t.size)*floor.width+i%t.size,color=[0,0,0];for(let q=0;q<floor.slots.length;q++){const w=floor.corner(key,q),rgb=palette[used[floor.slots[q]]];if(w)for(let k=0;k<3;k++)color[k]+=w*rgb[k];}return color;}
   const grid = () => {
     t.paint.soilGrid?.tex.dispose();
     t.paint.soilGrid = null;
@@ -43,7 +44,8 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
       drawFloorSlots(t);
     }
     ground.material = on ? material : stock;
-    if(outskirts)outskirts.group.visible=on;
+    outskirts?.setVisible(on);
+    scenery?.update(on);
     ground.userData.soil = on ? mean : originalSoil;
     ground.userData.makeSoilGrid = on
       ? () => soilGrid(t, palette, mean, 20, null, floor ? soilAt : null)
@@ -56,6 +58,8 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
     patch?.dispose();
     jungle?.dispose();
     outskirts?.dispose(); outskirts=null;
+    detail?.dispose(); detail=null;
+    scenery?.dispose(); scenery=null;
     weightsMap?.dispose();
     material?.dispose();
     data?.dispose();
@@ -122,7 +126,7 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
       defines: { BIOME_RECIPE: 1, ...(weightsMap?{GROUND_COMPOSITION:1}:{}) },
       uniforms: {
         ...U,
-        ...(weightsMap?{canopyMap:{value:weightsMap},groundMixA:{value:new T.Vector4(...floor.slots.slice(0,4))},groundMixB:{value:new T.Vector4(...floor.slots.slice(4),1)}}:{}),
+        ...(weightsMap?{canopyMap:{value:weightsMap},groundMixA:{value:new T.Vector4(...floor.slots.slice(0,4))},groundMixB:{value:new T.Vector4(...floor.slots.slice(4,7),floor.slots.length===8?64+floor.slots[7]:1)}}:{}),
         map: { value: data.maps[0] },
         bump: { value: data.maps[1] },
         soilColor: { value: data.maps[0] },
@@ -131,6 +135,22 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
       }
     });
     if(recipe.outskirts){outskirts=await prepareOutskirts(g,t,material,recipe.outskirts,jungle?.scenicCrown,signal,recipe.composition?.deposition);if(signal.aborted){dispose();return;}}
+    if (recipe.detail) {
+      const { prepareHabitatDetail } = await import('./habitat-detail.js');
+      if (signal.aborted) { dispose(); return; }
+      detail = await prepareHabitatDetail(g, t, floor, recipe.detail, signal);
+      if (signal.aborted) { dispose(); return; }
+      if (recipe.composition?.planting) {
+        status.groundRooting=rootSteppeGround(floor,recipe.composition.planting,detail.grassRoots);
+        weightsMap.needsUpdate=true;
+      }
+    }
+    if (recipe.scenery) {
+      const {prepareStockScenery} = await import('./stock-scenery-scan.js');
+      if (signal.aborted) { dispose(); return; }
+      scenery=await prepareStockScenery(g,recipe.scenery,first,signal);
+      if (signal.aborted) { dispose(); return; }
+    }
     ground.material = material;
     try {
       patch = reliefPatch(ground, t, data.height, ids, floor.sample ? floor : null);
@@ -142,6 +162,7 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
     if (renderer.compileAsync) {
       const warm = new T.Scene();
       for (const m of [stock, material]) warm.add(new T.Mesh(ground.geometry, m));
+      for (const m of scenery?.shaders||[]) warm.add(new T.Mesh(ground.geometry, m));
       await renderer.compileAsync(warm, g.camera, shaderScene(g.scene));
       if (signal.aborted) {
         dispose();
@@ -174,6 +195,8 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
       width: data.maps[0].image.width,
       job:recipe.job,
       outskirts:outskirts?.receipt,
+      detail:detail?.receipt,
+      scenery:scenery?.receipt,
       grove: jungle?.groveStats,
       canopy: jungle?.stats
     });
@@ -185,6 +208,7 @@ export function reviewedLandscape(ground, t, used, map, renderer, signal, recipe
     update(g, on) {
       swap(on);
       patch.update(g.view, on);
+      detail?.update(on, g.view);
       jungle?.update(on, patch);
       status.reliefTriangles = patch.triangles;
       status.reliefRange = patch.triangles ? patch.heightRange : 0;

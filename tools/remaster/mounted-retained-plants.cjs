@@ -18,7 +18,16 @@ module.exports=async function retained(body,page,out,PNG){
     }return result;};cleanup.push(()=>batches.collect=collect);}
   const masks=new Map();window.retainMask=(role,on)=>{if(on){for(const [m,visible]of masks)m.visible=visible;masks.clear();return;}for(const p of groups.get(role))p.grp.traverse(m=>{if(m.isMesh){masks.set(m,m.visible);m.visible=false;}});};
   window.retainRead=(role,c)=>[...hits].filter(p=>groups.get(role).includes(p)&&Math.hypot(p.x-c[0],p.y-c[1])<35).map(p=>p.modelFile+'@'+p.x+'/'+p.y).sort();window.retainClear=()=>hits.clear();window.retainEnd=()=>{retainMask(null,true);cleanup.forEach(f=>f());};
-  const centres={};for(const [role,rows]of groups){const viable=rows.filter(p=>p.x>700&&p.x<3040&&p.y>700&&p.y<3040).sort((a,b)=>Math.hypot(a.x-1200,a.y-1550)-Math.hypot(b.x-1200,b.y-1550));centres[role]=[viable[0].x,viable[0].y];}
+  const centres={}, steppe = recipe.composition?.kind==='river-steppe';
+  for (const [role,rows] of groups) {
+    const [x,y] = steppe ? ({'low-cover':[2330,2220],'shore-reeds':[4560,2190],'scattered-trees':[2387,3136]})[role] : [1200,1550];
+    const viable=rows.filter(p=>steppe
+      ? p.x>game.map.playMin[0]+100 && p.x<game.map.playMax[0]-100 && p.y>game.map.playMin[1]+100 && p.y<game.map.playMax[1]-100
+      : p.x>700&&p.x<3040&&p.y>700&&p.y<3040)
+      .sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y));
+    if (!viable.length) throw Error('No interior foliage control for '+role);
+    centres[role]=[viable[0].x,viable[0].y];
+  }
   return {centres,maximum:g.cam.steps.at(-1)[0]};});
  const roles=Object.keys(setup.centres),a={mode:'retained-draws',roles,maximum:setup.maximum,samples:[],controls:[]};
  try{for(const role of roles){let ref;const xy=setup.centres[role];for(const d of [128,380,681,900,setup.maximum,128]){const c=[...xy,d,await body.evaluate((_,x)=>game.viewTilt(x),d),-1.5];await body.evaluate(()=>retainClear());await body.evaluate((_,c)=>yavinDraw({c,on:true,warmFrames:5}),c);const roots=await body.evaluate((_,a)=>retainRead(...a),[role,c]);if(!ref)ref=roots;if(!ref.length||JSON.stringify(ref)!==JSON.stringify(roots))throw Error('Retained foliage not drawn through zoom: '+JSON.stringify([role,d,ref,roots]));a.samples.push({role,d,roots:roots.length,same:true});if((d===128||d===setup.maximum)&&!a.controls.some(x=>x.role===role&&x.d===d)){const stem=`foliage-${role}-${d}`,on=PNG.sync.read(await page.screenshot({path:path.join(out,stem+'.png')}));await body.evaluate((_,role)=>retainMask(role,false),role);try{await body.evaluate((_,c)=>yavinDraw({c,on:true,warmFrames:3}),c);const off=PNG.sync.read(await page.screenshot({path:path.join(out,stem+'-off.png')}));let pixels=0;for(let y=Math.floor(.18*on.height);y<.66*on.height;y++)for(let x=Math.floor(.23*on.width);x<.77*on.width;x++){const i=4*(y*on.width+x);if([0,1,2].reduce((s,k)=>s+Math.abs(on.data[i+k]-off.data[i+k]),0)>18)pixels++;}a.controls.push({role,d,stem,pixels});}finally{await body.evaluate(()=>retainMask(null,true));}}}}

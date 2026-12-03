@@ -62,6 +62,8 @@ const GRAPHS = [
 ];
 export const reportGraphs = GRAPHS.map(g=>g.tab);
 const short = n => (n >= 100000 ? `${(n / 1000).toFixed(0)}k` : n >= 10000 ? `${(n / 1000).toFixed(1)}k` : num(n));
+import { markPortrait } from './portraitbadge.js';
+
 const colorHex = c => (c && c.getHexString ? '#' + c.getHexString() : '#c3ab02');
 const nameOf = type => T(type.str('Text_ID'), type.name.replace(/_/g, ' '));
 const crests = new Map();
@@ -845,6 +847,7 @@ export class SpectatorView {
           const c = el('span', 'sp-chip ' + cls, row.items);
           const icon = iconUrl(iconNameFor(type) || '');
           if (icon) c.style.backgroundImage = `url(${icon})`;
+          markPortrait(c, type);
           c.title = title;
           return c;
         };
@@ -1072,7 +1075,7 @@ export class SpectatorView {
     return this.teams.map((_, i) => (Math.max(0, b.v[i] - a.v[i]) / span) * 60);
   }
 
-  report({ losses, planet = '', onExit, rehost = null, me, won, exitLabel = 'Exit' }) {
+  report({ losses, planet = '', onExit, rehost = null, retry = null, me, won, exitLabel = 'Exit', timeline }) {
     const { t, m, totals, stats } = this.freeze(),
       mine = me === undefined ? -1 : this.indexOf(me),
       order = this.teams
@@ -1122,12 +1125,14 @@ export class SpectatorView {
         const c = el('span', 'sp-chip', strip);
         const ic = iconUrl(iconNameFor(ty) || '');
         if (ic) c.style.backgroundImage = `url(${ic})`;
+        markPortrait(c, ty);
         c.title = `${nameOf(ty)} ×${n}`;
         if (n > 1) el('em', '', c, '×' + n);
       }
       if (lost.length > 32) el('span', 'sp-rep-more', strip, `+${lost.length - 32} more`);
     }
     const watch = this.graphs(el('div', 'sp-rep-chart', panel));
+    timeline?.(panel);
     const foot = el('div', 'sp-rep-foot', panel);
     const close = () => {
       watch?.disconnect();
@@ -1139,6 +1144,14 @@ export class SpectatorView {
       b.onclick = () => {
         close();
         rehost();
+      };
+    }
+    if (retry) {
+      const b = el('button', 'sp-rep-btn', foot, 'Retry drill');
+      b.type = 'button';
+      b.onclick = () => {
+        close();
+        retry();
       };
     }
     const exit = el('button', 'sp-rep-btn main', foot, exitLabel);
@@ -1298,6 +1311,7 @@ export class SpectatorView {
         const ic = el('span', 'sp-chip', row);
         const url = iconUrl(iconNameFor(r.type) || '');
         if (url) ic.style.backgroundImage = `url(${url})`;
+        markPortrait(ic, r.type);
         el('span', 'nm', row, nameOf(r.type) + (r.n > 1 ? ` ×${r.n}` : ''));
         if (r.by) {
           const by = el('span', 'by', row, 'by ' + r.by);
@@ -1492,6 +1506,7 @@ export class SpectatorView {
       (item.target ? ` at <span class="at"></span>` : '') +
       `</span>` +
       (go ? `<span class="loc" title="Move the camera there">${SVG.locate}</span>` : '');
+    markPortrait(r.querySelector('.ic'), item.type);
     r.querySelector('.who').textContent = item.who;
     r.querySelector('b').textContent = nameOf(item.type);
     if (item.by) {

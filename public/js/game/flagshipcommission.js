@@ -1,7 +1,7 @@
 // One commission per campaign. The log holds only a temporary confirmation;
 // ownership, orbital location, the quoted price and condition are rechecked on use.
 import { db } from '../gamedata.js';
-import { designateFlagship, eligibleCruiser, flagshipMode, repairVessel } from './campaignvessels.js';
+import { designateFlagship, eligibleCruiser, flagshipMode, repairVessel, crewBonus } from './campaignvessels.js';
 import { conflictAt } from './galacticrelation.js';
 import { flagshipName, conditionLabel } from './flagshiplabel.js';
 const known = (g, p) =>
@@ -104,6 +104,7 @@ export function flagshipRows(g, prompt, choose) {
   const { f, u } = ship,
     p = berth(g, f);
   text(`${flagshipName} · ${p ? label(p) : f.leg ? 'in transit' : 'deployed'} · ${conditionLabel(u.vessel.condition)}`);
+  if (g.universalRules?.veteranCrews) text(`Crew service: ${u.vessel.service || 0} engagements survived · +${crewBonus(u.vessel)}% shield recharge`);
   if (!u.vessel.condition) return out;
   const quote = repairQuote(g);
   if (!quote) {

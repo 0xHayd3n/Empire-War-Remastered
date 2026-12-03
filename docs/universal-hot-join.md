@@ -13,12 +13,9 @@ The reference behavior is Browser Edition through `b2d1821d`. The mounted stock 
 ```sh
 npm ci --prefix lobby
 node --test tools/test-hot-join.mjs
-BASE_URL=http://127.0.0.1:9616/ node tools/check-universal-hot-join.cjs
-BASE_URL=http://127.0.0.1:9616/ node tools/check-universal-hot-join.cjs space-battlefront --reclaim --direct
-BASE_URL=http://127.0.0.1:9616/ node tools/check-universal-hot-join.cjs land --reclaim
-BASE_URL=http://127.0.0.1:9616/ node tools/check-coop-arrival.cjs
+BASE_URL=http://127.0.0.1:9616/ npm run check:hot-join:mounted
 ```
 
-The browser matrix uses a private loopback lobby with matching stock data. By default it forces relay; `--direct` requires WebRTC for the late entrant. The space Battlefront run also moves the guest through the hangar, presses **E** at a real pad and checks the pilot label on the host. `--reclaim` closes the first guest's context and requires a new participant to get the released seat. The co-op check is a separate control with Hot join off; it exercises the original Reinforcements picker and Guard on arrival.
+Run the mounted gate against the built candidate with a stock FoC installation before promoting hot join. The browser matrix uses a private loopback lobby with matching stock data. By default it forces relay; `--direct` requires WebRTC for the late entrant. The space Battlefront run also moves the guest through the hangar, presses **E** at a real pad and checks the pilot label on the host. `--reclaim` closes the first guest's context and requires a new participant to get the released seat. The co-op check is a separate control with Hot join off; it exercises the original Reinforcements picker and Guard on arrival.
 
-These checks do not establish WAN connectivity, mixed builds, Workshop compatibility, entry during a linked campaign battle, or hosted lobby rollout. Listing games already in battle needs a server that preserves the `hotjoin` listing field; private join codes do not depend on that listing feature.
+These checks do not establish WAN connectivity, mixed builds, Workshop compatibility, entry during a linked campaign battle, or hosted lobby rollout. Listing games already in battle needs a server that preserves the `hotjoin` listing field; private join codes do not depend on that listing feature. Before advertising in-battle room discovery on a hosted lobby, verify a running room is listed there and can be joined from the list.

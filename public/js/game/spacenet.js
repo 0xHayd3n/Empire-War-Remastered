@@ -411,11 +411,12 @@ export class SpaceNet {
     return { map, list };
   }
 
+  seatOf(peer) {
+    return (this.game.setup.players || []).findIndex(c => (c.human && c.peer === peer) || c.peers?.includes(peer));
+  }
+
   playerOf(peer) {
-    const g = this.game,
-      w = this.world,
-      i = (g.setup.players || []).findIndex(c => (c.human && c.peer === peer) || (c.peers && c.peers.includes(peer)));
-    return (i >= 0 && w.players[i]) || g.human;
+    return this.world.players[this.seatOf(peer)] || this.game.human;
   }
 
   hostMessage(from, m) {
@@ -487,8 +488,7 @@ export class SpaceNet {
     if (!this.peers.has(peer) || !Number.isSafeInteger(r) || r <= (this.boardRequests.get(peer) || 0) || !Number.isInteger(i)) return;
     this.boardRequests.set(peer, r);
     const w = this.world,
-      seat = this.game.setup.players.findIndex(c => c.human && (c.peer === peer || c.peers?.includes(peer))),
-      p = w.players[seat],
+      p = w.players[this.seatOf(peer)],
       H = p && this.game.spaceShooter?.director?.hangarOf(p.team),
       sl = H?.slots[i];
     if (this.remote.has(peer) || !H || H.gone || !sl?.type || sl.type.name !== type || !H.ready(i)) return deny();

@@ -29,6 +29,8 @@ const base = process.env.BASE_URL || 'http://127.0.0.1:8590/';
           localStorage.setItem('swr.mpname', name);
           localStorage.setItem('swr.mptype', 'space');
           localStorage.setItem('swr.game', 'foc');
+          // This fixture exercises the native reinforcement picker and its guard action.
+          localStorage.setItem('swr-ui-layout-v1-space', JSON.stringify({ presentation: 'original' }));
         },
         { relay, name, relayOnly: !!(process.env.EW_CHECK_COOP_REJOIN || process.env.EW_CHECK_FINAL_COOP) }
       );

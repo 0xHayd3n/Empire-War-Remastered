@@ -6,6 +6,9 @@ const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { launchBrave } = require('./brave-browser.cjs');
 const { worker } = require('./test-relay-fixture.cjs');
+const { walkAndBoard } = require('./battlefront-walk-fixture.cjs');
+const reclaim = process.argv.includes('--reclaim');
+const direct = process.argv.includes('--direct');
 const kinds = ['land', 'space', 'land-battlefront', 'space-battlefront', 'instant', 'campaign'];
 const base = process.env.BASE_URL || 'http://127.0.0.1:9596/';
 
@@ -23,13 +26,13 @@ async function run(browser, relay, kind) {
   async function open(name, code) {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
     contexts.push(ctx);
-    await ctx.addInitScript(({ relay, name, type, shooter }) => {
-      RTCPeerConnection.prototype.createOffer = () => Promise.reject(Error('Relay-only fixture'));
+    await ctx.addInitScript(({ relay, name, type, shooter, direct }) => {
+      if (!direct) RTCPeerConnection.prototype.createOffer = () => Promise.reject(Error('Relay-only fixture'));
       localStorage.setItem('swr.lobby', relay);
       localStorage.setItem('swr.mpname', name);
       localStorage.setItem('swr.mptype', type);
       localStorage.setItem('swr-shooter', shooter ? '1' : '0');
-    }, { relay, name, type: space ? 'space' : instant ? 'instant' : campaign ? 'campaign' : 'land', shooter });
+    }, { relay, name, type: space ? 'space' : instant ? 'instant' : campaign ? 'campaign' : 'land', shooter, direct });
     const page = await ctx.newPage();
     page.setDefaultTimeout(40000);
     page.on('pageerror', e => errors.push(String(e.stack || e.message).split('\n').slice(0, 5).join('\n')));
@@ -45,7 +48,7 @@ async function run(browser, relay, kind) {
       await box.fill(code);
       await box.press('Enter');
     }
-    return { page, frame, ui, button };
+    return { page, frame, ui, button, ctx };
   }
   try {
     const h = await open('Fixture Host');
@@ -87,13 +90,17 @@ async function run(browser, relay, kind) {
       .catch(async e => { console.error('Host before join:', await h.frame.evaluate(state), errors); throw e; });
     const before = await h.frame.evaluate(state);
     console.log(`${kind}: host running, opening guest`);
-    const g = await open('Late Fixture', code);
-    await g.button('IDC_PLAYER_NAME_1').click();
-    await g.ui.getByText('Take this slot', { exact: true }).last().click();
-    await g.frame.waitForFunction(() => {
-      const a = window.game, lock = a?.lock || a?.net?.lock;
-      return a?.setup?.hotjoin && !a.warming && (lock?.epoch > 0 && lock?.tick > 10 || a.world?.time > 2 && (a.shooterNet?.ready || a.spaceNet?.started));
-    }, undefined, { timeout: 155000, polling: 250 }).catch(async e => { console.error('Guest after join:', await g.frame.evaluate(state), errors); throw e; });
+    async function joinRunning(name, afterEpoch) {
+      const g = await open(name, code);
+      await g.button('IDC_PLAYER_NAME_1').click();
+      await g.ui.getByText('Take this slot', { exact: true }).last().click();
+      await g.frame.waitForFunction(epoch => {
+        const a = window.game, lock = a?.lock || a?.net?.lock;
+        return a?.setup?.hotjoin && !a.warming && (lock?.epoch > epoch && lock?.tick > 30 || a.world?.time > 2 && (a.shooterNet?.ready || a.spaceNet?.started));
+      }, afterEpoch ?? 0, { timeout: 155000, polling: 250 }).catch(async e => { console.error('Guest after join:', await g.frame.evaluate(state), errors); throw e; });
+      return g;
+    }
+    const g = await joinRunning('Late Fixture', before.epoch);
     const [host, guest] = await Promise.all([h.frame.evaluate(state), g.frame.evaluate(state)]);
     assert.equal(guest.mode, host.mode);
     assert.equal(guest.map, host.map);
@@ -108,7 +115,32 @@ async function run(browser, relay, kind) {
       if (campaign) assert.notEqual(guest.faction, host.faction);
       else assert(guest.me !== host.me && Math.abs(host.time - guest.time) < 2);
       const matched = host.hashes.filter(([tick, hash]) => guest.hashes.some(([at, got]) => tick === at && hash === got));
-      if (host.hashes.length && guest.hashes.length) assert(matched.length, 'host and guest should share a state hash');
+      assert(matched.length, 'host and guest must share a state hash');
+    }
+    if (direct) {
+      const mode = await g.frame.evaluate(() => {
+        const a = game, s = a.spaceNet?.session || a.shooterNet?.session || a.lock?.session || a.net?.lock?.session;
+        return (s?.raw || s)?.links?.get(0)?.mode;
+      });
+      assert.equal(mode, 'direct', 'this test specifically requires WebRTC');
+    }
+    if (space && shooter) {
+      const pad = await walkAndBoard(g);
+      await h.frame.waitForFunction(team => [...game.spaceNet.remote.values()].some(r => r.me.player.team.id === team && game.spaceNet.pilotName(r.me) === 'Late Fixture'),
+        pad.team, { timeout: 18000 });
+      console.log(`${kind}: late guest walked, boarded pad ${pad.i} with E, and the host resolved the pilot name`);
+    }
+    if (reclaim) {
+      await g.ctx.close();
+      await h.frame.waitForFunction(() => {
+        const a = game, mgr = a.shooterNet?.hot || a.spaceNet?.hot || a.lock?.hot || a.net?.lock?.hot;
+        return mgr?.seats.some(s => s.was === 'Late Fixture' && s.peer === null);
+      }, undefined, { timeout: 50000, polling: 250 });
+      const replacement = await joinRunning('Replacement Fixture', guest.epoch);
+      const next = await replacement.frame.evaluate(state);
+      assert.equal(next.me, guest.me, 'replacement must receive the released seat, not the host’s side');
+      if (!shooter) assert(next.epoch > guest.epoch, 'replacement must join a new snapshot epoch');
+      console.log(`${kind}: a disconnected seat reopened and was reclaimed`);
     }
     assert.deepEqual(errors, []);
     console.log(`PASS ${kind}: late guest took a running seat`, { before, host, guest });
@@ -118,7 +150,7 @@ async function run(browser, relay, kind) {
 }
 
 (async () => {
-  const cases = process.argv.slice(2);
+  const cases = process.argv.slice(2).filter(arg => arg !== '--reclaim' && arg !== '--direct');
   assert(cases.every(k => kinds.includes(k)), kinds.join(', '));
   const service = worker(mkdtempSync(join(tmpdir(), 'ew-universal-hot-join-')), +(process.env.SWR_BF_RELAY_PORT || 9117));
   let browser;

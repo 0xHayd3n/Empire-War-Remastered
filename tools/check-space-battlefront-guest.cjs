@@ -5,6 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { launchBrave } = require('./brave-browser.cjs');
 const { worker } = require('./test-relay-fixture.cjs');
+const { walkAndBoard } = require('./battlefront-walk-fixture.cjs');
 const base = process.env.BASE_URL || 'http://127.0.0.1:9556/';
 const direct = process.argv.includes('--direct');
 
@@ -65,43 +66,7 @@ const direct = process.argv.includes('--direct');
     await hostCraft.first().click();
     await host.ui.locator('.ss-launch:visible:enabled').click();
     await host.frame.waitForFunction(() => game.spaceShooter.state === 'fly' && !!game.spaceShooter.me, undefined, { timeout: 25000 });
-    const hangarCard = guest.ui.locator('.ss-ship:visible').filter({ has: guest.ui.getByText('Hangar', { exact: true }) });
-    await hangarCard.first().click({ timeout: 50000 });
-    await guest.ui.locator('.ss-launch:visible:enabled').click();
-    await guest.frame.waitForFunction(() => game.spaceShooter.state === 'foot', undefined, { timeout: 17000 });
-    const start = await guest.frame.evaluate(() => {
-      const { x, y, P } = game.spaceShooter.foot;
-      return { x, y, P };
-    });
-    // Walk to a real ready pad using the existing input bindings. Read only the
-    // walker and pad geometry to choose W/A/S/D; no teleport, fake replicated
-    // data, or direct call to the boarding action.
-    for (let n = 0; n < 70; n++) {
-      const move = await guest.frame.evaluate(() => {
-        const F = game.spaceShooter.foot, H = F.H;
-        if (F.near >= 0) return { near: F.near, x: F.x, y: F.y };
-        const ready = H.slots.filter((_, i) => H.ready(i)).sort((a, b) => Math.hypot(a.x - F.x, a.y - F.y) - Math.hypot(b.x - F.x, b.y - F.y));
-        const p = ready[0];
-        if (!p) return null;
-        const dx = p.x - F.x, dy = p.y - F.y, c = Math.cos(F.yaw), s = Math.sin(F.yaw);
-        const f = c * dx + s * dy, side = s * dx - c * dy;
-        return { key: Math.abs(f) > Math.abs(side) ? f > 0 ? 'w' : 's' : side > 0 ? 'd' : 'a' };
-      });
-      if (move?.near >= 0) break;
-      if (!move) { await guest.page.waitForTimeout(200); continue; }
-      await guest.page.keyboard.down(move.key);
-      try { await guest.page.waitForTimeout(300); } finally { await guest.page.keyboard.up(move.key); }
-    }
-    const pad = await guest.frame.evaluate(() => {
-      const F = game.spaceShooter.foot;
-      return { i: F.near, x: F.x, y: F.y, team: game.human.team.id };
-    });
-    assert(pad.i >= 0 && Math.hypot(pad.x - start.x, pad.y - start.y) > start.P, JSON.stringify({ start, pad }));
-    await guest.page.keyboard.press('e');
-    await guest.frame.waitForFunction(i => {
-      const s = game.spaceShooter, n = game.spaceNet;
-      return s.state === 'fly' && s.home?.i === i && n.own !== null && !!s.me?.obj?.visible && !!(s.me.seenBy & game.world.viewer.bit);
-    }, pad.i, { timeout: 25000, polling: 100 });
+    const pad = await walkAndBoard(guest);
     await host.frame.waitForFunction(() => [...game.spaceNet.remote.values()].some(r => game.spaceNet.pilotName(r.me) === 'Guest Pilot'), undefined, { timeout: 22000 });
     const result = await host.frame.evaluate(team => {
       const g = game, n = g.spaceNet;

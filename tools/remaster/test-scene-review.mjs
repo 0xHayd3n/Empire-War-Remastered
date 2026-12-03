@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { readSceneReview, sceneCss, scenePanels, SceneReviewError } from './scene-review.mjs';
 import { requireResolvedSceneDirection } from './scene-direction.mjs';
@@ -306,7 +307,10 @@ test('panels show cropped refs with full sources, then low and command frames un
       for (const suffix of Object.keys(w.states)) {
         const name = `${low}-${suffix}.png`;
         assert.ok(html.includes(name), `missing ${name}`);
-        assert.ok(html.includes(pathToFileUrl(w.dir, name)), `missing file link for ${name}`);
+        const href = pathToFileUrl(w.dir, name);
+        assert.ok(html.includes(href), `missing file link for ${name}`);
+        // The link must resolve back to the capture, not merely look like a file URL.
+        assert.equal(fileURLToPath(href), path.join(w.dir, name), `unresolvable file link for ${name}`);
       }
       assert.ok(html.includes(`<code>${view}</code>`), `missing view id ${view}`);
     }
@@ -585,6 +589,9 @@ test('an unreadable reference size falls back to a containing crop, not a stretc
   }
 });
 
+// Build the expected href from the real path so POSIX absolute paths (/tmp/...),
+// Windows drive paths (C:\...) and UNC paths all resolve the same way the generator's
+// pathToFileURL does. Hand-joining 'file:///' produced file:////tmp/... on Linux.
 function pathToFileUrl(dir, name) {
-  return new URL('file:///' + path.join(dir, name).replace(/\\/g, '/')).href;
+  return pathToFileURL(path.join(dir, name)).href;
 }

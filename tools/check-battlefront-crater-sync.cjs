@@ -40,6 +40,7 @@ const port = +(process.env.SWR_BF_RELAY_PORT || (direct ? 9028 : 9027));
             try {
               const m = JSON.parse(text);
               if (m?.k === 'sh-s' && Array.isArray(m.pl)) return 'sh-s:roster';
+              if (m?.k === 'sh-all' && !Array.isArray(m.cr)) return 'sh-all:missing-craters';
               return m && m._part !== undefined ? 'part' : String((m && m.k) || '?');
             } catch {
               return '?';
@@ -100,10 +101,12 @@ const port = +(process.env.SWR_BF_RELAY_PORT || (direct ? 9028 : 9027));
     // Safe transport metadata: link mode, channel and ICE state, and the meter's
     // message-kind counts. Never SDP, candidates, addresses or credentials.
     const transport = ({ frame }) => frame.evaluate(() => {
-      const net = game.shooterNet, peer = net.role === 'host' ? [...net.peers][0] : 0;
+      const net = game.shooterNet, peer = net.role === 'host' ? net.session.links.keys().next().value : 0;
       const link = net.session.links.get(peer), stats = window.__rtcStats || null;
       return {
         role: net.role, mode: link?.mode ?? null, dc: link?.dc?.readyState ?? null, pc: link?.pc?.connectionState ?? null,
+        peers: net.peers.size, links: net.session.links.size, ready: !!net.ready, battleTime: game.world.time,
+        handlers: net.session.handlers.message?.length || 0, baseline: !!net.cratersIn,
         relayed: stats ? stats.relayed : null, sent: stats?.sent || {}, recv: stats?.recv || {}, bytes: stats?.bytes || {}
       };
     });
@@ -141,19 +144,21 @@ const port = +(process.env.SWR_BF_RELAY_PORT || (direct ? 9028 : 9027));
     await client.ctl('IDC_LAN_START_GAME_BUTTON').click();
     await host.ctl('IDC_LAN_START_GAME_BUTTON').click();
     console.log('Both peers launched');
-    await Promise.all([host, client].map(({ frame }) => frame.waitForFunction(() => !!window.game?.shooterNet && !!game.scars,
-      undefined, { timeout: 105000, polling: 250 }).catch(async error => {
+    // ShooterNet exists before the renderer warms up. Wait for the actual match
+    // loop before starting the short transport deadline, especially on SwiftShader.
+    await Promise.all([host, client].map(({ frame }) => frame.waitForFunction(() => !!window.game?.shooterNet && !!game.scars &&
+      !game.warming && document.getElementById('loading')?.classList.contains('hidden'),
+      undefined, { timeout: 150000, polling: 250 }).catch(async error => {
       console.error('Battlefront start:', errors, await frame.evaluate(() => ({
-        mode: window.game?.setup?.mode, role: window.game?.setup?.shooterNet?.role,
-        loading: document.body.innerText.trim().slice(-350)
+        mode: window.game?.setup?.mode, role: window.game?.setup?.shooterNet?.role, warming: !!window.game?.warming,
+        loading: document.getElementById('loading')?.innerText.trim().slice(-350)
       }))); throw error;
     })));
-    await host.frame.waitForFunction(() => game.shooterNet.peers.size > 0, undefined, { timeout: 40000, polling: 250 });
-    await client.frame.waitForFunction(() => !!game.shooterNet.cratersIn, undefined, { timeout: 40000, polling: 250 }).catch(async error => {
-      console.error('Crater baseline:', errors, await Promise.all([host, client].map(({ frame }) => frame.evaluate(() => {
-        const net = game.shooterNet;
-        return { role: net.role, ready: net.ready, peers: net.peers.size, hostTime: net.hostT, battleTime: game.world.time };
-      }))));
+    await Promise.all([
+      host.frame.waitForFunction(() => game.shooterNet.peers.size > 0, undefined, { timeout: 40000, polling: 250 }),
+      client.frame.waitForFunction(() => !!game.shooterNet.cratersIn, undefined, { timeout: 40000, polling: 250 })
+    ]).catch(async error => {
+      console.error('Crater baseline:', errors, await Promise.all([host, client].map(transport)));
       throw error;
     });
     if (direct) console.log('Direct link up:', JSON.stringify((await directOnly('before stamp')).map(t => ({ role: t.role, mode: t.mode, pc: t.pc }))));

@@ -926,11 +926,14 @@ export async function buildTerrain(t, map, render, signal) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   if (!render?.isMirror) enableTerrainCulling(mesh,t,triAt);
+  lighting.cloudMap.value = mat.uniforms.clouds.value;
+  lighting.cloudAt.value.copy(cloudAt);
   const drift = C.drift || [0, 0, 0];
   mesh.userData.tick = dt => {
     if (updateForest) updateForest(gfx.endorForestFloor === true && !gfx.endorLandscape);
     cloudAt.x += drift[0] * dt;
     cloudAt.y += drift[1] * dt;
+    lighting.cloudAt.value.copy(cloudAt);
   };
   const palette=[];
   mesh.userData.soil=soilColor(t,used,files,palette);

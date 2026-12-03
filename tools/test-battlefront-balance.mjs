@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LandWorld } from '../public/js/game/land.js';
 import { Shooter } from '../public/js/game/shooter.js';
-import { fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy, infantryDraft, vehicleDraft } from '../public/js/game/battlefront-balance.js';
+import { botVehicleStandOff, fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy, infantryDraft, vehicleDraft } from '../public/js/game/battlefront-balance.js';
 
 const foot = (side, extra = {}) => ({
   side, speed: 100, foot: true, maxHealth: 120,
@@ -88,6 +88,21 @@ test('bot drafts use ranged infantry on viable rosters and balanced vehicle tier
   assert.equal(vehicleDraft([light, medium, heavy], () => 0.8), medium);
   assert.equal(vehicleDraft([light, medium, heavy], () => 0.95), heavy);
   assert.equal(vehicleDraft([light, medium], () => 0.95), medium);
+});
+
+test('the live objective favors unclaimed posts, then spreads bots away from friendly arrivals', () => {
+  const unit = { side: 0, x: 0, y: 0 };
+  const held = { side: 1, x: 300, y: 0 };
+  const free = { side: -1, x: 390, y: 0 };
+  const clear = { side: -1, x: 450, y: 400 };
+  const w = { points: [held, free, clear], units: [unit], ally: (a, b) => a === b };
+  const sh = Object.assign(Object.create(Shooter.prototype), { world: w, destOf: u => u.dest });
+  assert.equal(sh.objective(unit), free);
+  w.units.push(...Array.from({ length: 4 }, () => ({ side: 0, captures: true, dest: free })));
+  assert.equal(sh.objective(unit), clear);
+  assert.equal(botVehicleStandOff({ range: 500 }, { range: 350 }), 297.5);
+  assert.equal(botVehicleStandOff({ range: 500 }, { range: 50 }), 200);
+  assert.equal(botVehicleStandOff({ range: 500 }, {}), 500);
 });
 
 test('the live reinforcement owner reserves vehicle capacity until the shuttle resolves', () => {

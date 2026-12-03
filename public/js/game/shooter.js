@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { markPortrait } from './portraitbadge.js';
 import { db, spawnList } from '../gamedata.js';
 import { boardBattlefront, matchRules } from './battlefrontrules.js';
-import { activeBotVehicles, finishLastStands, infantryDraft, nearestLastStandEnemy, regularSoldier, vehicleDraft } from './battlefront-balance.js';
+import { activeBotVehicles, botVehicleStandOff, finishLastStands, infantryDraft, nearestLastStandEnemy, preferredCapturePost, regularSoldier, vehicleDraft } from './battlefront-balance.js';
 import { padAxis, loadShooterConfig, saveShooterPreferences, shooterFields } from './shooterpreferences.js';
 import { heightAt } from './terrain.js';
 import { costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, landHealth } from './land.js';
@@ -2361,7 +2361,7 @@ export class Shooter {
         this.vorder(q, o.x, o.y);
         vs.halt = now + VEH.run;
         vs.held = true;
-      } else if (now >= vs.gap && this.destOf(v) && d <= v.range && this.sees(v, t)) {
+      } else if (now >= vs.gap && this.destOf(v) && d <= botVehicleStandOff(v, t) && this.sees(v, t)) {
         const p = this.destOf(v);
         vs.later = p ? [p.x, p.y] : null;
         vs.halt = now + VEH.halt;
@@ -2467,17 +2467,10 @@ export class Shooter {
     const stand = nearestLastStandEnemy(this, u);
     if (stand) return stand;
     const w = this.world;
+    const post = preferredCapturePost(this, u);
+    if (post) return post;
     let best = null,
       bd = Infinity;
-    for (const p of w.points) {
-      if (p.locked || (p.side >= 0 && w.ally(p.side, u.side))) continue;
-      const d = Math.hypot(p.x - u.x, p.y - u.y);
-      if (d < bd) {
-        bd = d;
-        best = p;
-      }
-    }
-    if (best) return best;
     for (const e of w.units) {
       if (e.dead || e.inside || e.side < 0 || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);

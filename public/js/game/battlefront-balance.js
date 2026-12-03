@@ -109,6 +109,31 @@ export function vehicleDraft(classes, random) {
   return undefined;
 }
 
+export function botVehicleStandOff(vehicle, target) {
+  const reach = vehicle.range;
+  return Math.max(reach * 0.4, Math.min(reach, target.range > 0 ? target.range * 0.85 : reach));
+}
+
+export function preferredCapturePost(shooter, unit) {
+  const w = shooter.world;
+  let best = null, score = Infinity;
+  for (const post of w.points) {
+    if (post.locked || (post.side >= 0 && w.ally(post.side, unit.side))) continue;
+    let crowd = 0;
+    for (const ally of w.units) {
+      if (ally === unit || ally.dead || ally.inside || !ally.captures || ally.side < 0 || !w.ally(ally.side, unit.side)) continue;
+      const at = shooter.destOf(ally) || ally;
+      if (Math.abs(at.x - post.x) < 250 && Math.abs(at.y - post.y) < 250) crowd++;
+    }
+    const cost = Math.hypot(post.x - unit.x, post.y - unit.y) * (post.side >= 0 ? 1.35 : 1) + crowd * 60;
+    if (cost < score) {
+      score = cost;
+      best = post;
+    }
+  }
+  return best;
+}
+
 export function activeBotVehicles(shooter, side) {
   let count = shooter.carsComing?.[side] || 0;
   for (const unit of shooter.world.units)

@@ -26,8 +26,13 @@ export async function photograph(field, map, props) {
     // No remaster jobs, animation ticks or cloud clock in a photograph. Paint and fog belong to our shallow terrain copy.
     terrain = await buildTerrain(t, map, { isMirror: true, surveyExposure: true });
     if (field.dead) return null;
-    water = buildWater(t);
+    water = await buildWater(t);
     scene.add(terrain, props);
+    // (the same hand-over the battle makes: a mod's own terrain effect draws in place of Universal's ground)
+    if (terrain.userData.effectGround) {
+      scene.add(terrain.userData.effectGround);
+      terrain.visible = false;
+    }
     if (water) scene.add(water);
     await prepareSceneTextures(scene);
     if (field.dead) return null;

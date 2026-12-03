@@ -37,7 +37,7 @@ const { launchBrave } = require('./brave-browser.cjs'),
           cam = new T.OrthographicCamera(0, 20, 20, 0, 1, 80);
         cam.position.z = 40;
         cam.updateMatrixWorld();
-        const group = buildWater({
+        const group = await buildWater({
           size: 2,
           heights: [-1, -1, -1, -1],
           water: { mode: 2, level: 0, textures: ['', '', ''], glint: [0, 0, 0], ripples: [{ tile: 20, turn: 0, speed: 0, heading: 0 }] }

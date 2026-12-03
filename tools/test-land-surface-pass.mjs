@@ -45,8 +45,8 @@ test('a single planar hillside keeps its normal up to rectangular map edges', as
     assert(normal.fromBufferAttribute(attr, i).distanceTo(expect) < 1e-6, `vertex ${i}: ${normal.toArray()}`);
 });
 for (const mode of [1, 2, 3])
-  test(`sheet ${mode} stops at the waterline inside a partly wet cell`, () => {
-    const m = buildWater(field(2, 2, (x, y) => (x || y ? 1 : -1), mode));
+  test(`sheet ${mode} stops at the waterline inside a partly wet cell`, async () => {
+    const m = await buildWater(field(2, 2, (x, y) => (x || y ? 1 : -1), mode));
     const { position: p, depth: d } = m.children[0].geometry.attributes;
     let area = 0;
     for (let i = 0; i < p.count; i += 3) {
@@ -58,8 +58,8 @@ for (const mode of [1, 2, 3])
     assert([...d.array].every(z => z >= 0));
     assert(Math.max(...d.array) > 0);
   });
-function reflection() {
-  const g = buildWater(field(2, 2, () => -1)),
+async function reflection() {
+  const g = await buildWater(field(2, 2, () => -1)),
     c = new T.PerspectiveCamera(60, 1, 0.1, 500),
     destination = {};
   c.position.set(10, -10, 30);
@@ -79,8 +79,8 @@ function reflection() {
   };
   return { g, c, r, destination };
 }
-test('aborted reflection releases the target, unhides water and retries', () => {
-  const { g, c, r, destination } = reflection(),
+test('aborted reflection releases the target, unhides water and retries', async () => {
+  const { g, c, r, destination } = await reflection(),
     stop = new Error('interrupted pass');
   assert.throws(
     () =>
@@ -96,22 +96,22 @@ test('aborted reflection releases the target, unhides water and retries', () => 
   g.userData.mirror(r, c, () => calls++);
   assert.equal(calls, 1);
 });
-test('a renderer switch never reuses the other device\'s reflection', () => {
-  const { g, c, r } = reflection(), other = { ...r }, draws = [];
+test('a renderer switch never reuses the other device\'s reflection', async () => {
+  const { g, c, r } = await reflection(), other = { ...r }, draws = [];
   for (const renderer of [r, other, other, r])
     g.userData.mirror(renderer, c, () => draws.push(renderer === r ? 'first' : 'second'));
   assert.deepEqual(draws, ['first', 'second', 'first']);
 });
-test('reflection cannot unhide a deliberately hidden sheet', () => {
-  const { g, c, r } = reflection();
+test('reflection cannot unhide a deliberately hidden sheet', async () => {
+  const { g, c, r } = await reflection();
   g.visible = false;
   let calls = 0;
   g.userData.mirror(r, c, () => calls++);
   assert(!g.visible);
   assert.equal(calls, 0);
 });
-test('surfacing refreshes immediately without disabling the half-rate pass', () => {
-  const { g, c, r } = reflection(),
+test('surfacing refreshes immediately without disabling the half-rate pass', async () => {
+  const { g, c, r } = await reflection(),
     below = c.clone();
   below.position.z = -10;
   below.lookAt(10, 10, 0);
@@ -127,8 +127,8 @@ test('surfacing refreshes immediately without disabling the half-rate pass', () 
   g.userData.mirror(r, c, draw);
   assert.equal(calls, 2);
 });
-for (const mode of [1, 3]) test(`separated sheets (${mode}) skip the dry gap and refresh on entering either pond`, () => {
-  const { c, r } = reflection(), group = buildWater(field(65, 9, (x, y) => (y === 4 && (x === 2 || x === 62) ? -1 : 5), mode));
+for (const mode of [1, 3]) test(`separated sheets (${mode}) skip the dry gap and refresh on entering either pond`, async () => {
+  const { c, r } = await reflection(), group = await buildWater(field(65, 9, (x, y) => (y === 4 && (x === 2 || x === 62) ? -1 : 5), mode));
   let n = 0;
   function look(x) {
     c.position.set(x, 80, 25); c.lookAt(x, 80, 0); c.updateMatrixWorld();
@@ -139,8 +139,8 @@ for (const mode of [1, 3]) test(`separated sheets (${mode}) skip the dry gap and
   look(40); assert.equal(n, 2);
   look(640); look(1240); assert.equal(n, 3, 'first visible frame after the gap must refresh');
 });
-test('an interrupted reflected sky restores the oblique camera projection and inverse', () => {
-  const { g, c, r } = reflection();
+test('an interrupted reflected sky restores the oblique camera projection and inverse', async () => {
+  const { g, c, r } = await reflection();
   g.userData.mirror(r, c, eye => {
     const projection = eye.projectionMatrix.clone(),
       inverse = eye.projectionMatrixInverse.clone();
@@ -162,10 +162,10 @@ test('an interrupted reflected sky restores the oblique camera projection and in
     assert(eye.projectionMatrixInverse.equals(inverse));
   });
 });
-test('a wider drawing buffer refreshes the mirror before the new pixels are sampled', () => {
+test('a wider drawing buffer refreshes the mirror before the new pixels are sampled', async () => {
   const camera = new T.PerspectiveCamera(60, 1, 0.1, 500),
     buffer = { x: 128, y: 128 },
-    wetsheet = buildWater(field(17, 17, () => -5)),
+    wetsheet = await buildWater(field(17, 17, () => -5)),
     spy = {
       target: {},
       getDrawingBufferSize: s => s.set(buffer.x, buffer.y),

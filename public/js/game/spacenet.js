@@ -12,6 +12,7 @@ import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, VOLLEY } from './spaceshooter.js';
 import { refreshMods } from './abilities.js';
 import { Hangar } from './hangar.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -278,8 +279,10 @@ export class SpaceNet {
       S.on('message', (from, m) => this.hostMessage(from, m));
       S.on('join', (p, name) => this.names.set(p, String(name || 'Player ' + p).slice(0, 24)));
       S.on('leave', p => this.drop(p));
+      if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
+      if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => this.clientMessage(m));
       S.on('closed', () => {
         const g = this.game;
@@ -409,12 +412,12 @@ export class SpaceNet {
   playerOf(peer) {
     const g = this.game,
       w = this.world,
-      i = (g.setup.players || []).findIndex(c => c.human && (c.peer === peer || (c.peers && c.peers.includes(peer))));
+      i = (g.setup.players || []).findIndex(c => (c.human && c.peer === peer) || (c.peers && c.peers.includes(peer)));
     return (i >= 0 && w.players[i]) || g.human;
   }
 
   hostMessage(from, m) {
-    if (!m || typeof m.k !== 'string') return;
+    if (!m || typeof m.k !== 'string' || (this.hot && !this.hot.hasSeat(from) && !this.game.setup.spectators?.includes(from))) return;
     const w = this.world,
       S = this.session;
     if (m.k === 'sh-hello') S.send(from, { k: 'sh-setup', setup: this.setupFor() });

@@ -89,7 +89,7 @@
     "test:submods": "node tools/test-submod-stack.mjs",
     "test:painter": "node tools/test-liveries.mjs && node tools/test-livery-transport.mjs && node tools/test-livery.mjs && node tools/test-model-livery.mjs && node tools/test-gpu-livery.mjs && node tools/test-deploy-paint.mjs",
     "test:deploy": "node tools/test-deploy-framing.mjs && node tools/test-deploy-motion.mjs && node tools/test-deploy-roster.mjs && node tools/test-deploy-disc.mjs && node tools/test-defense-marks.mjs",
-    "test:battlefront": "node tools/test-camera-input.mjs && node tools/test-combat-hud.mjs && node tools/test-first-person-kit.mjs && node tools/test-infantry-roll.mjs && node tools/test-shooter-view.mjs && node tools/test-shot-presentation.mjs && node tools/test-shooter-reload.mjs && node --test tools/test-battlefront-overhead.mjs tools/test-battlefront-crater-sync.mjs",
+    "test:battlefront": "node tools/test-camera-input.mjs && node tools/test-combat-hud.mjs && node tools/test-first-person-kit.mjs && node tools/test-infantry-roll.mjs && node tools/test-shooter-view.mjs && node tools/test-shot-presentation.mjs && node tools/test-shooter-reload.mjs && node --test tools/test-battlefront-overhead.mjs tools/test-battlefront-crater-sync.mjs tools/test-battlefront-balance.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

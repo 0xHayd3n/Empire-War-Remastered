@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LandWorld } from '../public/js/game/land.js';
-import { fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy } from '../public/js/game/battlefront-balance.js';
+import { fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy, infantryDraft, vehicleDraft } from '../public/js/game/battlefront-balance.js';
 
 const foot = (side, extra = {}) => ({
   side, speed: 100, foot: true, maxHealth: 120,
@@ -74,4 +74,17 @@ test('simultaneous last stands leave a winner and pending arrivals avoid prematu
   arrival.spawningN[0] = 0;
   finishLastStands(arrival);
   assert(arrival.world.beaten.has(0));
+});
+
+test('bot drafts use ranged infantry on viable rosters and balanced vehicle tiers', () => {
+  const blade = { cost: 0, reach: 20 }, rifle = { cost: 50, reach: 120 }, special = { cost: 120, reach: 160 };
+  const classes = [blade, rifle, special], rangeOf = c => c.reach;
+  assert.deepEqual(infantryDraft(classes, rangeOf, 80, () => 0.4), [rifle]);
+  assert.deepEqual(infantryDraft(classes, rangeOf, 80, () => 0.1), [special]);
+  assert.deepEqual(infantryDraft([blade], rangeOf, 80, () => 0.4), [blade]);
+  const light = { cost: 150 }, medium = { cost: 550 }, heavy = { cost: 1200 };
+  assert.equal(vehicleDraft([light, medium, heavy], () => 0.5), light);
+  assert.equal(vehicleDraft([light, medium, heavy], () => 0.8), medium);
+  assert.equal(vehicleDraft([light, medium, heavy], () => 0.95), heavy);
+  assert.equal(vehicleDraft([light, medium], () => 0.95), medium);
 });

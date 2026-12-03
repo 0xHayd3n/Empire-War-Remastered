@@ -2,6 +2,8 @@ import { CAT, categoryOf } from './projflight.js';
 
 export const LAST_STAND_SECONDS = 90;
 const PLAYER_EDGE = 1.15;
+const SPECIALIST_SHARE = 0.2;
+const VEHICLE_ODDS = [0.6, 0.3, 0.1];
 
 export function regularSoldier(unit) {
   if (!unit?.foot || unit.structure || unit.flies || !unit.type) return false;
@@ -78,4 +80,38 @@ export function nearestLastStandEnemy(shooter, soldier) {
     }
   }
   return closest;
+}
+
+// Take a rifle class when one is available; a melee-only faction may still
+// deploy its own units. Give each side the same specialist share.
+export function infantryDraft(classes, rangeOf, minRange, random) {
+  const shooters = classes.filter(c => rangeOf(c) >= minRange);
+  const eligible = shooters.length ? shooters : classes;
+  const cheapest = Math.min(...eligible.map(c => c.cost || 0));
+  const limit = Math.max(cheapest * 1.6, cheapest + 10);
+  const basic = eligible.filter(c => (c.cost || 0) <= limit);
+  const specialist = eligible.filter(c => (c.cost || 0) > limit);
+  return specialist.length && random() < SPECIALIST_SHARE ? specialist : basic;
+}
+
+export function vehicleDraft(classes, random) {
+  const pools = [[], [], []];
+  for (const c of classes) {
+    const cost = c.cost || 0;
+    pools[cost <= 300 ? 0 : cost <= 800 ? 1 : 2].push(c);
+  }
+  let roll = random(), tier = 0;
+  while (tier < 2 && (roll -= VEHICLE_ODDS[tier]) > 0) tier++;
+  for (const offset of [0, -1, 1, -2, 2]) {
+    const pool = pools[tier + offset];
+    if (pool?.length) return pool[Math.floor(random() * pool.length)];
+  }
+  return undefined;
+}
+
+export function activeBotVehicles(shooter, side) {
+  let count = shooter.carsComing?.[side] || 0;
+  for (const unit of shooter.world.units)
+    if (unit.side === side && !unit.foot && standing(unit)) count++;
+  return count;
 }

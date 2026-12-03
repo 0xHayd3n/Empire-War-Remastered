@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { markPortrait } from './portraitbadge.js';
 import { db, spawnList } from '../gamedata.js';
 import { boardBattlefront, matchRules } from './battlefrontrules.js';
+import { activeBotVehicles, finishLastStands, infantryDraft, nearestLastStandEnemy, regularSoldier, vehicleDraft } from './battlefront-balance.js';
 import { padAxis, loadShooterConfig, saveShooterPreferences, shooterFields } from './shooterpreferences.js';
 import { heightAt } from './terrain.js';
 import { costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, landHealth } from './land.js';
@@ -351,6 +352,7 @@ export const shooterWanted = setup =>
   !setup.instant &&
   !setup.net &&
   !setup.campaign?.linked &&
+  !setup.sandbox &&
   !setup.restore &&
   (!setup.benchmark || new URLSearchParams(location.search).has('shooter')) &&
   !setup.spectate &&
@@ -534,6 +536,7 @@ export class Shooter {
     this.hqs = new Map();
     this.respawns = [];
     this.spawningN = [];
+    this.carsComing = [];
     this.optionsAt = [];
     this.options = [];
     this.noFootClass = [];
@@ -1159,19 +1162,7 @@ export class Shooter {
   }
 
   lastStand() {
-    const T = this.tickets,
-      w = this.world;
-    if (!T) return;
-    for (let side = 0; side < T.length; side++) {
-      if (T[side] > 0) continue;
-      const team = w.team[side];
-      if (team === undefined || w.beaten.has(team)) continue;
-      if (T.some((t, s) => s !== side && w.team[s] === team && t > 0)) continue;
-      const standing = w.units.some(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native);
-      const landing = w.transports.some(t => t.stage === 'land' && w.team[t.side] === team);
-      if (standing || landing || (this.spawningN[side] || 0) > 0) continue;
-      this.beat(team);
-    }
+    finishLastStands(this);
   }
 
   beat(team) {
@@ -1406,7 +1397,10 @@ export class Shooter {
     const n = w.shots.length;
     w.fire(u, t, wp);
     const shot = w.shots.length > n ? w.shots[w.shots.length - 1] : null;
-    if (shot && S.last) shot.damage *= MELEE.finisher;
+    if (shot && S.last) {
+      shot.finisher = true;
+      shot.damage *= MELEE.finisher;
+    }
     this.shake = Math.max(this.shake, MELEE.shake * (S.last ? 1.6 : 1));
     this.dip = Math.max(this.dip, this.eye * MELEE.dip);
   }
@@ -2114,6 +2108,8 @@ export class Shooter {
 
   goalOf(T) {
     const w = this.world;
+    const stand = nearestLastStandEnemy(this, T.lead);
+    if (stand) return stand;
     if (T.role === 'hunt') return T.prey && !T.prey.dead ? T.prey : null;
     if (T.role === 'push') return T.pushFoe > this.world.time ? this.nearestFoe(T.lead) : this.objective(T.lead);
     const p = T.post;
@@ -2468,6 +2464,8 @@ export class Shooter {
   }
 
   objective(u) {
+    const stand = nearestLastStandEnemy(this, u);
+    if (stand) return stand;
     const w = this.world;
     let best = null,
       bd = Infinity;
@@ -2661,14 +2659,14 @@ export class Shooter {
   hitScale(s, hit) {
     const b = this.body;
     if (s.from && s.from.remote) {
-      if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
+      if ((!regularSoldier(hit) && hit.kind !== 'INFANTRY') || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return 1;
       s.head = true;
       return HEAD;
     }
     if (!b || s.from !== b) return 1;
     let k = this.scopedShots.has(s) ? SCOPE.damage : 1;
     if (this.role === 'rocket' && hit.kind !== 'INFANTRY' && !hit.structure) k *= LOCK.damage;
-    if (hit.kind !== 'INFANTRY' || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
+    if ((!regularSoldier(hit) && hit.kind !== 'INFANTRY') || s.z < hit.z + this.heightOf(hit) * HEAD_FROM) return k;
     this.headUntil = performance.now() + 400;
     this.stats.heads++;
     return HEAD * k;
@@ -4512,16 +4510,17 @@ export class Shooter {
     this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
     let pick;
-    let rides = 0;
-    if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
-    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = cars[Math.floor(Math.random() * cars.length)];
-    else {
-      const wt = feet.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
+    if (cars.length && activeBotVehicles(this, s) < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) {
+      pick = vehicleDraft(cars, Math.random);
+    } else {
+      // A Conquest pool remains constrained by its surviving authored companies.
+      const draft = feet.some(c => c.gid) ? feet : infantryDraft(feet, c => this.reachOfClass(c), SHORT.range, Math.random);
+      const wt = draft.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
         sum = wt.reduce((a, b) => a + b, 0);
       let r = Math.random() * sum;
-      pick = feet[feet.length - 1];
-      for (let i = 0; i < feet.length; i++) if ((r -= wt[i]) <= 0) {
-        pick = feet[i];
+      pick = draft[draft.length - 1];
+      for (let i = 0; i < draft.length; i++) if ((r -= wt[i]) <= 0) {
+        pick = draft[i];
         break;
       }
     }
@@ -4533,6 +4532,8 @@ export class Shooter {
       o = w.nearestOpen(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, t.str('MovementClass').match(/infantry/i) ? 1 : 3);
     if (!o) return false;
     this.spawningN[s] = (this.spawningN[s] || 0) + 1;
+    const car = !pick.foot;
+    if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
     const pool = pick.gid ? this.conquest?.pools.get(pick.gid) : null;
     if (pool) {
       pool.pending++;
@@ -4541,6 +4542,7 @@ export class Shooter {
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
         this.spawningN[s] = Math.max(0, (this.spawningN[s] || 1) - 1);
+        if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
         if (pool) pool.pending = Math.max(0, pool.pending - 1);
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };

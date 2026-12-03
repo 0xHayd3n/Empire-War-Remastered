@@ -4,6 +4,7 @@ const { launchBrave } = require('./brave-browser.cjs');
 const profile = process.env.UI_TEST_BATTLE || 'stock';
 const world = process.env.UI_TEST_WORLD || 'Kuat';
 const fallback = process.argv.includes('--fallback');
+const balance = process.argv.includes('--balance');
 
 (async () => {
   const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
@@ -72,6 +73,23 @@ const fallback = process.argv.includes('--fallback');
       return { ready: true, applied: false };
     });
     assert(impact.offset < 0, `An overhead impact reaches Universal’s drawn terrain: ${JSON.stringify(impact)}`);
+    if (balance) {
+      const hits = await frame.evaluate(async () => {
+        const { db } = await import('/js/gamedata.js');
+        const { regularSoldier } = await import('/js/game/battlefront-balance.js');
+        const w = game.world;
+        const target = w.units.find(u => regularSoldier(u) && !u.dead && !u.inside && !u.limbo && u.side < w.playerSides);
+        const from = w.units.find(u => u !== target && regularSoldier(u) && !u.dead && !u.inside && !u.limbo && u.weapon?.proj && w.enemy(u, target));
+        if (!target || !from) return null;
+        // A controlled body hit through LandWorld, not a simulated player input.
+        target.health = target.maxHealth;
+        target.shield = 0;
+        w.shotEnds({ from, w: from.weapon, z: target.z, x: target.x, y: target.y, damage: 1 }, target);
+        return { from: from.type.name, target: target.type.name, fraction: target.health / target.maxHealth };
+      });
+      assert(hits && Math.abs(hits.fraction - 0.9) < 0.001, `Mounted soldier loses exactly a tenth from a regular body hit: ${JSON.stringify(hits)}`);
+      console.log('Mounted Battlefront body-hit balance:', hits);
+    }
     assert.deepEqual(errors, []);
     console.log(`PASS ${profile}: overhead fleet advances in the live land scene; staged impact deforms terrain and deployment stays mounted.`, state, impact);
   } finally { await browser.close(); }

@@ -120,8 +120,9 @@ class Link {
     };
     this.pc.onconnectionstatechange = () => {
       const st = this.pc.connectionState;
-      if (st === 'failed' && this.mode === 'connecting') this.useRelay();
-      else if ((st === 'failed' || st === 'closed') && this.mode === 'direct') this.session.lost(this.peer);
+      // A direct link that fails, or that the peer tears down, keeps the session on
+      // the relay: only a closed link drops the peer.
+      if (st === 'failed' || st === 'closed') this.useRelay();
     };
     if (initiator) {
       this.attach(this.pc.createDataChannel('game', { ordered: true }));
@@ -167,7 +168,10 @@ class Link {
       if (m !== undefined) this.session.receive(this.peer, m);
     };
     dc.onclose = () => {
-      if (this.mode === 'direct') this.session.lost(this.peer);
+      // The channel dying is not the player leaving: a failure can be one-sided, and
+      // dropping the peer here strands the other side, which may still hold a working
+      // socket. Fall back to the relay and let the lobby report a real departure.
+      this.useRelay();
     };
   }
 
@@ -185,7 +189,10 @@ class Link {
     else this.send(msg);
   }
 
+  // Fall back to the lobby relay. This is also the recovery path for a direct link
+  // that dies mid-game, so it accepts a live direct link, not just a pending one.
   useRelay() {
+    if (this.mode === 'direct') this.mode = 'connecting';
     if (this.mode !== 'connecting') return;
     this.session.out({ t: 'to', to: this.peer, d: { relay: true } });
     this.ready('relay');
@@ -236,11 +243,13 @@ class Link {
 
   close() {
     clearTimeout(this.timer);
+    // before the channel and peer connection report back: a session that is closing
+    // must not read those events as a link that needs the relay
+    this.mode = 'closed';
     try {
       this.dc?.close();
       this.pc.close();
     } catch {}
-    this.mode = 'closed';
   }
   direct() {
     return this.mode === 'direct' && this.dc?.readyState === 'open' && this.pc.connectionState === 'connected';

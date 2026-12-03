@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LandWorld } from '../public/js/game/land.js';
 import { Shooter } from '../public/js/game/shooter.js';
+import { CAT } from '../public/js/game/projflight.js';
 import { botVehicleStandOff, fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy, infantryDraft, vehicleDraft } from '../public/js/game/battlefront-balance.js';
 
 const foot = (side, extra = {}) => ({
@@ -103,6 +104,24 @@ test('the live objective favors unclaimed posts, then spreads bots away from fri
   assert.equal(botVehicleStandOff({ range: 500 }, { range: 350 }), 297.5);
   assert.equal(botVehicleStandOff({ range: 500 }, { range: 50 }), 200);
   assert.equal(botVehicleStandOff({ range: 500 }, {}), 500);
+});
+
+test('equal rifle reach uses a basic class from either side, not melee, specialist, or hero data', () => {
+  const rifle = (cost, reach, extra = {}) => ({ cost, foot: true, unit: { num: () => reach }, ...extra });
+  const rosters = [[rifle(0, 15), rifle(20, 360), rifle(90, 900)], [rifle(30, 400), rifle(40, 1200, { hero: true })]];
+  const sh = Object.assign(Object.create(Shooter.prototype), {
+    game: { factions: ['Empire', 'Rebel'] }, classes: side => rosters[side], reachOfClass: c => c.unit.num()
+  });
+  const rifleman = foot(0, { baseRange: 360, weapon: { reach: 360 } });
+  sh.evenRifleRange(rifleman, CAT.LASER);
+  assert.equal(rifleman.range, 400);
+  assert.equal(rifleman.weapon.reach, 400);
+  const rocket = foot(1, { baseRange: 360, weapon: { reach: 360 } });
+  sh.evenRifleRange(rocket, CAT.ROCKET);
+  assert.equal(rocket.weapon.reach, 360);
+  const short = foot(1, { baseRange: 150, weapon: { reach: 150 } });
+  sh.evenRifleRange(short, CAT.LASER);
+  assert.equal(short.weapon.reach, 150);
 });
 
 test('the live reinforcement owner reserves vehicle capacity until the shuttle resolves', () => {

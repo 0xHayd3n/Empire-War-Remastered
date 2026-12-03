@@ -90,11 +90,15 @@ export function nearestLastStandEnemy(shooter, soldier) {
 
 // Take a rifle class when one is available; a melee-only faction may still
 // deploy its own units. Give each side the same specialist share.
+export function basicInfantryLimit(classes) {
+  const cheapest = Math.min(...classes.map(c => c.cost || 0));
+  return Math.max(cheapest * 1.6, cheapest + 10);
+}
+
 export function infantryDraft(classes, rangeOf, minRange, random) {
   const shooters = classes.filter(c => rangeOf(c) >= minRange);
   const eligible = shooters.length ? shooters : classes;
-  const cheapest = Math.min(...eligible.map(c => c.cost || 0));
-  const limit = Math.max(cheapest * 1.6, cheapest + 10);
+  const limit = basicInfantryLimit(eligible);
   const basic = eligible.filter(c => (c.cost || 0) <= limit);
   const specialist = eligible.filter(c => (c.cost || 0) > limit);
   return specialist.length && random() < SPECIALIST_SHARE ? specialist : basic;

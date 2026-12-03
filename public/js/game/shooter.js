@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { markPortrait } from './portraitbadge.js';
 import { db, spawnList } from '../gamedata.js';
 import { boardBattlefront, matchRules } from './battlefrontrules.js';
-import { activeBotVehicles, botVehicleStandOff, finishLastStands, infantryDraft, nearestLastStandEnemy, preferredCapturePost, regularSoldier, vehicleDraft } from './battlefront-balance.js';
+import { activeBotVehicles, basicInfantryLimit, botVehicleStandOff, finishLastStands, infantryDraft, nearestLastStandEnemy, preferredCapturePost, regularSoldier, vehicleDraft } from './battlefront-balance.js';
 import { padAxis, loadShooterConfig, saveShooterPreferences, shooterFields } from './shooterpreferences.js';
 import { heightAt } from './terrain.js';
 import { costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, landHealth } from './land.js';
@@ -1558,7 +1558,7 @@ export class Shooter {
         }
       } else st.idleSince = now;
       const t = u.target;
-      if (!t || t.dead || u.path.length || now < st.next) continue;
+      if (!t || t.dead || u.path.length || now < st.next || this.meleeOf(u)) continue;
       const K = this.skill(sq.side);
       if (((now - (u.lastHit ?? -9) < COVER.hurt && u.health < u.maxHealth * COVER.health) || this.suppressed(u) > SUPP.cover) && now >= st.covered && Math.random() < K.cover) {
         st.covered = now + 12;
@@ -2347,8 +2347,12 @@ export class Shooter {
         vs.later = null;
         if (L) this.vorder(q, L[0], L[1]);
       }
+      if (v.flies) {
+        this.flyRun(q, v, vs, now);
+        continue;
+      }
       const t = v.target && !v.target.dead && !v.target.inside ? v.target : null;
-      if (!t || v.flies || now < vs.halt) continue;
+      if (!t || now < vs.halt) continue;
       const d = Math.hypot(t.x - v.x, t.y - v.y);
       if (this.fastCar(v)) {
         if (d > v.range * 1.6) continue;
@@ -2372,15 +2376,28 @@ export class Shooter {
     }
   }
 
+  flyRun(q, v, vs, now) {
+    if (now < (vs.runAt || 0) || v.path.length > 1) return;
+    vs.runAt = now + 4;
+    const foe = this.nearestFoe(v);
+    const t = foe && Math.hypot(foe.x - v.x, foe.y - v.y) <= 2500 ? foe : this.objective(v) || foe;
+    if (!t) return;
+    const dx = t.x - v.x, dy = t.y - v.y, past = 250 / (Math.hypot(dx, dy) || 1);
+    const edge = (this.world.n - 2) * 20;
+    this.vorder(q, Math.max(20, Math.min(edge, t.x + dx * past)), Math.max(20, Math.min(edge, t.y + dy * past)));
+  }
+
   combat(sq, u, st, now) {
     const w = this.world,
       R = u.range,
-      V = R * VISION,
+      melee = !!this.meleeOf(u),
+      V = melee ? Math.max(R * VISION, 300) : R * VISION,
       cur = u.target && !u.target.dead && !u.target.inside ? u.target : null,
       anti = this.antiArmor(u),
       near = [];
     for (const e of w.foesNear(u.x, u.y, V)) {
       if (e.dead || e.inside || e.side < 0 || e.cloaked || !w.enemy(u, e) || !w.targetEnemy(u, e)) continue;
+      if (!anti && this.harmless(e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d <= V) near.push([d, e]);
     }
@@ -2427,8 +2444,8 @@ export class Shooter {
     else st.blindAt ||= now;
     const blind = !sees && now - st.blindAt >= CALM.blind;
     if ((d > R * 0.95 || blind) && now >= (st.chaseAt || 0) && u.speed > 0) {
-      st.chaseAt = now + 2.5;
-      if (d <= R * 0.95 && now >= (st.reposAt || 0) && this.reposition(sq, u, st, best, now)) return true;
+      st.chaseAt = now + (melee ? 1 : 2.5);
+      if (!melee && d <= R * 0.95 && now >= (st.reposAt || 0) && this.reposition(sq, u, st, best, now)) return true;
       const k = Math.max(0, d - R * 0.7) / Math.max(1, d),
         x = u.x + (best.x - u.x) * (d > R * 0.95 ? k : 0.5),
         y = u.y + (best.y - u.y) * (d > R * 0.95 ? k : 0.5),
@@ -4425,7 +4442,7 @@ export class Shooter {
         const dummy = this.isDummy(k) ? k : null,
           real = dummy ? this.realOf(dummy) : null,
           shape = real || k,
-          foot = /infantry/i.test(shape.str('MovementClass')) && !inCategory(shape, 'VEHICLE');
+          foot = /infantry/i.test(shape.str('MovementClass')) || inCategory(shape, 'INFANTRY');
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
         if (missingFor(w, side, t).length) continue;
@@ -6125,12 +6142,32 @@ export class Shooter {
     }
   }
 
+  evenRifleRange(u, cat) {
+    if (!regularSoldier(u) || (cat !== CAT.LASER && cat !== CAT.DEFAULT)) return;
+    if (this.footRange === undefined) {
+      this.footRange = 0;
+      for (let side = 0; side < this.game.factions.length; side++) {
+        const rifles = this.classes(side).filter(c => c.foot && !c.hero && c.unit && this.reachOfClass(c) >= SHORT.range);
+        const limit = basicInfantryLimit(rifles);
+        for (const c of rifles) if ((c.cost || 0) <= limit)
+          this.footRange = Math.max(this.footRange, c.unit.num('Targeting_Max_Attack_Distance', 0));
+      }
+    }
+    const reach = this.footRange, base = u.baseRange || 0;
+    // Only ordinary rifle ranges near the common top end; preserve melee,
+    // sniper, and explicitly shorter or longer alternate weapons.
+    if (!reach || base >= reach || base < reach * 0.75) return;
+    if (u.weapon.reach === base) u.weapon.reach = reach;
+    u.range = reach;
+  }
+
   rapid(u) {
     const w = this.world;
     if (!u || !u.weapon || !u.foot || u.rapid || this.meleeOf(u)) return;
     const P = u.weapon.proj,
       cat = P ? categoryOf(P) : CAT.DEFAULT;
     if (cat === CAT.ROCKET || cat === CAT.MPTL_ROCKET || cat === CAT.MISSILE || cat === CAT.GRENADE) return;
+    this.evenRifleRange(u, cat);
     u.rapid = true;
     w.addCombatMod(u, MOD.FIRE_RATE, MOD_KEY + 7, 'shooter-rapid', RAPID.rate - 1);
     w.addCombatMod(u, MOD.DAMAGE, MOD_KEY + 7, 'shooter-rapid', RAPID.damage - 1);

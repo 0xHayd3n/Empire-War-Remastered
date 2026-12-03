@@ -647,6 +647,7 @@ export class SpaceMirror {
         if (!(flags & 16)) {
           if (e.maxHealth) e.health = U[o + 8] * e.maxHealth;
           if (e.maxShield) e.shield = U[o + 9] * e.maxShield;
+          e.seenBy = U[o + 13] | seeAll | (w.viewer?.bit || 0);
         }
         continue;
       }

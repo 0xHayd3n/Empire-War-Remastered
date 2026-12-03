@@ -17,7 +17,7 @@ import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 const SS = SpaceShooter.prototype;
 
 // The battle steps 30 times a second; the host sends every second step. Client poses go 20 times a second.
-const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30 };
+const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30, boardWait: 12000 };
 const TICK = 1 / 30;
 
 const enc = a => {
@@ -258,6 +258,7 @@ export class SpaceNet {
     this.peers = new Set();
     this.names = new Map();
     this.remote = new Map();
+    this.boardRequests = new Map();
     this.steps = 0;
     this.events = [];
     this.spawns = [];
@@ -285,6 +286,7 @@ export class SpaceNet {
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => this.clientMessage(m));
       S.on('closed', () => {
+        this.boarding = null;
         const g = this.game;
         g.spaceShooter?.announce('The host left the game', 'bad');
         setTimeout(() => {
@@ -448,7 +450,10 @@ export class SpaceNet {
       R.fireAtWill = m.w !== 0;
     } else if (m.k === 'ss-l') this.remoteLaunch(from, m);
     else if (m.k === 'ss-do') this.remoteDo(from, m);
-    else if (m.k === 'ss-board') this.remoteBoard(from);
+    else if (m.k === 'ss-board') this.remoteBoard(from, m);
+    else if (m.k === 'ss-board-cancel') {
+      if (this.remote.get(from)?.boardRequest === m.r && Number.isSafeInteger(m.r)) this.free(from);
+    }
   }
 
   // What another player did with their craft: run on the host, where the battle is.
@@ -475,24 +480,21 @@ export class SpaceNet {
     }
   }
 
-  // A player launches from their side's hangar: the craft on a ready pad becomes theirs, sitting on the pad.
-  remoteBoard(peer) {
+  // The hangar shell is local to each player. Only the host consumes the
+  // exact live pad on that player's side and assigns the resulting craft.
+  remoteBoard(peer, { r, i, type }) {
+    const deny = () => this.session.send(peer, { k: 'ss-boarded', r, ok: false });
+    if (!this.peers.has(peer) || !Number.isSafeInteger(r) || r <= (this.boardRequests.get(peer) || 0) || !Number.isInteger(i)) return;
+    this.boardRequests.set(peer, r);
     const w = this.world,
-      p = this.playerOf(peer),
-      D = this.game.spaceShooter?.director,
-      H = D && D.hangarOf(p.team),
-      i = H ? H.slots.findIndex((sl, k) => H.ready(k)) : -1;
-    if (i < 0) {
-      this.session.send(peer, { k: 'ss-boarded', ok: false });
-      return;
-    }
-    const sl = H.slots[i],
-      at = H.padWorld(i),
+      seat = this.game.setup.players.findIndex(c => c.human && (c.peer === peer || c.peers?.includes(peer))),
+      p = w.players[seat],
+      H = p && this.game.spaceShooter?.director?.hangarOf(p.team),
+      sl = H?.slots[i];
+    if (this.remote.has(peer) || !H || H.gone || !sl?.type || sl.type.name !== type || !H.ready(i)) return deny();
+    const at = H.padWorld(i),
       q = w.spawn(sl.type, p, at.x, at.y, H.yaw);
-    if (!q || !q.isSquad || !q.fighters[0]) {
-      this.session.send(peer, { k: 'ss-boarded', ok: false });
-      return;
-    }
+    if (!q || !q.isSquad || !q.fighters[0]) return deny();
     for (const f of q.fighters) {
       f.z = at.z;
       f.speed = 0;
@@ -501,7 +503,31 @@ export class SpaceNet {
     }
     H.handoff(i, q.fighters);
     this.take(peer, q);
-    this.session.send(peer, { k: 'ss-boarded', ok: true, id: q.id, i });
+    this.remote.get(peer).boardRequest = r;
+    this.session.send(peer, { k: 'ss-boarded', r, ok: true, id: q.id, i });
+  }
+
+  // Send only pilot identities, not positions. The HUD still requires a
+  // visible marker or target before it can display any of these names.
+  sendPilots() {
+    const pilots = new Map(),
+      s = this.game.spaceShooter;
+    if (s?.me && !s.me.dead) pilots.set(s.me, String(this.cfg.name || 'Host').slice(0, 24));
+    for (const [peer, R] of this.remote) {
+      if (!R.me || R.me.dead) continue;
+      const p = this.game.setup.players.find(p => p.human && p.peer === peer);
+      pilots.set(R.me, String(this.names.get(peer) || p?.name || `Player ${peer}`).slice(0, 24));
+    }
+    this.pilots = pilots;
+    if (this.peers.size) {
+      const w = [...pilots].map(([u, name]) => [u.id, name]);
+      for (const peer of this.peers) this.session.send(peer, { k: 'ss-who', w });
+    }
+  }
+
+  pilotName(u) {
+    if (this.role === 'host') return u?.pilot ? this.pilots?.get(u) || null : null;
+    return this.pilotIds?.get(this.hostId(u)) || null;
   }
 
   // Each player's hangar: what stands on its pads, once a second.
@@ -566,6 +592,7 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    this.boardRequests.delete(peer);
     this.free(peer);
   }
 
@@ -676,7 +703,10 @@ export class SpaceNet {
         this.free(peer);
       }
     for (const R of this.remote.values()) R.fleetStep();
-    if (this.steps % NET.hangar === 0) this.sendHangars();
+    if (this.steps % NET.hangar === 0) {
+      this.sendHangars();
+      this.sendPilots();
+    }
     if (!this.rec || ++this.steps % NET.every) return;
     if (!this.peers.size) {
       this.events.length = 0;
@@ -785,14 +815,20 @@ export class SpaceNet {
       if (from) s.hurtBy = from;
       s.hurt(m.l, !!m.s, { from, x: m.x, y: m.y, z: m.z });
     } else if (m.k === 'ss-boarded') {
-      this.boarding = false;
-      if (!m.ok) s?.say('No craft ready in the hangar', '#ff6a5a', 1.6);
-      else {
-        this.boardId = m.id;
-        this.boardSlot = m.i;
-        if (this.H && this.H.slots[m.i]) this.H.handoff(m.i, []);
+      const pending = this.boarding;
+      if (!pending || pending.r !== m.r || pending.craft !== undefined) return;
+      if (!m.ok) {
+        this.boarding = null;
+        s?.say('That pad is no longer ready', '#ff6a5a', 1.6);
+      } else if (m.i === pending.i && Number.isSafeInteger(m.id)) {
+        pending.craft = m.id;
+        pending.H.handoff(m.i, []);
       }
     } else if (m.k === 'ss-hg') this.hangar(m);
+    else if (m.k === 'ss-who' && Array.isArray(m.w)) {
+      this.pilotIds = new Map(m.w.slice(0, 32).filter(r => Array.isArray(r) && Number.isSafeInteger(r[0]) && typeof r[1] === 'string')
+        .map(([id, name]) => [id, name.slice(0, 24)]));
+    }
     else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
       if (by) s.hurtBy = by;
@@ -1015,17 +1051,56 @@ export class SpaceNet {
       send('pow', { p: s.pow.slice() });
     };
     s.launch = () => {
-      if (s.state === 'deploy' && s.pick && s.pick.isHangar) {
-        if (!this.boarding) {
-          this.boarding = true;
-          this.session.send(0, { k: 'ss-board' });
-          s.say('Launching from the hangar', '#9fd6ff', 1.2);
-        }
+      if (s.state === 'deploy' && s.pick?.isHangar) {
+        if (this.H && !this.H.gone) s.startFoot(this.H);
+        else s.say('The hangar is not ready yet', '#ff6a5a', 1.6);
         return;
       }
       SS.launch.call(s);
     };
+    s.board = i => this.requestBoard(s, i);
+    s.endFoot = () => {
+      this.cancelBoard();
+      SS.endFoot.call(s);
+    };
     this.shooter = s;
+  }
+
+  requestBoard(s, i) {
+    const H = this.H, sl = H?.slots[i];
+    if (s.state !== 'foot' || s.foot?.H !== H || s.foot.near !== i || H?.gone || !sl?.type || !H.ready(i)) return s.tone('empty');
+    if (this.boarding) return;
+    const r = this.boardRequest = (this.boardRequest || 0) + 1, cam = s.r.camera;
+    this.boarding = { r, i, H, cam: { p: cam.position.clone(), q: cam.quaternion.clone() }, until: performance.now() + NET.boardWait };
+    this.session.send(0, { k: 'ss-board', r, i, type: sl.type.name });
+    s.say('Boarding…', '#9fd6ff', 1.2);
+  }
+
+  cancelBoard() {
+    const pending = this.boarding;
+    if (!pending) return;
+    this.boarding = null;
+    this.session.send(0, { k: 'ss-board-cancel', r: pending.r });
+  }
+
+  finishBoard(s) {
+    const pending = this.boarding;
+    if (!pending) return;
+    const { H, i, craft, cam, until } = pending;
+    if (s.state !== 'foot' || s.foot?.H !== H || H.gone || performance.now() >= until) {
+      this.cancelBoard();
+      if (s.state === 'foot' && !H.gone) s.say('Boarding did not complete; try again', '#ff6a5a', 1.6);
+      return;
+    }
+    const e = this.mirror.byW.get(craft);
+    if (!e || e.dead || !leadOf(e) || leadOf(e).dead) return;
+    this.boarding = null;
+    s.endFoot();
+    s.take(e);
+    if (!s.me) return;
+    const sl = H.slots[i], lz = sl.rest || H.F * 0.2;
+    s.home = { H, i };
+    s.lift = { H, i, t: 0, lx: sl.x, ly: sl.y, lz, z0: lz, v: 0, cam0: cam };
   }
 
   // The client's shooter took a craft: ask the host for it and fly it here from now on.
@@ -1038,6 +1113,9 @@ export class SpaceNet {
     this.ownEnt = e;
     this.ownUnit = u;
     this.mirror.netOwn.add(u);
+    // The first host row can arrive after the craft is taken. Reveal only the
+    // locally possessed entity, never other contacts on its side.
+    u.seenBy |= this.world.viewer?.bit || 0;
     if (u !== e) this.mirror.netOwn.add(e);
     this.session.send(0, { k: 'ss-take', id });
     const s = this.game.spaceShooter;
@@ -1158,22 +1236,7 @@ export class SpaceNet {
       g.gameOver(this.world.teams.find(t => t.id === this.ended.winner) || null);
       return;
     }
-    if (this.boardId !== undefined && this.boardId !== null) {
-      const e = this.mirror.byW.get(this.boardId);
-      if (e && !e.dead && s.state === 'deploy') {
-        this.boardId = null;
-        s.take(e);
-        // lift off the pad and out of the hangar mouth, as a craft boarded on the host does
-        const H = this.H,
-          sl = H && H.slots[this.boardSlot];
-        if (sl && s.me) {
-          const cam = s.r.camera,
-            lz = sl.rest || H.F * 0.2;
-          s.home = { H, i: this.boardSlot };
-          s.lift = { H, i: this.boardSlot, t: 0, lx: sl.x, ly: sl.y, lz, z0: lz, v: 0, cam0: { p: cam.position.clone(), q: cam.quaternion.clone() } };
-        }
-      }
-    }
+    this.finishBoard(s);
     const u = s.me;
     if (u && u.dead && u === this.ownUnit) this.lose();
     if (s.me && s.ent && this.ownEnt !== s.ent) this.claim(s.ent);

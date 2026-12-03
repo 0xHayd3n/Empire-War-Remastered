@@ -1479,13 +1479,6 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
   m.needsUpdate = true;
 }
 
-// Terrain and liquids use the same effect materials as the model path.
-export function gameEffectMaterial(compiled, params, format = 'NU2') {
-  const m = new THREE.ShaderMaterial({ vertexShader: '', fragmentShader: '', uniforms: effectDefaults(), defines: {} });
-  applyModEffect(m, compiled, params, format, null);
-  return m;
-}
-
 const shaderFound = new Map();
 function hideWithoutShader(shader, m) {
   if (!shader || SKIP.test(shader)) return;

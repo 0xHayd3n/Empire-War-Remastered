@@ -404,9 +404,9 @@ export class LandGame {
       seedSim((this.warSpec?.setup.seed ?? setup.seed) >>> 0);
     }
     if (!setup.campaign) startUnitNames(setup.seed ?? simSeed());
-    const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign) ? setup.shooterNet.me : undefined;
+    const netMe = setup.net ? setup.net.me : setup.shooterNet && (setup.shooterNet.role === 'client' || setup.campaign || setup.hotjoin) ? setup.shooterNet.me : undefined;
     const human =
-      (netMe !== undefined && setup.players.find(p => p.human && (p.peer === netMe || p.peers?.includes(netMe)))) ||
+      (netMe !== undefined && setup.players.find(p => (p.human && p.peer === netMe) || p.peers?.includes(netMe))) ||
       setup.players.find(p => p.human) ||
       setup.players[0];
     this.observer = !!setup.spectate || (!setup.campaign && !!setup.net?.spectators?.includes(setup.net.me));
@@ -885,8 +885,7 @@ export class LandGame {
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources, blastLights);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
-    readyDrawsOnly(renderer, object => !!this.ground && (object === this.ground || object.parent === this.ground ||
-      object.parent === this.ground.userData.effectGround));
+    readyDrawsOnly(renderer, object => !!this.ground && (object === this.ground || object.parent === this.ground));
     renderer.setPixelRatio(pixelRatio());
     $('view').appendChild(renderer.domElement);
     gammaOn(renderer.domElement);
@@ -918,13 +917,7 @@ export class LandGame {
     lighting.fowMap.value = fogTexture(t);
     lighting.fowSide.value = (t.size - 1) * CELL;
     scene.add(this.ground);
-    // (a mod's own terrain effect draws the ground in Universal's place; Universal's mesh keeps the soil, the
-    // recipes and the uniforms the rest of the battle reads from it)
-    if (this.ground.userData.effectGround) {
-      scene.add(this.ground.userData.effectGround);
-      this.ground.visible = false;
-    }
-    this.water = await buildWater(t);
+    this.water = buildWater(t);
     if (this.water) scene.add(this.water);
 
     if (shooterWanted(setup)) setup.fog = false;

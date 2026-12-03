@@ -2,8 +2,7 @@
 // the mod leaves without a shader runs D3D9's fixed function, the pass states decide blend and depth write, an
 // effect's further drawing passes come back as extraPasses, and the WebGPU light block matches the struct the
 // translated shader declares. The effect is built here as a synthetic fx_2.0 file, so this needs no retail data and
-// no GPU. The mounted half of the check — that a mod's real effect compiles and draws — is tools/modshaders.mjs
-// against an installed mod, run on the nightly player route.
+// no GPU. The mounted check for real Workshop draws is tools/check-workshop-shader-draw.cjs.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 

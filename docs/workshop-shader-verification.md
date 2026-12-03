@@ -1,17 +1,24 @@
-# Universal Workshop shader verification
+# Universal Workshop model and planet effects
 
-This port adapts Browser Edition through `2d800490` to Universal's model and terrain renderers. It keeps the stock or rebuilt effect fallback and leaves authored mod order alone. The tested Workshop case is Forces of Corruption, Awakening of the Rebellion (`1397421866`) alone. Use the built mounted Universal title and fresh browser storage.
+This change adapts Browser Edition's model and planet effect support through `2d800490`. It translates supported, mod-owned effects for those surfaces and keeps Universal's material for stock bytes, rebuilds and unsupported effects. It does not change Workshop load order, terrain, fog-of-war terrain passes, reflections on the stock liquid sheets, or the water, lava and ice renderers.
+
+## Mounted verification
+
+Use the production build of the merge candidate with a fresh browser profile. Start at the mounted Universal title and select **Play → Single Player → Skirmish → Alderaan (space)**. Use Forces of Corruption with Awakening of the Rebellion (`1397421866`) alone. The check pins `/build.json`, the mounted profile revision, the map and the actual renderer. Nothing substitutes or modifies installed assets.
 
 ```sh
-BASE_URL=http://127.0.0.1:9656/ node tools/check-workshop-shader-draw.cjs --fiber
-BASE_URL=http://127.0.0.1:9656/ node tools/check-workshop-shader-draw.cjs --webgpu
-BASE_URL=http://127.0.0.1:9656/ node tools/check-workshop-shader-draw.cjs --fiber --original
-BASE_URL=http://127.0.0.1:9656/ SHADER_PROFILE=stock node tools/check-workshop-shader-draw.cjs --fiber
-BASE_URL=http://127.0.0.1:9656/ node tools/check-workshop-shader-draw.cjs --terrain --fiber
+export BASE_URL=http://127.0.0.1:9656/ SHADER_BUILD=$(git rev-parse --short HEAD)
+node tools/check-workshop-shader-draw.cjs
+node tools/check-workshop-shader-draw.cjs --webgpu
+node tools/check-workshop-shader-draw.cjs --stock
+node tools/check-workshop-shader-draw.cjs --original
 ```
 
-The Alderaan space check records the translated `Planet.fx` and an actual Workshop model effect during the live render loop. Stock Alderaan and `--original` must not submit translated effects. The installed Polus land check must retain Universal ground and ice. The check observes drawing callbacks and shader errors; it is not a per-pixel parity or throughput score.
+Expect `Planet.fx` and `MeshBumpSpecGlowColorize.fx` on installed AotR. Fiber checks live material submissions; native WebGPU checks successful renderer draw calls. Stock and `--original` must render the fallback planet without submitting translated effects. The check is not a per-pixel comparison or throughput test. `node tools/verify-nightly.mjs` also exercises the standalone model-effect tests, including fixed-function stages, blend/depth state, skinned inputs and extra passes.
 
-The terrain-effect inventory found no Workshop-owned terrain/liquid at the active paths among the 23 mounted profiles checked. The private fixture in the [terrain recipe](workshop-terrain-effects.md#evidence) supplies a known ground and ice effect from otherwise unused paths without changing the installed mod. Set `SWR_EFFECT_FIXTURE` to the directory containing the two `.fxo` files. It intercepts only the two mounted effect requests; `?base` requests are unmodified. The built Polus case submitted translated ground, fog and ice on Fiber and native WebGPU; `--original` restored Universal's paths on Fiber.
+## Follow-ups excluded from this change
 
-Private Endor and Shola fixtures submitted the translated ground and fog while correctly retaining the Universal **water** and **lava** paths. Their alternate liquid files were rebuilds, not eligible overrides. They can be rechecked with `SHADER_WORLD=Endor` or `SHADER_WORLD=Shola` and `--terrain --fiber --liquid-fallback` when the corresponding file is available in the fixture directory. Water and lava mode inputs have focused tests; a genuinely mod-owned water or lava effect has not been observed drawing on a mounted map.
+- **Terrain and fog.** Prior mounted AotR Polus fixtures supplied eligible ground and ice effects at the exact active paths without editing installed assets. Translated ground, fog and ice reached the live render loop on Fiber and native WebGPU; `?nomodshaders` restored Universal's paths on Fiber. Unmodified Polus kept Universal's ground and ice. Before shipping terrain translation, find a naturally installed, eligible ground effect in an active path. Verify the ground/fog draw and fallback on that load order, including paving and Universal's terrain and crater behavior.
+- **Water, lava and ice.** Earlier private Endor and Shola inputs classified as rebuilds and kept Universal's water and lava. On the terrain/liquid test build `1a0226f0`, test-only effects generated from the installed game drew Endor water and Shola lava on native WebGPU and plain WebGL (12 sheet draws each in the sampled frames). Fiber showed submissions, not device counts. Endor bound and filled both scene targets. A cross-slot Shola fixture requesting both targets originally threw on missing region bounds; after the fix it drew the sheet and filled reflection and refraction on both native renderers. Opt-out restored Universal's water without fetching the fixture. These tests verify the draw path, not authored looks or pixel parity. Before shipping liquid translation, exercise genuinely mod-owned liquids at active paths and check shore fade, animation, and reflection/refraction for effects that use them, plus fallbacks.
+
+None of the 23 previously mounted Workshop profiles had an eligible terrain or liquid override at an active path. The full terrain/liquid implementation and private probe code are preserved separately; no fixture asset bytes are part of this change.

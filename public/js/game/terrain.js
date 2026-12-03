@@ -30,33 +30,6 @@ import { compositionShader } from './ground-composition.js';
 import { CELL, reliefCutVertex, scorchedSoil } from './terrain-cell.js';
 import { enableTerrainCulling } from './terrain-visibility.js';
 export { CELL };
-
-// The mod-effect layer (a mod's own compiled shaders, d3d9/material.js and model.js) is asked for once, on demand. It
-// is absent until its port lands, and on almost every map it has no terrain effect to offer: Universal then draws the
-// ground and the liquids with its own programs exactly as before.
-let effectLayer;
-function modEffects() {
-  return (effectLayer ??= Promise.all([import('../d3d9/material.js'), import('../model.js')])
-    .then(([material, model]) =>
-      typeof material.loadModEffect === 'function' && typeof material.loadGameEffect === 'function' &&
-      typeof material.alphaBlendedEffect === 'function' && typeof model.gameEffectMaterial === 'function'
-        ? {
-            loadModEffect: material.loadModEffect,
-            loadGameEffect: material.loadGameEffect,
-            alphaBlendedEffect: material.alphaBlendedEffect,
-            gameEffectMaterial: model.gameEffectMaterial,
-            changingValues: material.CHANGING_VALUES
-          }
-        : null)
-    .catch(() => null));
-}
-
-// The effect a mod's own copy of `shader` stands for at the current shader detail, or null when there is none: the
-// original game's own effect, a mod's rebuild of it, a copy that cannot be translated, or no mod-effect layer.
-async function modTerrainEffect(shader) {
-  const effects = await modEffects();
-  return effects ? effects.loadModEffect(shader, gfx.shader | 0) : null;
-}
 const TILE = 512;
 const SLOTS = 64;
 
@@ -705,145 +678,6 @@ export function terrainGeometry(t) {
   return {geo, triAt, slot, used};
 }
 
-// The ground drawn with a mod's own terrain effect, as the original game draws it: a pass per layer in layer order,
-// each over the cells that layer touches, blended by that layer's blend texture (opaque at the vertices of that layer,
-// and at the cells whose lowest layer it is, so the first layer drawn covers the cell), then the fog of war pass.
-// Layer values as the game sets them: its textures, texture axes (diffuseTexU / V), material colours and shininess.
-// Universal keeps its own ground mesh, its recipes, its soil and its apron: this draws in its place, over the same
-// authored cells, and the cells it leaves out are the map's holes.
-// Exported for the terrain tests and the installed-map evidence pass, like terrainGeometry.
-export function effectGround(t, effects, effect, fogEffect, used) {
-  const n = t.size,
-    width = t.width ?? n,
-    height = t.height ?? n,
-    count = n * n,
-    h = t.heights;
-  const position = new Float32Array(count * 3),
-    normal = new Float32Array(count * 3);
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) {
-      const i = y * n + x,
-        l = h[y * n + Math.max(0, x - 1)],
-        r = h[y * n + Math.min(width - 1, x + 1)],
-        d = h[Math.max(0, y - 1) * n + x],
-        u = h[Math.min(height - 1, y + 1) * n + x];
-      position[i * 3] = x * CELL;
-      position[i * 3 + 1] = y * CELL;
-      position[i * 3 + 2] = h[i];
-      const nx = (l - r) / (CELL * (x > 0 && x < width - 1 ? 2 : 1)),
-        ny = (d - u) / (CELL * (y > 0 && y < height - 1 ? 2 : 1)),
-        len = Math.hypot(nx, ny, 1);
-      normal[i * 3] = nx / len;
-      normal[i * 3 + 1] = ny / len;
-      normal[i * 3 + 2] = 1 / len;
-    }
-  // (the vertex streams translated effects take; the terrain effects read only position and normal)
-  const attributes = {
-    position: new THREE.BufferAttribute(position, 3),
-    normal: new THREE.BufferAttribute(normal, 3),
-    uv: new THREE.BufferAttribute(new Float32Array(count * 2), 2),
-    tangent: new THREE.BufferAttribute(new Float32Array(count * 3), 3),
-    binormal: new THREE.BufferAttribute(new Float32Array(count * 3), 3)
-  };
-  const geometryOf = () => {
-    const geometry = new THREE.BufferGeometry();
-    for (const [name, attribute] of Object.entries(attributes)) geometry.setAttribute(name, attribute);
-    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(((n - 1) * CELL) / 2, ((n - 1) * CELL) / 2, 0), n * CELL);
-    return geometry;
-  };
-  const group = new THREE.Group();
-  group.name = 'Mod terrain effect';
-  const layers = used.filter(i => !t.layers[i].hole);
-  const passIndex = new Map(layers.map((layer, k) => [layer, k]));
-  const passes = layers.map((layer, k) => {
-    const blend = new THREE.DataTexture(new Uint8Array(count * 4), n, n, THREE.RGBAFormat);
-    blend.magFilter = blend.minFilter = THREE.LinearFilter;
-    blend.wrapS = blend.wrapT = THREE.ClampToEdgeWrapping;
-    blend.colorSpace = THREE.NoColorSpace;
-    const L = t.layers[layer],
-      [U, V] = texturePlanes(L);
-    const material = effects.gameEffectMaterial(effects.alphaBlendedEffect(effect), {
-      diffuseTexture: L.texture,
-      normalTexture: L.bump || '',
-      blendTexture: blend,
-      diffuseTexU: U,
-      diffuseTexV: V,
-      blendTexScale: [1 / (CELL * n), 1 / (CELL * n)],
-      blendTexOffset: [0.5 / n, 0.5 / n],
-      materialDiffuse: [...(L.diffuse || [1, 1, 1]), 1],
-      materialSpecular: [...(L.specular || [1, 1, 1]), 1],
-      shininess: L.shininess ?? 32
-    });
-    // (each layer over the ones before it by its blend alpha)
-    // (drawn among the opaque objects, ahead of them: blending set outright, as "normal" blending is off there)
-    material.transparent = false;
-    material.blending = THREE.CustomBlending;
-    material.blendSrc = THREE.SrcAlphaFactor;
-    material.blendDst = THREE.OneMinusSrcAlphaFactor;
-    material.depthWrite = true;
-    material.depthFunc = THREE.LessEqualDepth;
-    const geometry = geometryOf();
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = -100 + k;
-    group.add(mesh);
-    return { blend, geometry };
-  });
-  let fogGeometry = null;
-  if (fogEffect) {
-    fogGeometry = geometryOf();
-    const fog = new THREE.Mesh(fogGeometry, effects.gameEffectMaterial(fogEffect, {}));
-    fog.frustumCulled = false;
-    fog.renderOrder = -50;
-    group.add(fog);
-  }
-  // The blend textures and each layer's cells, from the layer of every vertex (again after paving).
-  const passOf = new Int32Array(count);
-  const rebuild = () => {
-    for (const pass of passes) pass.blend.image.data.fill(0);
-    const opaque = (pass, vertex) => passes[pass].blend.image.data.fill(255, vertex * 4, vertex * 4 + 4);
-    for (let i = 0; i < count; i++) {
-      const pass = passIndex.get(t.layerIndex[i]);
-      passOf[i] = pass === undefined ? -1 : pass;
-      if (pass !== undefined) opaque(pass, i);
-    }
-    const cells = passes.map(() => []),
-      all = [];
-    const corner = [0, 0, 0, 0];
-    const push = (list, a) => list.push(a, a + 1, a + n + 1, a, a + n + 1, a + n);
-    for (let y = 0; y < height - 1; y++)
-      for (let x = 0; x < width - 1; x++) {
-        const a = y * n + x;
-        corner[0] = passOf[a];
-        corner[1] = passOf[a + 1];
-        corner[2] = passOf[a + n];
-        corner[3] = passOf[a + n + 1];
-        let lowest = -1;
-        for (let k = 0; k < 4; k++) {
-          const pass = corner[k];
-          if (pass < 0) continue;
-          if (lowest < 0 || pass < lowest) lowest = pass;
-          // (each layer once per cell)
-          let seen = false;
-          for (let j = 0; j < k; j++) if (corner[j] === pass) seen = true;
-          if (!seen) push(cells[pass], a);
-        }
-        if (lowest < 0) continue;
-        opaque(lowest, a);
-        opaque(lowest, a + n);
-        push(all, a);
-      }
-    passes.forEach((pass, k) => {
-      pass.geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(cells[k]), 1));
-      pass.blend.needsUpdate = true;
-    });
-    if (fogGeometry) fogGeometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(all), 1));
-  };
-  rebuild();
-  group.userData.repave = rebuild;
-  return group;
-}
-
 export async function buildTerrain(t, map, render, signal) {
   const {geo, triAt, slot, used} = terrainGeometry(t), n=t.size;
   const texU = [],
@@ -926,14 +760,12 @@ export async function buildTerrain(t, map, render, signal) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   if (!render?.isMirror) enableTerrainCulling(mesh,t,triAt);
-  lighting.cloudMap.value = mat.uniforms.clouds.value;
-  lighting.cloudAt.value.copy(cloudAt);
+  mesh.add(buildApron(t, slot, mat));
   const drift = C.drift || [0, 0, 0];
   mesh.userData.tick = dt => {
     if (updateForest) updateForest(gfx.endorForestFloor === true && !gfx.endorLandscape);
     cloudAt.x += drift[0] * dt;
     cloudAt.y += drift[1] * dt;
-    lighting.cloudAt.value.copy(cloudAt);
   };
   const palette=[];
   mesh.userData.soil=soilColor(t,used,files,palette);
@@ -941,26 +773,11 @@ export async function buildTerrain(t, map, render, signal) {
   mesh.userData.lowland=lowland(t);
   mesh.userData.stockDaylight=profile==='stock';
   t.paint = { slot, triAt, geo };
-  // Universal's reviewed landscape is chosen before a mod's own terrain effect can take the ground over.
-  const endorRecipe = profile==='stock' && map?.file?.toUpperCase()==='_MP_LAND_ENDOR.TED' && !!signal,
-    stockRecipe = !endorRecipe && signal && profile==='stock' ? selectStockLandscape(profile,edition(),map?.sourcePath) : null,
-    plain = !endorRecipe && !stockRecipe;
-  // A mod's own TerrainRenderBump draws the ground where Universal would draw its plain one: a mod's rebuilt copy of
-  // the original effect, and every map Universal reviewed itself, keep Universal's ground.
-  const effect = plain ? await modTerrainEffect('Terrain/TerrainRenderBump.fx') : null,
-    effects = effect ? await modEffects() : null,
-    effectGroundGroup = effect ? effectGround(t, effects, effect, await effects.loadGameEffect('Terrain/TerrainFogOfWar.fx', gfx.shader | 0), used) : null;
-  // (the apron round the map is Universal's, drawn with Universal's own ground program either way)
-  if (effectGroundGroup) {
-    effectGroundGroup.add(buildApron(t, slot, mat));
-    mesh.visible = false;
-    mesh.userData.effectGround = effectGroundGroup;
-  } else mesh.add(buildApron(t, slot, mat));
-  t.paint.repave = effectGroundGroup ? effectGroundGroup.userData.repave : null;
-  if (endorRecipe) mesh.userData.landscape=endorLandscape(mesh,t,used,map,render,signal);
-  else if (stockRecipe) {
-    t.paint.trackConstruction=true;
-    mesh.userData.landscape=reviewedLandscape(mesh,t,used,map,render,signal,stockRecipe,palette,()=>terrainFragment(true));
+  if (profile==='stock' && map?.file?.toUpperCase()==='_MP_LAND_ENDOR.TED' && signal)
+    mesh.userData.landscape=endorLandscape(mesh,t,used,map,render,signal);
+  else if(signal && profile==='stock'){
+    const recipe=selectStockLandscape(profile,edition(),map?.sourcePath);
+    if(recipe){t.paint.trackConstruction=true;mesh.userData.landscape=reviewedLandscape(mesh,t,used,map,render,signal,recipe,palette,()=>terrainFragment(true));}
   }
   return mesh;
 }
@@ -995,7 +812,6 @@ export function paveTerrain(t, cells, layer) {
   if(quads.size)P.paintRevision=(P.paintRevision||0)+1;
   P.soilGrid?.pave(cells);
   lay.needsUpdate = true;
-  if (P.repave) P.repave();
 }
 
 const WATER_VERT = `
@@ -1155,124 +971,7 @@ function mirrorOf(level) {
   };
 }
 
-// The scene under the water as the camera sees it (what a mod water effect bends by its refraction).
-function underOf() {
-  const target = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: true });
-  target.texture.minFilter = target.texture.magFilter = THREE.LinearFilter;
-  target.texture.colorSpace = THREE.NoColorSpace;
-  const size = new THREE.Vector2();
-  return {
-    target,
-    render(renderer, camera, draw) {
-      renderer.getDrawingBufferSize(size);
-      const w = Math.max(4, size.x >> 1),
-        h = Math.max(4, size.y >> 1);
-      if (target.width !== w || target.height !== h) target.setSize(w, h);
-      const was = renderer.getRenderTarget();
-      try {
-        renderer.setRenderTarget(target);
-        renderer.state.buffers.depth.setMask(true);
-        renderer.clear();
-        draw(camera);
-      } finally {
-        renderer.setRenderTarget(was);
-      }
-    }
-  };
-}
-
-// A texture's axes sliding as the game slides them: turned by the ripple's turn, `tile` across, moving at its speed
-// toward its heading (plus `aside`). U and V are the two rows the effects take, filled in place.
-function slideAxes(ripple, aside, time, U, V) {
-  const across = 1 / ripple.tile,
-    heading = ripple.heading + aside;
-  U[0] = Math.cos(ripple.turn) * across;
-  U[1] = Math.sin(ripple.turn) * across;
-  U[2] = 0;
-  U[3] = ripple.speed * Math.cos(heading) * time;
-  V[0] = 0;
-  V[1] = Math.cos(ripple.turn) * across;
-  V[2] = 0;
-  V[3] = ripple.speed * Math.sin(heading) * time;
-}
-
-// Water, lava or ice drawn with a mod's own effect, fed as the original game feeds it: the map's textures, colours,
-// bends and ripples (the first ripple slides the base texture, the second the crust or bump), the reflection and
-// the scene under the water, and a vertex colour whose alpha fades the water toward the shore.
-// Exported for the terrain tests and the installed-map evidence pass, like terrainGeometry.
-export function effectWater(w, effects, geo, effect, ripple, time, images) {
-  const count = geo.attributes.position.count,
-    depth = geo.attributes.depth.array;
-  const fade = w.fade > 0 ? 1 / w.fade : 0.1,
-    least = w.least || 0,
-    clamp = x => Math.min(1, Math.max(0, x));
-  const color = new Float32Array(count * 4),
-    normal = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    color.set([1, 1, 1, clamp(least + (1 - least) * clamp(depth[i] * fade))], i * 4);
-    normal[i * 3 + 2] = 1;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(color, 4));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
-  geo.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  geo.setAttribute('binormal', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  const file = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
-  const [first, second, third] = w.textures.map(file);
-  const tint = w.tint,
-    reflect = w.reflect;
-  const params = { [effects.changingValues]: true };
-  const slides = [];
-  const slide = (name, which, aside = 0) => {
-    const U = (params[name + 'TexU'] = [0, 0, 0, 0]),
-      V = (params[name + 'TexV'] = [0, 0, 0, 0]);
-    slides.push(() => slideAxes(ripple(which), aside, time.value, U, V));
-  };
-  if (w.mode === 1) {
-    Object.assign(params, {
-      Bump0Texture: first,
-      Bump1Texture: first,
-      BaseTexture: second,
-      ReflectionDistortionScale: [w.bend * 0.02, w.bend * 0.02],
-      RefractionDistortionScale: [w.bendUnder * 0.02, w.bendUnder * 0.02],
-      WaterColor: [...tint, w.tintAlpha],
-      WaterReflectC: [...tint.map(c => c * reflect), 1],
-      WaterRefractC: [...tint.map(c => c * (1 - reflect)), 1],
-      reflection: images.reflection,
-      refraction: images.refraction
-    });
-    slide('Base', 0);
-    slide('Bump0', 0, Math.PI / 4);
-    slide('Bump1', 0, -Math.PI / 4);
-  } else if (w.mode === 2) {
-    Object.assign(params, { BaseTexture: first, CrustTexture: second, CrustBumpTexture: third, CrustSpecular: [...tint, 1] });
-    slide('Base', 0);
-    slide('Crust', 1);
-  } else {
-    Object.assign(params, {
-      IceTexture: first,
-      BumpTexture: second,
-      IceDiffuse: [...tint, 1],
-      IceReflectionDistortion: w.bend,
-      reflection: images.reflection
-    });
-    slide('Base', 0);
-    slide('Bump', 1);
-  }
-  const slideAll = () => {
-    for (const update of slides) update();
-  };
-  slideAll();
-  const mesh = new THREE.Mesh(geo, effects.gameEffectMaterial(effect, params, 'NU2C'));
-  mesh.renderOrder = 1;
-  mesh.userData.slide = slideAll;
-  mesh.userData.values = params;
-  return mesh;
-}
-
-const WATER_EFFECTS = { 1: 'Terrain/TerrainWater.fx', 2: 'Terrain/TerrainLava.fx', 3: 'Terrain/TerrainIce.fx' };
-
-export async function buildWater(t) {
+export function buildWater(t) {
   const w = t.water;
   if (!w || !w.mode) return null;
   const level = w.level, side = (t.size - 1) * CELL;
@@ -1291,28 +990,6 @@ export async function buildWater(t) {
   const shore = { value: new THREE.Vector2(w.fade > 0 ? 1 / w.fade : 0.1, w.least) };
   const light = { sunDir: lighting.sunDir, sunColor: lighting.sunColor, ambient: lighting.ambient };
   const group = new THREE.Group();
-  // A mod's own TerrainWater, TerrainLava or TerrainIce draws the sheet as the original game feeds it: the map's
-  // ripples, bends, colours and textures. Every other map keeps Universal's own water below.
-  let glass = null,
-    under = null,
-    sliding = null;
-  const effect = await modTerrainEffect(WATER_EFFECTS[w.mode] || WATER_EFFECTS[3]);
-  if (effect) {
-    const effects = await modEffects(),
-      reads = semantic => [effect, ...(effect.extraPasses || [])].some(pass => [...pass.pixel.samplers.values()].some(s => s.semantic === semantic));
-    if (reads('REFLECTION')) glass = mirrorOf(level);
-    if (reads('REFRACTION')) under = underOf();
-    const ripple = i => {
-      const r = w.ripples[i] || { tile: 150, turn: 0, speed: 0.05, heading: 0 };
-      return { tile: r.tile > 0 ? r.tile : 150, turn: r.turn, speed: r.speed, heading: r.heading };
-    };
-    const mesh = effectWater(w, effects, geo, effect, ripple, time, {
-      reflection: glass?.target.texture,
-      refraction: under?.target.texture
-    });
-    sliding = mesh.userData.slide;
-    group.add(mesh);
-  }
   const add = (fragmentShader, uniforms, more = {}) => {
     const m = new THREE.Mesh(
       geo,
@@ -1327,9 +1004,8 @@ export async function buildWater(t) {
     group.add(m);
     return m;
   };
-  if (effect) {
-    // (drawn by the mod's effect above)
-  } else if (w.mode === 1) {
+  let glass = null;
+  if (w.mode === 1) {
     const k = Math.min(1, Math.max(0, w.reflect));
     glass = mirrorOf(level);
     const optical={...light,landProbeOn:lighting.landProbeOn,orbitPos:lighting.orbitPos,forestWeather:lighting.forestWeather,landGround:lighting.landGround,waterBase:{value:new THREE.Vector4(...w.tint,k)},receiverMode:lighting.receiverMode};
@@ -1379,9 +1055,8 @@ export async function buildWater(t) {
     pv = new THREE.Matrix4();
   // Reviewed shore continuations share the existing optical passes and mirror.
   // Parenting under the sheet also hides them during reflections and water-off.
-  // (a mod's own effect draws the sheet alone: its vertex colours and axes belong to this map's sheet)
   let exterior = null;
-  if (w.mode === 1 && !effect) group.userData.attachExterior = geometry => {
+  if (w.mode === 1) group.userData.attachExterior = geometry => {
     if (exterior) throw Error('Water already has a scenic continuation');
     const extension = new THREE.Group();
     extension.name = 'Exterior shallows';
@@ -1410,10 +1085,9 @@ export async function buildWater(t) {
   let reusableBy = null;
   group.userData.tick = dt => {
     time.value += dt;
-    if (sliding) sliding();
   };
   group.userData.mirror = (renderer, camera, draw) => {
-    if (!glass && !under) return;
+    if (!glass) return;
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (!group.visible || camera.matrixWorld.elements[14] <= level || !inView()) {
       reusableBy = null;
@@ -1421,12 +1095,11 @@ export async function buildWater(t) {
     }
     // Half rate may only skip while the target still matches this device's frame;
     // a stale, narrower reflection would clamp the newly exposed shoreline.
-    if (reusableBy === renderer && (!glass || glass.sized(renderer))) { reusableBy = null; return; }
+    if (reusableBy === renderer && glass.sized(renderer)) { reusableBy = null; return; }
     reusableBy = null;
     group.visible = false;
     try {
-      if (glass) glass.render(renderer, camera, draw);
-      if (under) under.render(renderer, camera, draw);
+      glass.render(renderer, camera, draw);
       reusableBy = renderer; // The target's pixels are local to the device that drew them.
     } finally {
       group.visible = true;

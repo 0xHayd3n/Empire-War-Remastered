@@ -28,7 +28,7 @@ for(const [w,h] of [[4,3],[3,4],[4,4]]){
     const i=y*t.size+x,label=10*y+x;assert.equal(t.heights[i],label*25/512);assert.equal(t.passability[i],label);assert.equal(t.layerIndex[i],x);assert.equal(t.shade[i],y+1);
   }
   t.water={mode:2,level:100,tint:[1,1,1],glint:[1,1,1],textures:['','',''],ripples:[]};
-  const ground=await buildTerrain(t),water=await buildWater(t);
+  const ground=await buildTerrain(t),water=buildWater(t);
   for(const mesh of [ground,water.children[0]]){
     const geo=mesh.geometry;geo.computeBoundingBox();
     assert.deepEqual(geo.boundingBox.min.toArray().slice(0,2),[0,0]);

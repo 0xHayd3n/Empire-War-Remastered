@@ -12,6 +12,7 @@ import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, VOLLEY } from './spaceshooter.js';
 import { refreshMods } from './abilities.js';
 import { Hangar } from './hangar.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -279,8 +280,10 @@ export class SpaceNet {
       S.on('message', (from, m) => this.hostMessage(from, m));
       S.on('join', (p, name) => this.names.set(p, String(name || 'Player ' + p).slice(0, 24)));
       S.on('leave', p => this.drop(p));
+      if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
+      if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => this.clientMessage(m));
       S.on('closed', () => {
         this.boarding = null;
@@ -408,15 +411,16 @@ export class SpaceNet {
     return { map, list };
   }
 
+  seatOf(peer) {
+    return (this.game.setup.players || []).findIndex(c => (c.human && c.peer === peer) || c.peers?.includes(peer));
+  }
+
   playerOf(peer) {
-    const g = this.game,
-      w = this.world,
-      i = (g.setup.players || []).findIndex(c => c.human && (c.peer === peer || (c.peers && c.peers.includes(peer))));
-    return (i >= 0 && w.players[i]) || g.human;
+    return this.world.players[this.seatOf(peer)] || this.game.human;
   }
 
   hostMessage(from, m) {
-    if (!m || typeof m.k !== 'string') return;
+    if (!m || typeof m.k !== 'string' || (this.hot && !this.hot.hasSeat(from) && !this.game.setup.spectators?.includes(from))) return;
     const w = this.world,
       S = this.session;
     if (m.k === 'sh-hello') S.send(from, { k: 'sh-setup', setup: this.setupFor() });
@@ -484,8 +488,7 @@ export class SpaceNet {
     if (!this.peers.has(peer) || !Number.isSafeInteger(r) || r <= (this.boardRequests.get(peer) || 0) || !Number.isInteger(i)) return;
     this.boardRequests.set(peer, r);
     const w = this.world,
-      seat = this.game.setup.players.findIndex(c => c.human && (c.peer === peer || c.peers?.includes(peer))),
-      p = w.players[seat],
+      p = w.players[this.seatOf(peer)],
       H = p && this.game.spaceShooter?.director?.hangarOf(p.team),
       sl = H?.slots[i];
     if (this.remote.has(peer) || !H || H.gone || !sl?.type || sl.type.name !== type || !H.ready(i)) return deny();

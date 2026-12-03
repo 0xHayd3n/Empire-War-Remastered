@@ -45,6 +45,16 @@ test('only the host accepts the exact still-ready pad for a seated guest', () =>
   assert.equal(spawns.length, 1, 'a delayed request cannot reserve another craft after cancellation');
 });
 
+test('a late pilot can board on their assigned side without taking away the AI army', () => {
+  const { net, peer, p, spawns } = host();
+  net.game.setup.players = [{ human: false, peers: [peer] }];
+  assert.equal(net.playerOf(peer), p);
+  net.hostMessage(peer, { k: 'ss-board', r: 1, i: 1, type: 'Fighter' });
+  assert.equal(spawns.length, 1);
+  assert.equal(spawns[0].player, p);
+  assert.equal(net.game.setup.players[0].human, false);
+});
+
 test('a retried board ignores late replies and keeps the walk camera until the matching craft arrives', () => {
   const H = { slots: [{ type: { name: 'Fighter' }, x: 50, y: 25 }], F: 30,
     ready: i => i === 0, handoff(i) { this.used = i; } };

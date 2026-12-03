@@ -1,5 +1,6 @@
 import { NetSession } from '../net.js';
 import { heightAt } from './terrain.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle } from './hotjoin.js';
 
 const SNAP = { every: 1 / 15, delay: 0.15, keep: 12, drift: 0.5 },
   SEND = { every: 1 / 20, wait: 5 },
@@ -52,8 +53,10 @@ export class ShooterNet {
         this.release(p);
         this.stats.delete(p);
       });
+      if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
+      if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => this.clientMessage(m));
       S.on('closed', () => {
         const g = this.game;
@@ -144,7 +147,7 @@ export class ShooterNet {
   }
 
   hostMessage(from, m) {
-    if (!m || typeof m.k !== 'string') return;
+    if (!m || typeof m.k !== 'string' || (this.hot && !this.hot.hasSeat(from) && !this.game.setup.spectators?.includes(from))) return;
     if (m.k === 'sh-hello') this.session.send(from, { k: 'sh-setup', setup: this.setupFor() });
     else if (m.k === 'sh-me') this.game.shooter?.remoteState(from, m);
     else if (m.k === 'sh-st' && Array.isArray(m.st)) this.stats.set(from, m.st.slice(0, 5).map(v => Math.max(0, Math.min(1e6, Math.round(+v || 0)))));

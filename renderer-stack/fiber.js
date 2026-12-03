@@ -42,6 +42,7 @@
 import { Fragment, createElement, useLayoutEffect } from 'react';
 import { createRoot, unmountComponentAtNode, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { compileUntilReady } from './compile-ready.js';
 
 // WebGLRenderer constructor parameters. Everything else on the options object is either
 // this module's own configuration or a React Three Fiber root configuration prop.
@@ -271,6 +272,9 @@ export async function createFiberRenderer(options = {}) {
   // The rejection is delivered through `await createFiberRenderer`; avoid an unhandled
   // rejection when a caller only stores the promise.
   ready.catch(() => {});
+
+  // A battle can be replaced before a pending material finishes compiling.
+  renderer.compileAsync = (scene, camera, targetScene = null) => compileUntilReady(renderer, scene, camera, targetScene, () => disposed);
 
   // --- Native draw bridge --------------------------------------------------
   function drawNative(scene, camera) {

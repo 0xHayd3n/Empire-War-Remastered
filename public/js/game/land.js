@@ -30,6 +30,7 @@ import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { simRandom } from './simrandom.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
+import { fixedBattlefrontHit } from './battlefront-balance.js';
 import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
 import { fireNum, startingWeapon, thrownReach, fixedMuzzle } from './weaponswap.js';
@@ -6761,8 +6762,10 @@ export class LandWorld {
     const blocked = !!hit && !!this.shooter && !this.shotMeets(hit, s);
     if (hit && !blocked) {
       if (!hit.spot) hit.lastDamage = s.w.damageType;
-      if (!this.deflects(hit, s))
-        this.hurt(
+      if (!this.deflects(hit, s)) {
+        const fixed = this.shooter ? fixedBattlefrontHit(this.shooter, s, hit) : null;
+        if (fixed !== null) this.hurt(hit, fixed, s.from, 'fixed', s.w.proj, s);
+        else this.hurt(
           hit,
           this.shotDamage(s) *
             db.damageMod(s.w.damageType, hit.armor) *
@@ -6773,6 +6776,7 @@ export class LandWorld {
           s.w.proj,
           s
         );
+      }
     } else if (!hit) this.misses = (this.misses || 0) + 1;
     this.shotBlast(s, s.x, s.y, hit);
     if (s.onLand) s.onLand(s);

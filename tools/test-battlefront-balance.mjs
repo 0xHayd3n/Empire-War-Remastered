@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LandWorld } from '../public/js/game/land.js';
+import { fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy } from '../public/js/game/battlefront-balance.js';
+
+const foot = (side, extra = {}) => ({
+  side, speed: 100, foot: true, maxHealth: 120,
+  type: { categories: () => new Set(), bool: () => false }, ...extra
+});
+const weapon = (cat, blast = 0) => ({ proj: { str: () => cat, num: () => blast } });
+const shooter = { hitScale: () => 1, meleeOf: () => false };
+const shot = (from, category = 'LASER', blast) => ({ from, w: weapon(category, blast) });
+
+test('regular blaster, vehicle, emplacement and sword hits use the upstream class ratios', () => {
+  const victim = foot(1);
+  assert.equal(fixedBattlefrontHit(shooter, shot(foot(0)), victim), 12);
+  assert.equal(fixedBattlefrontHit(shooter, shot({ kind: 'VEHICLE' }), victim), 30);
+  assert.equal(fixedBattlefrontHit(shooter, shot({ structure: true }), victim), 30);
+  assert.equal(fixedBattlefrontHit(shooter, shot(foot(0), 'LIGHT_SABER'), victim), 40);
+  const player = foot(0, { remote: true });
+  assert.equal(fixedBattlefrontHit({ ...shooter, hitScale: () => 2 }, shot(player), foot(1, { maxHealth: 100 })), 23);
+});
+
+test('heroes, armor, explosions and splash retain the authored damage path', () => {
+  const baseline = shot(foot(0));
+  assert.equal(fixedBattlefrontHit(shooter, baseline, { kind: 'VEHICLE', maxHealth: 1000 }), null);
+  assert.equal(fixedBattlefrontHit(shooter, baseline, foot(1, { type: { categories: () => new Set(['LANDHERO']), bool: () => false } })), null);
+  for (const name of ['GRENADE', 'ROCKET', 'MISSILE', 'BOMB', 'CLUSTER_BOMB', 'STATIC_BOMB'])
+    assert.equal(fixedBattlefrontHit(shooter, shot(foot(0), name), foot(1)), null);
+  assert.equal(fixedBattlefrontHit(shooter, shot(foot(0), 'LASER', 40), foot(1)), null);
+});
+
+test('actual LandWorld impact routes Battlefront fixed damage without changing RTS or bypassing deflection', () => {
+  const hits = [];
+  const b = shot(foot(0)), victim = foot(1);
+  const world = { shotMeets: () => true, deflects: () => false, absorbs: () => 1, shotDamage: () => 35,
+    shotBlast: () => {}, hurt: (_victim, amount, _from, mode) => hits.push([amount, mode]) };
+  LandWorld.prototype.shotEnds.call(world, b, victim);
+  world.shooter = shooter;
+  LandWorld.prototype.shotEnds.call(world, b, victim);
+  world.deflects = () => true;
+  LandWorld.prototype.shotEnds.call(world, b, victim);
+  assert.deepEqual(hits, [[35, ''], [12, 'fixed']]);
+});
+
+function stand(tickets, units) {
+  const world = { time: 1, team: [0, 1], beaten: new Set(), units, transports: [], enemy: (a, b) => a.side !== b.side };
+  return { tickets, world, spawningN: [], beat: t => world.beaten.add(t) };
+}
+
+test('last stand gives surviving soldiers 90 seconds and targets only opponents still in the fight', () => {
+  const lead = foot(0, { x: 0, y: 0 }), enemy = foot(1, { x: 20, y: 0 });
+  const match = stand([0, 100], [lead, foot(1, { inside: true, x: 1, y: 0 }), enemy]);
+  finishLastStands(match);
+  assert.equal(nearestLastStandEnemy(match, lead), enemy);
+  match.world.time = 90.99;
+  finishLastStands(match);
+  assert.equal(match.world.beaten.size, 0);
+  match.world.time = 91;
+  finishLastStands(match);
+  assert.deepEqual([...match.world.beaten], [0]);
+});
+
+test('simultaneous last stands leave a winner and pending arrivals avoid premature defeat', () => {
+  const match = stand([0, 0], [foot(0), foot(1), foot(1)]);
+  finishLastStands(match);
+  match.world.time = 91;
+  finishLastStands(match);
+  assert.deepEqual([...match.world.beaten], [0]);
+  const arrival = stand([0, 1], [foot(1)]);
+  arrival.spawningN[0] = 1;
+  finishLastStands(arrival);
+  assert.equal(arrival.world.beaten.size, 0);
+  arrival.spawningN[0] = 0;
+  finishLastStands(arrival);
+  assert(arrival.world.beaten.has(0));
+});

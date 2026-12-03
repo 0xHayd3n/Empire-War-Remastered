@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LandWorld } from '../public/js/game/land.js';
+import { Shooter } from '../public/js/game/shooter.js';
 import { fixedBattlefrontHit, finishLastStands, nearestLastStandEnemy, infantryDraft, vehicleDraft } from '../public/js/game/battlefront-balance.js';
 
 const foot = (side, extra = {}) => ({
@@ -87,4 +88,30 @@ test('bot drafts use ranged infantry on viable rosters and balanced vehicle tier
   assert.equal(vehicleDraft([light, medium, heavy], () => 0.8), medium);
   assert.equal(vehicleDraft([light, medium, heavy], () => 0.95), heavy);
   assert.equal(vehicleDraft([light, medium], () => 0.95), medium);
+});
+
+test('the live reinforcement owner reserves vehicle capacity until the shuttle resolves', () => {
+  const unit = { name: 'Fixture', str: () => 'infantry' };
+  const car = { unit, cost: 200, foot: false };
+  const rifle = { unit, cost: 40, foot: true };
+  const queue = [];
+  const sh = Object.assign(Object.create(Shooter.prototype), {
+    world: { n: 30, units: Array.from({ length: 5 }, () => ({ side: 0, speed: 50 })), time: 1, nearestOpen: (x, y) => ({ x, y }) },
+    classes: () => [car, rifle], points: () => [{ x: 100, y: 100 }], reachOfClass: () => 100,
+    options: [], optionsAt: [], noFootClass: [], spawningN: [], carsComing: [], waves: { on: () => true, add: e => queue.push(e) }
+  });
+  const random = Math.random;
+  try {
+    Math.random = () => 0;
+    assert(sh.respawnOne(0));
+    assert.equal(sh.carsComing[0], 1);
+    assert(sh.respawnOne(0));
+    assert.deepEqual(queue.map(e => e.car), [true, false]);
+    queue[0].done(null);
+    assert.equal(sh.carsComing[0], 0);
+    assert(sh.respawnOne(0));
+    assert(queue[2].car, 'failed landing frees the reserved vehicle slot');
+  } finally {
+    Math.random = random;
+  }
 });

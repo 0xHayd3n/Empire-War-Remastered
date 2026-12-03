@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Check the guarded Nightly sync policy
+        run: node --test tools/test-guarded-nightly-sync.mjs
       - run: npm ci
       - name: Check engine, physics, maps and production build without retail data
         run: npm run check:nightly

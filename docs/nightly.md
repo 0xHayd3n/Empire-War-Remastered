@@ -21,11 +21,14 @@ Before handing back, start from the mounted Universal title (normally `http://12
 
 ## Incoming Browser Edition changes
 
-[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours, or on **Run workflow → nightly**. The run summary records the upstream commit and the number of incoming commits even when the merge is blocked. Upstream is tracked directly rather than mirrored to a writable fork branch, which would need additional permissions for upstream workflow changes.
+[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours. For an on-demand check, use **Run workflow → nightly** and leave **Report and test without publishing to Nightly** enabled. The run summary records both commit IDs and the incoming commit count even when a merge is blocked.
 
-The workflow tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards `nightly` to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The workflow does not rebase, force-push, change `main` or upstream, deploy a server, or download game data.
+- **Automatic:** a clean merge may add or edit only these non-executable repository documents: `README.md`, `progression.md`, `progression.svg`. A merge with no tree changes can record history. The workflow runs `npm ci` and `npm run check:nightly` on the exact combined tree without retail data. The publish job rechecks both tips, the allowlist and the tested tree before pushing a two-parent merge commit.
+- **Review:** any conflict, deletion, mode change or other changed path (including new paths) blocks the entire automatic merge before the build. A failed check also blocks publication. The Actions summary lists the paths that need review. The workflow never chooses a side, force-pushes, changes stable `main` or upstream, or publishes an installer.
 
-On a conflict, failed check, or sensitive workflow/publisher/hosting change, the job leaves Nightly untouched and reports the reason in Actions. It does **not** resolve conflicts by always preferring one project. To reconcile locally, fetch upstream, branch from current `origin/nightly`, merge `upstream/main`, resolve the affected systems, run the same checks and mounted gameplay checks, then submit a PR to `nightly`. For someone who just cloned the fork:
+For review work, branch from current `origin/nightly` and port one playable slice per PR using the upstream commit pinned in the report. Use the [Browser → Universal parity guide](browser-universal-parity.md): verify renderer changes on the default mounted Universal renderer (and affected Workshop data if applicable), physics changes with the default simulation and the actual player action, and multiplayer changes with two Universal clients. Add a replay or lockstep check when the port changes shared state. Keep unrelated ports out of the PR; when reconciling full history later, validate the combined tree rather than accepting either side wholesale.
+
+For someone who just cloned the fork:
 
 ```sh
 git remote add upstream https://github.com/Glenn332/Empire-At-War-Browser-Edition.git

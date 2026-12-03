@@ -17,10 +17,23 @@ function plan(base, tip) {
   if (!oid.test(base) || !oid.test(tip)) throw new Error('Expected pinned Git commit IDs');
   if (git(['merge-base', '--is-ancestor', tip, base], [0, 1]).status === 0) return { state: 'current' };
 
-  const merge = git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', base, tip], [0, 1]);
-  const [tree, ...conflicts] = merge.stdout.split('\0').slice(0, -1);
-  if (!oid.test(tree)) throw new Error('Expected a merge tree ID');
-  if (merge.status === 1) return { state: 'conflict', paths: conflicts };
+  const merge = git(['merge-tree', '--write-tree', '--name-only', '--messages', '-z', base, tip], [0, 1]);
+  const [tree, ...records] = merge.stdout.split('\0');
+  if (!oid.test(tree) || records.pop() !== '') throw new Error('Expected a merge tree ID');
+  if (merge.status === 1) {
+    // Git separates the path list from structured messages with a blank field.
+    // Each message contains a path count, that many paths, a type, and its text.
+    const separator = records.indexOf('');
+    if (separator < 0) throw new Error('Expected Git conflict records');
+    const messages = [];
+    for (let i = separator + 1; i < records.length;) {
+      const count = Number(records[i]);
+      if (!Number.isSafeInteger(count) || count < 0 || count > records.length - i - 3) throw new Error('Unexpected Git conflict record');
+      messages.push(records[i + count + 2].trimEnd());
+      i += count + 3;
+    }
+    return { state: 'conflict', paths: records.slice(0, separator), messages };
+  }
 
   // Inspect the real tree delta, with renames split into deletion + addition.
   // Raw records include file modes, so even an allowlisted path cannot become
@@ -40,11 +53,11 @@ function summary(result) {
   if (result.state === 'current') return 'Already up to date.';
   if (result.state === 'automatic') return 'Eligible for automatic sync after Verify Nightly: only allowlisted repository documents or merge history changed.';
   const heading = result.state === 'conflict' ? 'Merge conflict — manual review required' : 'Clean Git merge — manual review required';
-  const list = result.paths.map((path) => `    ${JSON.stringify(path)}`).join('\n');
   return [
     `### ${heading}`,
-    'Universal Nightly was not changed. Review these paths:',
-    list,
+    'Universal Nightly was not changed.',
+    ...(result.paths.length ? ['Review these paths:', result.paths.map((path) => `    ${JSON.stringify(path)}`).join('\n')] : []),
+    ...(result.messages?.length ? ['Git merge details:', result.messages.join('\n').replace(/^/gm, '    ')] : []),
     'Port one playable slice at a time from the pinned upstream tip into a PR targeting `nightly`. A clean Git merge is not gameplay evidence.',
     '- Renderer or terrain: check the mounted stock route on Universal’s default renderer and the affected Workshop asset if mod-facing.',
     '- Physics, AI or pathing: check the real mounted movement/combat route and simulation state on Universal’s current rules.',
@@ -53,7 +66,24 @@ function summary(result) {
   ].join('\n\n');
 }
 
+function pushNightly(base, commit) {
+  if (!oid.test(base) || !oid.test(commit)) throw new Error('Expected pinned Git commit IDs');
+  if (base === commit || git(['merge-base', '--is-ancestor', base, commit], [0, 1]).status !== 0) {
+    throw new Error('The tested commit is not a fast-forward from the Nightly base');
+  }
+  const ref = 'refs/heads/nightly';
+  // Use the lease as an exact old-value check, not as permission to rewind.
+  const push = git(['push', '--porcelain', '--no-follow-tags', `--force-with-lease=${ref}:${base}`, 'origin', `${commit}:${ref}`], [0, 1]);
+  if (push.status !== 0) throw new Error(`Nightly update rejected:\n${push.stdout}${push.stderr}`);
+  // Git can report an up-to-date push without checking the lease. That isn't a publication.
+  if (!/^ \t/m.test(push.stdout)) throw new Error(`Nightly was not advanced (already up to date):\n${push.stdout}`);
+}
+
 const [base, tip, expectedTree] = process.argv.slice(2);
+if (base === '--push') {
+  pushNightly(tip, expectedTree);
+  process.exit(0);
+}
 const result = plan(base, tip);
 if (expectedTree !== undefined) {
   if (result.state !== 'automatic' || result.tree !== expectedTree) throw new Error('The verified tree is no longer eligible for automatic sync');

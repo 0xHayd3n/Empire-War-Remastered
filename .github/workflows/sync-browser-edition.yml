@@ -72,7 +72,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Publish only the tested tree, without forcing either branch
+      - name: Publish only the tested fast-forward from the expected Nightly base
         shell: bash
         env:
           BASE: ${{ needs.candidate.outputs.base }}
@@ -81,15 +81,16 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$BASE"
-          git fetch --no-tags "$UPSTREAM" refs/heads/main
-          current_tip=$(git rev-parse FETCH_HEAD)
           git fetch --no-tags origin refs/heads/nightly
           current_base=$(git rev-parse FETCH_HEAD)
+          # This final upstream read is the freshness cutoff; the lease covers only Nightly.
+          git fetch --no-tags "$UPSTREAM" refs/heads/main
+          current_tip=$(git rev-parse FETCH_HEAD)
           if [ "$current_base" != "$BASE" ] || [ "$current_tip" != "$TIP" ]; then
             echo 'A branch moved during testing. Nightly was not changed; retry on the next run.' >> "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           tree=$(node tools/guarded-nightly-sync.mjs "$BASE" "$TIP" "$EXPECTED_TREE")
           git config user.name 'Nightly upstream sync'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           commit=$(git commit-tree "$tree" -p "$BASE" -p "$TIP" -m "Merge Browser Edition main ${TIP:0:10} into nightly")
-          git push origin "$commit:refs/heads/nightly"
+          node tools/guarded-nightly-sync.mjs --push "$BASE" "$commit"
           echo "Published tested merge $commit." >> "$GITHUB_STEP_SUMMARY"

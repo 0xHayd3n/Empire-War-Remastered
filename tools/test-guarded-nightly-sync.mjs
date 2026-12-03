@@ -38,13 +38,27 @@ function fixture(t) {
     return commit();
   }
   function run(...args) {
-    const env = { ...process.env };
+    const env = { ...process.env, LC_ALL: 'C' };
     delete env.GITHUB_STEP_SUMMARY;
     const result = spawnSync(process.execPath, [guard, ...args], { cwd, env, encoding: 'utf8' });
     if (result.error) throw result.error;
     return result;
   }
-  return { branch, commit, common, git, run };
+  function nightlyRemote(base) {
+    const remote = join(cwd, 'origin.git');
+    const ref = 'refs/heads/nightly';
+    git('init', '--quiet', '--bare', '--object-format=sha1', remote);
+    // Let the push helper enforce fast-forward even against a permissive remote.
+    git('--git-dir', remote, 'config', 'receive.denyNonFastForwards', 'false');
+    git('remote', 'add', 'origin', remote);
+    git('push', '--quiet', 'origin', `${base}:${ref}`);
+    return {
+      head: () => git('ls-remote', 'origin', ref).split('\t')[0],
+      move: (next) => git('--git-dir', remote, 'update-ref', ref, next),
+      remove: () => git('--git-dir', remote, 'update-ref', '-d', ref),
+    };
+  }
+  return { branch, commit, common, git, run, nightlyRemote };
 }
 
 function blocked(result, message) {
@@ -73,6 +87,45 @@ test('only the exact tested documentation merge can be reconstructed for publish
   const mismatched = f.run(base, tip, f.git('rev-parse', `${base}^{tree}`));
   assert.notEqual(mismatched.status, 0);
   assert.equal(mismatched.stdout, '');
+});
+
+test('publish accepts the tested merge only while Nightly still equals the expected base', (t) => {
+  const f = fixture(t);
+  const base = f.branch({ 'public/js/game/terrain.js': '// Universal terrain\n' });
+  const tip = f.branch({ 'README.md': 'Upstream docs\n' });
+  const result = f.run(base, tip);
+  assert.equal(result.status, 0, result.stderr);
+  const tree = result.stdout.trim();
+  const candidate = f.git('commit-tree', tree, '-p', base, '-p', tip, '-m', 'Tested merge');
+  const remote = f.nightlyRemote(base);
+
+  assert.equal(remote.head(), base);
+  // A plain push would accept this from the rewound ref: it's still a fast-forward.
+  remote.move(f.common);
+  const rewound = f.run('--push', base, candidate);
+  assert.notEqual(rewound.status, 0);
+  assert.match(rewound.stderr, /stale info/);
+  assert.equal(remote.head(), f.common);
+
+  remote.remove();
+  const missing = f.run('--push', base, candidate);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /stale info/);
+  assert.equal(remote.head(), '');
+
+  remote.move(base);
+  const divergent = f.run('--push', base, tip);
+  assert.notEqual(divergent.status, 0);
+  assert.match(divergent.stderr, /not a fast-forward/);
+  assert.equal(remote.head(), base);
+
+  const published = f.run('--push', base, candidate);
+  assert.equal(published.status, 0, published.stderr);
+  assert.equal(remote.head(), candidate);
+  const repeated = f.run('--push', base, candidate);
+  assert.notEqual(repeated.status, 0);
+  assert.match(repeated.stderr, /up to date/);
+  assert.equal(remote.head(), candidate);
 });
 
 test('up-to-date pins do not produce a publish candidate', (t) => {
@@ -110,7 +163,16 @@ test('even an allowlisted path cannot publish when it conflicts', (t) => {
   const f = fixture(t);
   const base = f.branch({ 'README.md': 'Universal documentation\n' });
   const tip = f.branch({ 'README.md': 'Upstream documentation\n' });
-  blocked(f.run(base, tip), /Merge conflict[\s\S]*README\.md/);
+  blocked(f.run(base, tip), /Merge conflict[\s\S]*CONFLICT \(content\): Merge conflict in README\.md/);
+});
+
+test('directory rename conflicts include Git’s explanation and both paths', (t) => {
+  const f = fixture(t);
+  f.git('mv', 'public/js/game', 'public/js/world');
+  const base = f.commit();
+  const tip = f.branch({ 'public/js/game/new.js': '// Upstream addition\n' });
+  const result = f.run(base, tip);
+  blocked(result, /Git merge details:[\s\S]*public\/js\/game\/new\.js.*directory.*renamed.*public\/js\/world\/new\.js/);
 });
 
 test('allowlisted deletions require review', (t) => {

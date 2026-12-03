@@ -701,8 +701,10 @@ function gunAxis(inst, gun, toMuzzle) {
 export class SoldierRig {
   // Returns a rig for this unit, or null when its skeleton or clips do not fit.
   static fit(u, { idle, aim, height }) {
-    const inst = u.inst;
-    if (!inst || !inst.bone || !aim) return null;
+    // A model with no skeleton, no bone lookup or no aiming clip keeps its clips; a rig built from a
+    // half-loaded model would drive bones that are not there.
+    const inst = u && u.inst;
+    if (!inst || !inst.bone || !inst.bones || !u.holder || !aim) return null;
     const b = {};
     for (const [k, list] of Object.entries(NAMES)) b[k] = findBone(inst, list);
     const need = ['pelvis', 'chest', 'upR', 'loR', 'handR', 'upL', 'loL', 'handL', 'thighR', 'calfR', 'footR', 'thighL', 'calfL', 'footL'];
@@ -938,6 +940,8 @@ export class SoldierRig {
       });
     }
     this.props.clear();
+    // Nothing this rig added to the scene is left behind, so the next rig starts from a clean model.
+    this.snap.clear();
   }
 
   // Shows the move's prop in the off hand, or hides them all.

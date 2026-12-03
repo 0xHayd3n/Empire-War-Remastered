@@ -36,6 +36,7 @@ import { NativeHudLayout } from './nativehudlayout.js';
 import { BattleReticle, reticleDiameter } from './battle-reticle.js';
 import { terrainBoom, infantryChase, composeSight, FOOT_SIGHT, SHOULDER_X } from './infantry-camera.js';
 import { ROLL, startRoll, rollPhase, rollTuck } from './infantry-roll.js';
+import { SoldierRig } from './soldierrig.js';
 import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
 import { BattlefrontDeploy, bfPanel } from './battlefront-deploy.js';
@@ -71,6 +72,12 @@ const REACH = 1600,
   KICK = { heat: 0.012, ammo: 0.05, yaw: 0.35, recover: 7 },
   BOB = { walk: 0.012, run: 0.02, rate: 0.055 },
   SPRINT_FOV = 8,
+  // Soldiers near the camera get the full-body rig too: within range, up to max of them, picked a few times a
+  // second. hipSpeed: how fast (units/s) a soldier must move before its hips turn into the move; hipRate: how fast
+  // they turn; hipEvery: how often that speed is measured.
+  BOT_RIG = { range: 320, keep: 1.2, max: 18, pick: 0.3, fits: 4, ready: 1.5, hipSpeed: 6, hipRate: 8, hipEvery: 0.15 },
+  // How far (radians) a moving soldier's hips turn into the move while its chest keeps the aim.
+  HIP_TURN = 0.95,
   MARKERS = { fade: 140, names: 220, maxFeed: 5, feedNear: 700 },
   COMPASS = { w: 460, h: 30, span: Math.PI * 0.9 },
   INTRO = { ms: 7000 },
@@ -184,6 +191,9 @@ const TIPS = [
 const PAD = { look: 2.8, adsLook: 0.5, assist: 0.45, cone: 0.07, trigger: 0.4 };
 
 const LOWER_BONES = /ROOT|PELVIS|HIP|THIGH|CALF|SHIN|FOOT|TOE|LEG/i;
+
+// A unit drawn as a soldier with a skeleton (what the full-body rig can drive).
+const soldierUnit = u => !!u && (u.kind === 'INFANTRY' || (!!u.foot && !u.structure && !u.flies));
 
 const SHOT_GAIN = { foot: 1.7, ride: 1.35 };
 
@@ -471,6 +481,12 @@ export class Shooter {
     this.feel = { u: null, h: 0, v: 0, roll: 0, pitch: 0, phase: 0, step: 0 };
     this.shake = 0;
     this.melee = false;
+    // Our own full-body animation for the player's soldier (soldierrig.js), the model it was fitted to, and the
+    // keyframed move it is playing now.
+    this.rig = null;
+    this.rigFor = null;
+    this.rigLive = false;
+    this.rigM = null;
     this.swing = null;
     this.landingIn = false;
     this.rideCamera = null;
@@ -754,7 +770,12 @@ export class Shooter {
   }
 
   shotFired(s) {
-    const u = s.from;
+    const u = s.from,
+      BR = this.botRigs;
+    if (BR && u) {
+      BR.fired.set(u, this.world.time);
+      BR.live.get(u)?.kick(KICK.heat);
+    }
     if (!u || u.dead || s.w !== u.weapon || !this.antiArmor(u) || !this.aiShooter(u)) return;
     const left = Math.max(0, this.rocketsLeft(u) - 1);
     this.ammoOf.set(u, left);
@@ -811,18 +832,14 @@ export class Shooter {
     let dx = (cy * f + sy * s) * sp * dt,
       dy = (sy * f - cy * s) * sp * dt;
     if (P.dodge) {
-      if (P.dodge !== true && !this.big && w.time >= this.dodgeAt + ROLL.cooldown && P.h <= 0 && !sw) {
-        this.dodgeAt = w.time;
-        P.dash = P.dodge;
-        P.dash.heading = u.heading;
-      }
+      if (P.dodge !== true && !this.big && w.time >= this.dodgeAt + ROLL.cooldown && P.h <= 0 && !sw) this.beginRoll(u);
       P.dodge = false;
     }
-    if (P.dash) {
-      const v = u.speed * ROLL.distance * Math.min(dt, P.dash.t) / ROLL.duration;
-      dx = P.dash.x * v;
-      dy = P.dash.y * v;
-      if ((P.dash.t -= dt) <= 0) P.dash = null;
+    if (P.roll) {
+      const v = u.speed * ROLL.distance * Math.min(dt, P.roll.t) / ROLL.duration;
+      dx = P.roll.x * v;
+      dy = P.roll.y * v;
+      if ((P.roll.t -= dt) <= 0) P.roll = P.dash = null;
     }
     let go = 0;
     if (dx || dy) {
@@ -836,12 +853,18 @@ export class Shooter {
       const fp = this.third === false && !mel,
         tw = (aiming || fp) && !mel;
       const ws = !!(sw && go && sw.clip);
-      let want = P.dash ? P.dash.heading : sw ? sw.face : P.yaw;
-      if (go && !P.dash && (!sw || ws)) {
+      let want = P.roll ? P.roll.heading : sw ? sw.face : P.yaw;
+      if (go && !P.roll && (!sw || ws)) {
         const md = Math.atan2(dy, dx),
           face = ws ? sw.face : P.yaw,
           rel = wrap(md - face);
-        want = ws || aiming || fp ? (Math.abs(rel) > 2.2 ? face : face + Math.max(-1, Math.min(1, rel))) : md;
+        // With the full-body rig the hips turn well into a sideways move (the legs take a diagonal step instead of
+        // crab-shuffling) and the chest twists back to the aim; moving mostly backwards they turn the other way, so
+        // the legs backpedal straight.
+        const turnIn = this.rig ? HIP_TURN : 1,
+          back = this.rig && !ws && Math.abs(rel) > Math.PI / 2 + 0.1,
+          twist = back ? rel - Math.sign(rel) * Math.PI : rel;
+        want = ws || aiming || fp ? (!this.rig && Math.abs(rel) > 2.2 ? face : face + Math.max(-turnIn, Math.min(turnIn, twist))) : md;
       }
       const da = wrap(want - u.heading),
         st = (sw ? MELEE.turn : 10) * dt;
@@ -849,7 +872,7 @@ export class Shooter {
       this.twist.want = ws ? Math.max(-1.1, Math.min(1.1, wrap(sw.face - u.heading))) : tw ? Math.max(-1.1, Math.min(1.1, wrap(P.yaw - u.heading))) : 0;
       this.twist.pitch = tw ? Math.max(AIM_PITCH.min, Math.min(AIM_PITCH.max, this.pitch)) : 0;
     }
-    if (P.jump && !P.dash && P.h <= 0) P.vz = JUMP;
+    if (P.jump && !P.roll && P.h <= 0) P.vz = JUMP;
     P.jump = false;
     if (P.h > 0 || P.vz > 0) {
       P.vz -= GRAVITY * dt;
@@ -883,7 +906,7 @@ export class Shooter {
     const walkSwing = !!(sw && go && sw.clip);
     this.twist.swing = walkSwing ? sw : null;
     this.twist.overlay = walkSwing || (!mel && ((go && (shooting || aiming)) || fp) && !(go && has('FIRE_MOVE')) && has('ATTACKIDLE'));
-    if (P.dash && has('CROUCHIDLE')) kind = 'CROUCHIDLE';
+    if (P.roll && has('CROUCHIDLE')) kind = 'CROUCHIDLE';
     else if (walkSwing) kind = P.run && has('MOVE') ? 'move' : has('WALKMOVE') ? 'WALKMOVE' : 'move';
     else if (sw) {
       kind = 'attack';
@@ -1311,7 +1334,7 @@ export class Shooter {
       S = this.swing = null;
     }
     if (!S && this.swingQueued && now - (this.comboAt ?? -99) > MELEE.combo) this.swingQueued = false;
-    if (!S && (P.fire || this.swingQueued) && wp.cooldown <= 0 && !P.dash) {
+    if (!S && (P.fire || this.swingQueued) && wp.cooldown <= 0 && !P.roll) {
       this.swingQueued = false;
       S = this.startSwing(u, P);
     }
@@ -5879,6 +5902,11 @@ export class Shooter {
   untwist() {
     const T = this.twist;
     this.dropViewKit();
+    this.rig?.dispose();
+    this.rig = null;
+    this.rigFor = null;
+    this.rigLive = false;
+    this.rigM = null;
     T.bone = null;
     T.arms = [];
     T.loose = [];
@@ -5888,6 +5916,7 @@ export class Shooter {
   dropViewKit() {
     this.readout?.aim(null);
     this.P.dash = null;
+    this.P.roll = null;
     this.P.dodge = false;
     this.shoulder = 0;
     this.focusSight = false;
@@ -7187,6 +7216,7 @@ export class Shooter {
       this.frameCore(real, cam);
     }
     this.ov?.after(cam);
+    this.stepBotRigs(real, cam);
   }
 
   frameCore(real, cam) {
@@ -7242,7 +7272,7 @@ export class Shooter {
       s = Math.max(-1, Math.min(1, (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0) + M.s));
     const up = (held(k, 'SHOOTER_JUMP') ? 1 : 0) - (held(k, 'SHOOTER_CROUCH') ? 1 : 0);
     if (seat) {
-      P.dash = null;
+      P.dash = P.roll = null;
       P.f = P.s = 0;
       P.fire = false;
       const lead = ride ? ride.members[0] : null,
@@ -7293,7 +7323,7 @@ export class Shooter {
       if (this.smoothZ === null || Math.abs(b.z - this.smoothZ) > this.eye * 3) this.smoothZ = b.z;
       else this.smoothZ += (b.z - this.smoothZ) * Math.min(1, real * (b.z > this.smoothZ ? 14 : 22));
     }
-    const dash = !seat && !this.big && P.dash, tuck = rollTuck(rollPhase(dash));
+    const dash = !seat && !this.big && P.roll, tuck = rollTuck(rollPhase(dash));
     const rollF = dash ? cy*dash.x + sy*dash.y : 0, rollS = dash ? sy*dash.x - cy*dash.y : 0;
     const moving = !dash && !seat && (b.v || 0) > 1 && P.h <= 0,
       running = moving && P.run && f > 0 && !this.zoom && !this.fire && !P.crouch,
@@ -7411,7 +7441,7 @@ export class Shooter {
     if (this.sightY !== sightY) this.hud.style.setProperty('--bf-aim-y', this.sightY = sightY);
     b.holder.visible = !b.inside;
     this.eyeAt.copy(cam.position);
-    this.pose(b);
+    this.pose(b, fp);
     this.firstPerson = fp && !scoped;
     if (this.firstPerson) {
       const livery = this.world.liveryFor?.(b.side) ?? null;
@@ -7454,7 +7484,7 @@ export class Shooter {
     if (this.cfg.tagsVisible !== false) this.drawTags(cam);
   }
 
-  pose(u) {
+  pose(u, fp) {
     const T = this.twist,
       B = T.bone;
     for (const L of T.live)
@@ -7463,6 +7493,8 @@ export class Shooter {
         if (L.pos0 && L.bone.position.equals(L.pos1)) L.bone.position.copy(L.pos0);
       }
     T.live.length = 0;
+    this.rigLive = false;
+    if (this.rigPose(u, fp)) return;
     if (!T.calib && T.muzzle && T.muzzle.parent && !u.inside) {
       const clip = animClip(u.type, 'ATTACKIDLE');
       if (clip) {
@@ -7555,6 +7587,263 @@ export class Shooter {
       if (!held && bone !== T.anchor && /GUN|WEAPON|RIFLE|BLASTER|PISTOL/i.test(bone.name)) held = bone;
     });
     return held || T.anchor;
+  }
+
+  // Our own full-body animation for the player's soldier (soldierrig.js): gait, aiming and the dive roll from the
+  // model's own skeleton. False when the model cannot carry it, so the clips and the aiming overlay pose the body.
+  rigPose(u, fp) {
+    // First person keeps the hand kit, and melee swings belong to the clips: both hand the body back with a fade.
+    const soft = this.cfg.rig === false || this.melee || fp;
+    if (u.inside || this.big || u !== this.body || (soft && !(this.rig && this.rigFor === u && this.rig.w > 0))) {
+      this.rig?.hideProps();
+      return false;
+    }
+    if (this.rigFor !== u) {
+      this.rig?.dispose();
+      const idle = animClip(u.type, 'IDLE'),
+        aim = animClip(u.type, 'ATTACKIDLE') || animClip(u.type, 'IDLE');
+      if (!aim) {
+        this.rig = null;
+        this.rigFor = null;
+        return false;
+      }
+      this.rigFor = u;
+      this.rig = SoldierRig.fit(u, { idle, aim, height: this.eye / 0.9 });
+    }
+    const R = this.rig;
+    if (!R) return false;
+    const P = this.P,
+      g = this.gun,
+      w = this.world,
+      t = w.time,
+      ready = !!(this.fire || this.zoom || t - g.lastShot < 1.2 || this.nadeHeld);
+    R.solve({
+      dt: this.realDt || 0,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      heading: u.heading,
+      crouch: !!P.crouch,
+      sprint: !!(P.run && P.f > 0 && !this.zoom && !this.fire),
+      ads: !!this.zoom,
+      ready,
+      air: P.h > 0,
+      fp: false,
+      cam: null,
+      aimPoint: this.aim && !(this.aim.x === 0 && this.aim.y === 0) ? this.aim : null,
+      move: this.rigMove(),
+      roll: P.roll ? { k: rollPhase(P.roll), x: P.roll.x, y: P.roll.y } : null,
+      dip: this.dip,
+      ground: (x, y) => heightAt(w.terrain, x, y),
+      fadeTo: soft ? 0 : 1
+    });
+    this.rigLive = !soft && R.w > 0.5;
+    u.inst.syncFromBones();
+    return true;
+  }
+
+  // A dodge the player asked for becomes a roll. The full-body rig presents it as a dive roll of the skeleton;
+  // without one the whole body tumbles, which is the marker the scene's roll presentation reads.
+  beginRoll(u) {
+    const P = this.P;
+    this.dodgeAt = this.world.time;
+    P.roll = P.dodge;
+    P.roll.heading = u.heading;
+    P.dash = this.rigPresent() ? null : P.roll;
+  }
+
+  // The rig presents the player's own body now (third person, rig on, a model it fits), so it also owns the roll.
+  rigPresent() {
+    return !!(this.third && !this.melee && this.rig && this.rigFor === this.body && this.rig.w > 0.5);
+  }
+
+  // The keyframed move the rig plays now: grenade throw, rocket reload or a power cell swap while the gun cools.
+  rigMove() {
+    const t = this.world.time,
+      g = this.gun;
+    let M = this.rigM;
+    if (M && t - M.t0 >= M.dur) M = this.rigM = null;
+    const tk = (t - this.throwAt) / THROW.time;
+    if (tk >= 0 && tk <= 1) return { kind: 'throw', k: tk };
+    if (!M) {
+      if (g.kind === 'ammo' && g.reloadAt) M = { kind: 'rocket', t0: g.reloadAt - AMMO.reload, dur: AMMO.reload };
+      else if (g.kind === 'heat' && g.hot) M = { kind: 'cell', t0: t, dur: HEAT.delay + Math.max(0.4, g.heat - HEAT.unlock) / (HEAT.cool * 0.8) };
+      this.rigM = M;
+    }
+    return M ? { kind: M.kind, k: (t - M.t0) / M.dur } : null;
+  }
+
+  // Full-body rig for the soldiers closest to the camera (bots and other players); the rest keep their clips.
+  stepBotRigs(real, cam) {
+    const B = (this.botRigs ||= { live: new Map(), rigs: new WeakMap(), bad: new Set(), fired: new WeakMap(), at: 0, I: null, aim: { x: 0, y: 0, z: 0 } });
+    const now = performance.now();
+    if (this.cfg.rig === false) for (const R of B.live.values()) R.out = true;
+    else if (now >= B.at) {
+      B.at = now + BOT_RIG.pick * 1000;
+      this.pickBotRigs(cam);
+    }
+    for (const [u, R] of B.live) {
+      if (!this.botRigOk(u)) {
+        this.dropBotRig(u);
+        continue;
+      }
+      const I = this.botRigInput(u, R, real);
+      this.botHips(u, R, I, real);
+      R.solve(I);
+      u.inst.syncFromBones();
+      if (R.out && R.w <= 0) this.dropBotRig(u);
+    }
+  }
+
+  // A bot moving while it aims turns its hips into the move like the player (the legs step instead of
+  // crab-shuffling) and its chest twists back to the target. Only the drawn body turns: the bot's facing, which
+  // decides when it may fire, stays on the target.
+  botHips(u, R, I, dt) {
+    if (dt > 0) {
+      // The move over the last stretch of time (frames can pass without the bot moving).
+      const px = R.hipX ?? u.x,
+        py = R.hipY ?? u.y;
+      R.hipT = (R.hipT || 0) + dt;
+      if (R.hipT >= BOT_RIG.hipEvery) {
+        R.hipV = Math.hypot(u.x - px, u.y - py) / R.hipT;
+        R.hipA = Math.atan2(u.y - py, u.x - px);
+        R.hipX = u.x;
+        R.hipY = u.y;
+        R.hipT = 0;
+      }
+    }
+    let want = 0;
+    if (dt > 0 && I.aimPoint && (R.hipV || 0) > BOT_RIG.hipSpeed) {
+      const rel = wrap(R.hipA - u.heading),
+        twist = Math.abs(rel) > Math.PI / 2 + 0.1 ? rel - Math.sign(rel) * Math.PI : rel;
+      want = Math.max(-HIP_TURN, Math.min(HIP_TURN, twist));
+    }
+    if (dt > 0) R.hip = (R.hip || 0) + (want - (R.hip || 0)) * Math.min(1, dt * BOT_RIG.hipRate);
+    if (Math.abs(R.hip) < 1e-3 || u.fixedHeading) return;
+    u.holder.rotation.z = u.heading + Math.PI / 2 + R.hip;
+    u.holder.updateMatrixWorld(true);
+    I.heading = u.heading + R.hip;
+  }
+
+  botRigOk(u) {
+    return !!(u.foot && !u.dead && !u.gone && !u.inside && u.inst && u.holder && u.holder.visible !== false && u !== this.body && !u.pilot && !u.flies && !this.meleeOf(u));
+  }
+
+  pickBotRigs(cam) {
+    const B = this.botRigs,
+      w = this.world,
+      cx = cam.position.x,
+      cy = cam.position.y,
+      fx = -cam.matrixWorld.elements[8],
+      fy = -cam.matrixWorld.elements[9],
+      fl = Math.hypot(fx, fy) || 1,
+      r = BOT_RIG.range,
+      list = [];
+    for (const u of w.units) {
+      if (!this.botRigOk(u) || B.bad.has(u.type)) continue;
+      const dx = u.x - cx,
+        dy = u.y - cy,
+        d = Math.hypot(dx, dy),
+        live = B.live.has(u);
+      if (d > r * (live ? BOT_RIG.keep : 1)) continue;
+      if ((dx * fx + dy * fy) / fl < -Math.min(d, 40)) continue;
+      list.push({ u, d: live ? d * 0.8 : d });
+    }
+    list.sort((a, b) => a.d - b.d);
+    const want = new Set();
+    let fits = 0;
+    for (const { u } of list) {
+      if (want.size >= BOT_RIG.max) break;
+      if (B.live.has(u)) {
+        B.live.get(u).out = false;
+        want.add(u);
+        continue;
+      }
+      let R = B.rigs.get(u);
+      if (R === undefined) {
+        if (fits >= BOT_RIG.fits) continue;
+        const aim = animClip(u.type, 'ATTACKIDLE') || animClip(u.type, 'IDLE');
+        if (!aim) continue;
+        fits++;
+        settlePose(u.inst);
+        R = SoldierRig.fit(u, { idle: animClip(u.type, 'IDLE'), aim, height: this.heightOf(u) });
+        B.rigs.set(u, R);
+        if (!R) B.bad.add(u.type);
+      }
+      if (!R) continue;
+      settlePose(u.inst);
+      R.reset();
+      R.out = false;
+      u.rigged = true;
+      B.live.set(u, R);
+      want.add(u);
+    }
+    // Out of range: fade back to the clips before letting go.
+    for (const [u, R] of B.live) if (!want.has(u)) R.out = true;
+  }
+
+  dropBotRig(u) {
+    const B = this.botRigs,
+      R = B.live.get(u);
+    if (R && (u.dead || u.gone)) {
+      R.dispose();
+      B.rigs.delete(u);
+    } else R?.hideProps();
+    B.live.delete(u);
+    u.rigged = false;
+  }
+
+  // Every rig's own geometry and materials go with the battle (a new one is fitted for the next).
+  dropBotRigs() {
+    const B = this.botRigs;
+    if (!B) return;
+    for (const [u, R] of B.live) {
+      R.dispose();
+      B.rigs.delete(u);
+      u.rigged = false;
+    }
+    B.live.clear();
+    B.at = 0;
+  }
+
+  botRigInput(u, R, real) {
+    const B = this.botRigs,
+      w = this.world,
+      wt = w.time,
+      a = this.aimOf.get(u),
+      cand = a && a.t ? a.t : u.target,
+      t = cand && !cand.dead && cand.x !== undefined ? cand : null,
+      kind = (u.remote && u.remote.kind) || u.animKind || '',
+      I = (B.I ||= { ground: (x, y) => heightAt(w.terrain, x, y), sprint: false, ads: false, air: false, fp: false, cam: null, dip: 0, roll: null, move: null });
+    let yaw = u.heading,
+      pitch = 0,
+      aimP = null;
+    if (t) {
+      const tz = (t.z || 0) + (soldierUnit(t) ? this.heightOf(t) * 0.6 : (t.aimZ || t.hitRadius || 0) * 0.6),
+        dx = t.x - u.x,
+        dy = t.y - u.y,
+        d = Math.hypot(dx, dy) || 1;
+      yaw = Math.atan2(dy, dx);
+      pitch = Math.atan2(tz - (u.z + (R.height || 10) * (R.sc || 1) * 0.75), d);
+      aimP = B.aim;
+      aimP.x = t.x;
+      aimP.y = t.y;
+      aimP.z = tz;
+    }
+    const rl = this.reloadOf.get(u);
+    I.dt = real;
+    I.yaw = yaw;
+    I.pitch = pitch;
+    I.heading = u.heading;
+    I.crouch = /CROUCH/.test(kind);
+    // Presentation only: the rifle is up at the shoulder when the bot has just fired or is in an attack clip.
+    // Nothing here reads or writes the AI's aim state.
+    I.ready = !!t && (wt - (B.fired.get(u) ?? -9) < BOT_RIG.ready || /ATTACK|FIRE/.test(kind));
+    I.aimPoint = aimP;
+    I.move = rl ? { kind: 'rocket', k: 1 - (rl - wt) / AMMO.reload } : null;
+    I.fadeTo = R.out ? 0 : 1;
+    // Engaging someone: the rifle is up at the shoulder with the sight at the eye, standing or advancing.
+    I.ads = I.ready;
+    return I;
   }
 
   endStats() {
@@ -8844,6 +9133,7 @@ export class Shooter {
     this.nativeHudLayout?.destroy();
     this.unmountGeometry?.();
     this.dropViewKit();
+    this.dropBotRigs();
     this.waves?.dispose();
     if (this.game.audio) this.game.audio.falloff = 1;
     setParticleDepth(false);

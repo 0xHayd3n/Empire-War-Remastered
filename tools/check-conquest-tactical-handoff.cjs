@@ -20,7 +20,7 @@
 //   npm run test:physics-conquest
 //   npm run test:physics-conquest -- --space --json report.json
 // Set SCREENSHOT=shot-%m.png to save a frame per battle.
-const { chromium } = require('playwright-core');
+const { launchBravePersistentContext } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -91,7 +91,7 @@ async function dismissDialogs(frame) {
 }
 
 async function openCampaign(page) {
-  await page.goto(HOST);
+  await page.goto(HOST, { waitUntil: 'commit' });
   const f = page.frameLocator('#game');
   await f.locator('[data-id="TITLE_PLAY"]').click();
   await f.locator('[data-id="IDC_MAIN_MENU_SINGLE_PLAYER_GAMES"]').click();
@@ -106,7 +106,7 @@ async function openCampaign(page) {
     () => {
       const g = window.game;
       if (!(g?.galaxy && g.ui && g.battles && g.pendingBattle) || g.warming) return null;
-      return { campaign: g.galaxy.campaign.name, me: g.me, planets: g.galaxy.planets.length, factions: g.galaxy.players.map(p => p.faction) };
+      return { campaign: g.galaxy.campaign.name, me: g.me, planets: g.galaxy.planets.length, factions: g.galaxy.players.map(p => p.faction), fiber: !!g.renderer.isFiberRenderer };
     },
     { label: 'strategic galaxy' }
   );
@@ -331,7 +331,7 @@ async function tacticalReady(frame, mode) {
     () => {
       const mode = window.__eawrArg,
         g = window.game;
-      if (!g || g.setup?.mode !== mode || !g.setup?.campaign || !g.world || !g.ui) return null;
+      if (!g || g.setup?.mode !== mode || !g.setup?.campaign || !g.world || !g.ui || g.warming || !document.querySelector('#loading.hidden')) return null;
       return {
         mode,
         campaign: g.setup.campaign.campaignName,
@@ -621,7 +621,7 @@ async function resolveBattle(frame, mode) {
       .catch(e => ({ evalError: e.message }));
     throw new Error(`no campaign outcome from the real victory path :: ${JSON.stringify(diag)}`);
   }
-  const cont = frame.locator('[data-id="IDC_CONTINUE_BUTTON"]').first();
+  const cont = frame.locator('.sp-rep-btn.main:visible, [data-id="IDC_CONTINUE_BUTTON"]:visible').first();
   try {
     await cont.click({ timeout: 45000 });
   } catch {
@@ -650,6 +650,7 @@ async function strategicState(frame) {
         planets: g.galaxy.planets.map(p => [p.name, p.owner]),
         credits: g.galaxy.players.map(p => [p.faction, p.credits]),
         planetsHere: g.galaxy.planets.length,
+        fiberFrames: g.renderer.fiberFrames || 0,
         lastResult: g.lastResult ? { mode: g.lastResult.mode, planet: g.lastResult.planet, winner: g.lastResult.winner } : null,
         linkedMission: !!g.linkedMission,
         battle: !!g.battle
@@ -685,7 +686,21 @@ async function battle(page, frame, mode, order, evidence) {
   assert.equal(tactical.campaign, evidence.family, `${mode}: the tactical battle keeps the campaign identity`);
   assert.equal(tactical.linkedTactical, false, `${mode}: plain campaign battle (not a linked-tactical child)`);
   if (mode === 'land') assert.equal(tactical.planet, order.targetIndex, 'land battle is fought on the invaded world');
+  evidence[mode].live = await poll(frame, async () => {
+    const g = window.game, land = g.setup.mode === 'land';
+    const renderer = land ? g.renderer : g.renderer.renderer;
+    if (!(g.world.time > 0.1 && renderer.isFiberRenderer && renderer.fiberFrames > 1)) return null;
+    const { motionRule } = await import('/js/game/battle-physics.js');
+    return {
+      time: g.world.time, frames: renderer.fiberFrames,
+      scene: land ? g.ground?.geometry.getAttribute('position')?.count > 0 : g.renderer.fiberOrbital?.frames > 0,
+      rule: g.mirror?.battlePhysicsRule ?? g.world.battlePhysicsRule,
+      expected: motionRule(g.setup)
+    };
+  }, { label: `${mode} live Fiber battle`, timeout: 90000 });
   evidence[mode].inspect = mode === 'land' ? await inspectLand(frame) : await inspectSpace(frame);
+  fs.writeFileSync(JSON_OUT, JSON.stringify(evidence, null, 2));
+  console.log(`${mode}: live Fiber and physics inspection on ${tactical.mapFile}; resolving battle`);
   if (SCREENSHOT) await page.screenshot({ path: SCREENSHOT.replace('%m', mode) });
   const handedOff = await frame.locator('body').evaluate(() => {
     const snap = window.game.setup.campaign.galaxy;
@@ -698,6 +713,8 @@ async function battle(page, frame, mode, order, evidence) {
   });
   evidence[mode].handedOff = { campaign: handedOff.campaign, planets: handedOff.owners.length, time: handedOff.time };
   evidence[mode].outcome = await resolveBattle(frame, mode);
+  fs.writeFileSync(JSON_OUT, JSON.stringify(evidence, null, 2));
+  console.log(`${mode}: ${evidence[mode].outcome.winner} won; checking the resumed galaxy`);
   await readyAfterReturn(frame);
   const after = await strategicState(frame);
   evidence[mode].restored = after;
@@ -707,6 +724,7 @@ async function battle(page, frame, mode, order, evidence) {
 
 function verify(evidence) {
   assert.deepEqual(evidence.errors, [], 'no uncaught page errors during the handoff');
+  assert(evidence.campaign.galaxy.fiber, 'the strategic renderer must be Fiber');
   for (const mode of WANT) {
     const entry = evidence[mode];
     assert(entry, `${mode}: missing phase`);
@@ -717,8 +735,10 @@ function verify(evidence) {
     assert.equal(i.setup.linkedTactical, false);
     assert.equal(i.eligible, true, `${mode}: the campaign battle is eligible for Rapier destruction (usesBattleDestruction(setup))`);
     assert(i.layer, `${mode}: the battle built its Rapier debris layer (vehicleWrecks / spaceWrecks)`);
-    assert(i.rapier?.version, `${mode}: Rapier reports a version`);
-    assert.match(String(i.rapier.version), /^\d+\.\d+/, `${mode}: that version looks like a rapier build (${i.rapier.version})`);
+    assert.equal(i.rapier?.version, '0.17.3', `${mode}: the expected Rapier runtime is active`);
+    const live = entry.live;
+    assert(live.scene && live.frames > 1 && live.time > 0.1, `${mode}: live Fiber battlefield frames`);
+    assert(live.expected > 0 && live.rule === live.expected, `${mode}: current solo physics rule`);
     assert.equal(i.world?.step, 'function', `${mode}: a live Rapier World is in use`);
     const native =
       mode === 'land'
@@ -741,15 +761,17 @@ function verify(evidence) {
     assert(c.factions, `${mode}: every faction came back`);
     assert(!c.timeBackwards, `${mode}: the strategic clock did not go backwards`);
     assert(c.otherWorldsIntact, `${mode}: no world other than the battle's own changed hands (${JSON.stringify(c.ownersChanged)})`);
+    assert(entry.restored.fiberFrames > 0, `${mode}: the restored strategic galaxy drew on Fiber`);
     assert.equal(entry.restored.battle, false, `${mode}: the strategic galaxy is not left in a battle`);
     assert.equal(entry.restored.linkedMission, false);
   }
 }
 
-(async () => {
+module.exports = { openCampaign, orderSpace, pressBegin, poll };
+
+async function main() {
   const profileDir = path.join(os.tmpdir(), `eawr-handoff-${Date.now()}`);
-  const browser = await chromium.launchPersistentContext(profileDir, {
-    channel: 'chrome',
+  const browser = await launchBravePersistentContext(profileDir, {
     args: ['--enable-unsafe-swiftshader'],
     viewport: { width: 1280, height: 800 },
     reducedMotion: 'reduce'
@@ -860,7 +882,9 @@ function verify(evidence) {
   console.log(`report: ${JSON_OUT}`);
   console.log(JSON.stringify({ ok: evidence.ok, failure: evidence.failure }));
   if (!evidence.ok) process.exitCode = 1;
-})().catch(e => {
+}
+
+if (require.main === module) main().catch(e => {
   console.error(e);
   process.exitCode = 1;
 });

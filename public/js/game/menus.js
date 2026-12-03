@@ -1,7 +1,7 @@
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
-import { openDialog, loadDialogs } from './dialogs.js';
+import { openDialog, loadDialogs, trapTab } from './dialogs.js';
 import { popCapSliders } from './campaignsettings.js';
 import { toMainMenu, loadSaved } from './transit.js';
 import { gfx, storeGfx, presets, shadowReach, SHADOW_RANGE_MAX, SUPERSAMPLE_STEPS, supersampling, frameCap } from '../gfx.js';
@@ -13,7 +13,8 @@ import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, strategicIndexOf, strategicMultipl
 import { inApp } from '../platform.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
-import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
+import { readReplayFile, replayContentWarning, startReplay, REPLAY_EXT } from './replay.js';
+import { replayComparePanel } from './replay-compare.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
@@ -58,6 +59,17 @@ function setInput(id, value) {
 }
 
 const TWEAK_SLIDERS = [
+  { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: v => String(v), space: true },
+  { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates per side', min: 0, max: 20, step: 1, show: v => (v > 0 ? String(v) : 'Off'), space: true },
+  { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capital ships per side', min: 0, max: 10, step: 1, show: v => (v > 0 ? String(v) : 'Off'), space: true },
+  { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Tickets', min: 100, max: 4000, step: 50, show: v => String(v), space: true },
+  { id: 'IDC_TWEAK_SPACE_SENS', input: 'optSpaceSens', label: 'Mouse sensitivity', min: 30, max: 250, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
+  { id: 'IDC_TWEAK_SPACE_CENTRE', input: 'optSpaceCentre', label: 'Stick centring', min: 0, max: 30, step: 1, show: v => (v ? (v / 10).toFixed(1) : 'Off'), space: true },
+  { id: 'IDC_TWEAK_SPACE_CAM', input: 'optSpaceCam', label: 'Camera distance', min: 60, max: 200, step: 5, show: v => `${(v / 100).toFixed(2)}x`, space: true },
+  { id: 'IDC_TWEAK_SPACE_STICKY', input: 'optSpaceSticky', label: 'Sticky aim strength', min: 0, max: 200, step: 10, show: v => (v ? `${v}%` : 'Off'), space: true },
+  { id: 'IDC_TWEAK_SPACE_SPEED', input: 'optSpaceSpeed', label: 'Fighter speed', min: 50, max: 200, step: 5, show: v => `${v}%`, space: true },
+  { id: 'IDC_TWEAK_SPACE_SIZE', input: 'optSpaceSize', label: 'Fighter size', min: 100, max: 400, step: 25, show: v => `${(v / 100).toFixed(2)}x`, space: true },
+  { id: 'IDC_TWEAK_SPACE_SKILL', input: 'optSpaceSkill', label: 'Enemy pilot skill', min: 0, max: 100, step: 10, show: v => `${v}%`, space: true },
   { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Tickets', min: 50, max: 500, step: 10, show: v => String(v) },
   { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: v => `${(v / 10).toFixed(1)}x` },
@@ -70,7 +82,14 @@ const TWEAK_EXTRA = [
   'IDC_TWEAK_PARTICLE_COUNT_VALUE',
   ...TWEAK_SLIDERS.flatMap(s => [s.id + '_LABEL', s.id, s.id + '_VALUE'])
 ];
+const SPACE_BATTLEFRONT = { id: 'IDC_TWEAK_SPACE_SHOOTER', input: 'optSpaceShooter', label: 'Battlefront mode (space battles)' };
 const BATTLEFRONT = { id: 'IDC_TWEAK_SHOOTER', input: 'optShooter', label: 'Battlefront mode (land battles)' };
+const SPACE_CHECKS = [
+  { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
+  { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Mouse left and right rolls' },
+  { id: 'IDC_TWEAK_SPACE_ASSIST', input: 'optSpaceAssist', label: 'Aim assist' },
+  { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
+];
 const BATTLEFRONT_CHECKS = [{ id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }];
 const TWEAKS = [
   { id: 'IDC_TWEAK_CAPTURE_BARS', input: 'optCaptureBars', label: 'Show capture progress bars' },
@@ -126,6 +145,8 @@ export class Menus {
     this.listening = false;
     this.wasPaused = false;
     this.pauseHeld = false;
+    this.returnFocus = null;
+    this.untrap = null;
     this.ready = loadDialogs()
       .then(d => !!(d && d.dialogs.has('IDD_GAME_OPTIONS_DIALOG')))
       .catch(() => false);
@@ -135,12 +156,31 @@ export class Menus {
     return this.stack.length > 0;
   }
 
+  // The menu owns the keyboard while it is up: focus goes to its first action and comes back to whatever opened it.
+  hold(dlg) {
+    this.untrap?.();
+    this.untrap = dlg.trapTab?.() || (dlg.veil ? trapTab(dlg.veil) : null);
+    dlg.focus?.();
+  }
+
+  restoreFocus() {
+    const origin = this.returnFocus;
+    this.returnFocus = null;
+    if (origin?.isConnected && origin.getClientRects().length) origin.focus({ preventScroll: true });
+  }
+
   async push(id, opts) {
+    const origin = document.activeElement;
     const dlg = await openDialog(id, { ...NATIVE, ...opts });
     if (!dlg) return null;
     const below = this.stack[this.stack.length - 1];
-    if (below) below.veil.style.display = 'none';
+    if (below) {
+      below.veil.style.display = 'none';
+      // The page underneath gets its own action back when this one closes, not always its first one.
+      below.returnFocus = origin;
+    } else if (origin && !this.returnFocus) this.returnFocus = origin;
     this.stack.push(dlg);
+    this.hold(dlg);
     return dlg;
   }
 
@@ -148,24 +188,52 @@ export class Menus {
     const dlg = await openDialog(id, { ...NATIVE, ...opts });
     if (!dlg) return null;
     const old = this.stack.pop();
-    if (old) old.close();
+    this.untrap?.();
+    this.untrap = null;
+    if (old) {
+      dlg.returnFocus = old.returnFocus;
+      old.close();
+    }
     this.stack.push(dlg);
+    this.hold(dlg);
     return dlg;
   }
 
   pop() {
     const dlg = this.stack.pop();
+    this.untrap?.();
+    this.untrap = null;
     if (dlg) dlg.close();
     const below = this.stack[this.stack.length - 1];
     if (below) {
       below.veil.style.display = '';
-      below.focus?.();
-    } else this.releasePause();
+      this.untrap = below.trapTab?.() || (below.veil ? trapTab(below.veil) : null);
+      const back = below.returnFocus;
+      below.returnFocus = null;
+      if (back?.isConnected && below.veil.contains(back)) back.focus({ preventScroll: true });
+      else below.focus?.();
+    } else {
+      this.releasePause();
+      this.restoreFocus();
+    }
   }
 
   closeAll() {
+    this.untrap?.();
+    this.untrap = null;
     while (this.stack.length) this.stack.pop().close();
     this.releasePause();
+    this.restoreFocus();
+  }
+
+  holdPause(wasPaused = this.game.paused) {
+    if (this.pauseHeld) return;
+    const g = this.game;
+    this.wasPaused = wasPaused;
+    this.pauseHeld = true;
+    if (g.pauseGalactic) g.pauseGalactic(true);
+    else if (!g.lock) g.paused = true;
+    g.setUIPause?.('menu', true);
   }
 
   releasePause() {
@@ -177,6 +245,7 @@ export class Menus {
   }
 
   async toggle() {
+    if (this.openingRetreat) return false;
     if (this.open) {
       this.pop();
       return true;
@@ -190,11 +259,7 @@ export class Menus {
       wasPaused = g.paused,
       dlg = await this.push('IDD_GAME_OPTIONS_DIALOG');
     if (!dlg) return false;
-    this.wasPaused = wasPaused;
-    this.pauseHeld = true;
-    if (g.pauseGalactic) g.pauseGalactic(true);
-    else if (!g.lock) g.paused = true;
-    g.setUIPause?.('menu', true);
+    this.holdPause(wasPaused);
     dlg.enable('IDC_SAVE_GAME', !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic));
     const rehost = g.setup.net?.rehost;
     dlg.enable('IDC_LOAD_GAME', !g.setup.net || !!rehost);
@@ -222,10 +287,10 @@ export class Menus {
     return true;
   }
 
-  async confirm(question, yes) {
+  async confirm(question, yes, allowFallback = true) {
     const dlg = await this.push('IDD_DIALOG_BOX_QUIT_CONFIRM');
     if (!dlg) {
-      yes();
+      if (allowFallback) yes();
       return;
     }
     dlg.setText('IDC_CAPTION', question);
@@ -250,13 +315,9 @@ export class Menus {
   }
 
   async playReplay(replay) {
-    const differences = contentDifferences(replay.content, await loadContent());
-    if (!differences.length) {
-      startReplay(replay);
-      return;
-    }
-    const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
-    this.choose(`This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`, () => startReplay(replay));
+    const warning = await replayContentWarning(replay);
+    if (warning) return this.choose(warning, () => startReplay(replay));
+    return startReplay(replay);
   }
 
   async choose(text, yes) {
@@ -594,6 +655,13 @@ export class Menus {
       dlg = await this.push('IDD_SAVE_GAME_DIALOG');
     if (!dlg) return;
     const name = dlg.edit('IDC_SAVE_GAME_NAME_EDIT');
+    // Native edit fields stop propagation so RTS shortcuts cannot run while
+    // typing. Keep the save dialog's own Escape action reachable there.
+    name.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || e.isComposing || this.stack.at(-1) !== dlg) return;
+      e.preventDefault();
+      if (!e.repeat) this.pop();
+    });
     name.value = '';
     name.maxLength = 63;
     let list;
@@ -652,17 +720,23 @@ export class Menus {
       if (s) downloadSave(s);
     });
     await refresh();
-    name.focus();
-    name.select();
+    if (this.stack.at(-1) === dlg) {
+      name.focus();
+      name.select();
+    }
   }
 
-  async loadChecked(id, load = loadSaved) {
+  async loadChecked(id, load = loadSaved, accept) {
     const saved = await getSave(id).catch(() => null);
     if (!saved) return this.notify('That save could not be read.');
+    if (accept && !await accept(saved)) return this.notify('That checkpoint changed. Open Recent Saves to refresh the list.');
+    // For an archive selection, restore the same snapshot that was checked,
+    // not a second read which could pick up an overwritten slot.
+    const restore = () => accept ? load(saved) : load(id);
     const differences = contentDifferences(saved.content, await loadContent());
-    if (!differences.length) return load(id);
+    if (!differences.length) return restore();
     const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
-    return this.choose(`This save was made with a different setup: ${shown}. Load it anyway?`, () => load(id));
+    return this.choose(`This save was made with a different setup: ${shown}. Load it anyway?`, restore);
   }
 
   async load(family = null) {
@@ -723,6 +797,7 @@ export class Menus {
       }
     };
     this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310, 38, 150, () => file.click());
+    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Compare replays', c.x, 38, 150, () => replayComparePanel(dlg.el, readReplayFile));
     await refresh();
   }
 
@@ -731,9 +806,11 @@ export class Menus {
       const below = this.stack.at(-1);
       const { settingsPage } = await import('./universalsettings.js');
       if (!below?.veil.isConnected || this.stack.at(-1) !== below) return;
+      below.returnFocus = document.activeElement;
       const page = settingsPage(this.game, () => this.pop());
       below.veil.style.display = 'none';
       this.stack.push(page);
+      this.hold(page);
       return;
     }
     const g = this.game,
@@ -845,7 +922,7 @@ export class Menus {
       panelH = VISIBLE * row + 8,
       back = top + panelH + 18,
       shift = (W - 321) / 2;
-    const checks = [...TWEAKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
+    const checks = [...TWEAKS, SPACE_BATTLEFRONT, ...SPACE_CHECKS, BATTLEFRONT, ...BATTLEFRONT_CHECKS];
     const checkCtl = (t, x) => ({ kind: 'CONTROL', text: '', id: t.id, cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP', x, y: 0, w: W - 64 - x, h: 23 });
     const sliderCtl = (id, x) => [
       { kind: 'LTEXT', text: '', id: id + '_LABEL', x: 4 + x, y: 0, w: 250 - x, h: 20, style: '' },
@@ -855,9 +932,12 @@ export class Menus {
     const rows = [
       ...TWEAKS.map(t => ({ ctls: [checkCtl(t, 0)] })),
       { ctls: sliderCtl('IDC_TWEAK_PARTICLE_COUNT', 0) },
+      { ctls: [checkCtl(SPACE_BATTLEFRONT, 0)] },
+      ...TWEAK_SLIDERS.filter(t => t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: SPACE_BATTLEFRONT.input })),
+      ...SPACE_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: SPACE_BATTLEFRONT.input })),
       { ctls: [checkCtl(BATTLEFRONT, 0)], gap: true },
-      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: true })),
-      ...TWEAK_SLIDERS.map(t => ({ ctls: sliderCtl(t.id, indent), sub: true }))
+      ...BATTLEFRONT_CHECKS.map(t => ({ ctls: [checkCtl(t, indent)], sub: BATTLEFRONT.input })),
+      ...TWEAK_SLIDERS.filter(t => !t.space).map(t => ({ ctls: sliderCtl(t.id, indent), sub: BATTLEFRONT.input }))
     ];
     const dy = c => (c.cls === 'Button' ? 0 : c.cls === 'msctls_trackbar32' ? 2 : 4);
     const dlg = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
@@ -896,10 +976,9 @@ export class Menus {
     inner.appendChild(rule);
     for (const r of rows) for (const c of r.ctls) if (dlg.ctl(c.id)) inner.appendChild(dlg.ctl(c.id));
     const layout = () => {
-      const on = !!$(BATTLEFRONT.input)?.checked;
       let y = 0;
       for (const r of rows) {
-        const shown = !r.sub || on;
+        const shown = !r.sub || !!$(r.sub)?.checked;
         if (r.gap) {
           y += gap;
           rule.style.top = y - gap / 2 - 2 + 'px';
@@ -921,7 +1000,7 @@ export class Menus {
       if (input?.parentElement?.title && c) c.title = input.parentElement.title;
       dlg.check(t.id, !!input?.checked, on => {
         setInput(t.input, on);
-        if (t === BATTLEFRONT) layout();
+        if (t === BATTLEFRONT || t === SPACE_BATTLEFRONT) layout();
       });
     }
     layout();

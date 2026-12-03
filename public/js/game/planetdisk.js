@@ -85,6 +85,58 @@ async function measure(view, r, token) {
     target.dispose();
   }
 }
+// A one-time color measurement from the active disk pose, independent of the
+// sun, sky, and self-emission. Never feed the already lit picture back into
+// the lighting calculation. The material only borrows the existing texture.
+export async function readPlanetAlbedo(r, mesh, { center, radius }, active = () => true) {
+  const src = mesh.material;
+  const pose = mesh.matrixWorld.clone();
+  await src.userData.ready;
+  if (!active() || r.getContext().isContextLost()) return null;
+  const map = src.uniforms?.map?.value;
+  if (!map?.isTexture || map.userData.missing) return null;
+  const distance = center.length(), size = 32;
+  const camera = new T.PerspectiveCamera(
+    Math.min(178, 2 * Math.asin(radius / distance) * 1.08 * T.MathUtils.RAD2DEG),
+    1, Math.max(0.01, (distance - radius) * 0.45), distance + 1.1 * radius
+  );
+  if (Math.abs(center.z) < 0.9 * distance) camera.up.set(0, 0, 1);
+  camera.lookAt(center);
+  const mat = new T.ShaderMaterial({
+    uniforms: { surface: { value: map } }, side: src.side, toneMapped: false,
+    vertexShader: 'varying vec2 texUv; void main() { texUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform sampler2D surface; varying vec2 texUv; void main() { gl_FragColor = vec4(texture2D(surface, texUv).rgb, 1.0); }'
+  });
+  const proxy = new T.Mesh(mesh.geometry, mat);
+  proxy.matrixAutoUpdate = false;
+  proxy.matrix.copy(pose);
+  const scene = new T.Scene();
+  scene.add(proxy);
+  const target = new T.WebGLRenderTarget(size, size);
+  const prior = r.getRenderTarget(), color = r.getClearColor(new T.Color()), alpha = r.getClearAlpha(), auto = r.autoClear;
+  try {
+    try {
+      r.setRenderTarget(target);
+      r.setClearColor(0, 0);
+      r.autoClear = false;
+      r.clear();
+      r.render(scene, camera);
+    } finally {
+      r.autoClear = auto;
+      r.setClearColor(color, alpha);
+      r.setRenderTarget(prior);
+    }
+    const bytes = new Uint8Array(size * size * 4);
+    await r.readRenderTargetPixelsAsync(target, 0, 0, size, size, bytes);
+    if (!bytes.some((v, i) => i % 4 === 3 && v)) return null;
+    const albedo = diskRadiance(bytes, !!map.colorSpace);
+    return albedo.every(Number.isFinite) ? albedo : null;
+  } finally {
+    target.dispose();
+    mat.dispose();
+  }
+}
+
 export function planetDisk(view, r, world) {
   let t = view.planetLight;
   if (t?.r !== r || t.world !== world) {

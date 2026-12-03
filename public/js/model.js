@@ -34,6 +34,7 @@ import {
 } from './livery.js';
 
 import { diskBounce } from './planetshine.js';
+import { loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
 noShadow.compareFunction = THREE.LessEqualCompare;
@@ -41,18 +42,22 @@ noShadow.magFilter = noShadow.minFilter = THREE.LinearFilter;
 noShadow.needsUpdate = true;
 
 import { airShader, footprintShader, bendShader, leafy } from './battlefield.js';
+import { authoredFresnel } from './tacticalmaterial.js';
 import { materialEnvironmentShader, receiverShader } from './fieldreceivers.js';
 export const lighting = {
   receiverMap:{value:new THREE.Vector4(0,0,0,0)}, receiverMode:{value:new THREE.Vector4(0,0,0,0)},
   fieldCloud:{value:whiteTexture()},fieldSoil:{value:whiteTexture()},fieldSky:{value:blackTexture()},
   landStyle: { value: new THREE.Vector4() },
   canopyView: { value: new THREE.Vector4() },
+  canopyCenter: { value: new THREE.Vector2() },
   forestWeather: { value: new THREE.Vector4() },
   sceneryWet: {value:0}, landProbeOn: {value:0}, wideShadow: {value:new THREE.Vector3()},
   fieldLook: { value: new THREE.Vector4(0,0,0,0) },
+  fieldAtmosphere: { value: 0 },
   fieldWind: { value: new THREE.Vector4(0,0,0,0) },
   surfaceLook: { value: new THREE.Vector2() },
   materialFinish: { value: 0 },
+  materialResponse: { value: 0 },
   orbitalKey: { value: 0 },
   landGround: { value: new THREE.Vector4(0,0,0,0) },
   planetDisk: { value: new THREE.Vector4(0,0,0,0) },
@@ -89,7 +94,10 @@ export const lighting = {
       return t;
     })()
   },
-  fowSide: { value: 0 }
+  fowSide: { value: 0 },
+  // the land map's cloud shadow texture and where it lies: (drift x, drift y, tile size), tile 0 for none
+  cloudMap: { value: null },
+  cloudAt: { value: new THREE.Vector3(0, 0, 0) }
 };
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
@@ -104,14 +112,13 @@ export const blastLights = {
 };
 gpuEnv.blasts = blastLights;
 const lightingAtStart = Object.fromEntries(
-  Object.entries(lighting).map(([k, u]) => [k, u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
+  Object.entries(lighting).map(([k, u]) => [k, u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
 );
 const tacticalPlanetAir = { value: 0 };
 export const tacticalPlanetColumn = { value: 0 };
 // Only the tactical draw opts in; thumbnail, shadow-depth and menu renderers keep their authored treatment.
-export function setBattleSurface(on, look = gfx, stage = 0, hdr = false) {
+export function setBattleSurface(on, look = gfx, stage = 0, hdr = false, prefs = battlePrefs(gfx), tacticalStrategy = false) {
   lighting.textureCubic.value = on && gfx.textureCubic === true ? 1 : 0;
-  const prefs=battlePrefs(gfx);
   tacticalPlanetAir.value = on ? strength(prefs.planetAir) : 0;
   tacticalPlanetColumn.value = on && (prefs.orbitalLighting === 'air' || prefs.orbitalLighting === 'bounce') ? 1 : 0;
   lighting.landGround.value.w=0;
@@ -119,17 +126,20 @@ export function setBattleSurface(on, look = gfx, stage = 0, hdr = false) {
   lighting.landStyle.value.set(0,0,0,0);
   lighting.receiverMap.value.set(0,0,0,0);lighting.receiverMode.value.set(0,0,0,0);
   lighting.fieldSky.value=blackTexture();lighting.fieldCloud.value=lighting.fieldSoil.value=whiteTexture();
-  lighting.fieldLook.value.set(0,0,on && prefs.steadyDetail ? 1 : 0,0);
+  lighting.fieldLook.value.set(0,0,on && (prefs.steadyDetail || prefs.battleSteady && tacticalStrategy) ? 1 : 0,0);
+  lighting.fieldAtmosphere.value=0;
   lighting.fieldWind.value.w=0;
   lighting.orbitalKey.value = on ? stage : 0;
   lighting.orbitHDR.value = hdr ? 1 : 0;
-  lighting.materialFinish.value = on ? strength(look.materialFinish) : 0;
+  const materials = on && tacticalStrategy && gfx.battleMaterialResponse === true;
+  lighting.materialResponse.value = materials ? 1 : 0;
+  lighting.materialFinish.value = on ? Math.max(materials ? 0.90 : 0, strength(look.materialFinish)) : 0;
   lighting.surfaceLook.value.set(on ? strength(look.surfaceRelief) : 0, on ? strength(look.environmentLight) : 0);
 }
 export function resetLighting() {
   for (const [k, v] of Object.entries(lightingAtStart)) {
     const u = lighting[k];
-    if (v?.isTexture || typeof v !== 'object') u.value = v;
+    if (v === null || v?.isTexture || typeof v !== 'object') u.value = v;
     else if (u.value?.constructor === v.constructor) u.value.copy(v);
     else u.value = v.clone();
   }
@@ -160,13 +170,17 @@ const UNLIT = /skydome|nebula/;
 import { forestAir } from './endor-weather.js';
 import { canopyWindowShader } from './canopy-view.js';
 import { woodFunctions, woodColor, woodMist, highlightKnee } from './woodland-light.js';
-import { naturalSlot, naturalShade } from './scenery-surface.js';
+import { naturalSlot, naturalShade, sceneryProjection } from './scenery-surface.js';
+import { grassBendShader, grassBladeColor } from './game/painted-grass.js';
 const VERT = `
 #ifdef ENDOR_WOODLAND
 varying float stemHeight;
 #endif
 #ifdef WIND_LEAVES
 uniform vec4 fieldWind;
+#endif
+#ifdef TERRAIN_GRASS
+uniform vec4 colorization;
 #endif
 attribute vec3 tangent;
 attribute vec3 binormal;
@@ -245,6 +259,9 @@ ${LIVERY_VERT_SET}
   #ifdef WIND_LEAVES
   ${bendShader(false)}
   #endif
+  #ifdef TERRAIN_GRASS
+  ${grassBendShader(false)}
+  #endif
   vWorldPos = wp.xyz;
 #ifdef ENDOR_WOODLAND
   stemHeight=wp.z-mm[3].z;
@@ -264,6 +281,7 @@ ${LIVERY_VERT_SET}
 
 const FRAG = `
 uniform vec4 fieldLook;
+uniform float fieldAtmosphere;
 ${airShader(false)}
 ${footprintShader(false)}
 uniform sampler2D map;
@@ -274,7 +292,7 @@ uniform sampler2D glossMap;
 uniform vec3 sunDir, sunColor, sunSpecular, fillDir, fillColor, fillDir2, fillColor2, ambient;
 uniform float fillWrap;
 uniform vec2 surfaceLook;
-uniform float materialFinish, orbitalKey, orbitHDR;
+uniform float materialFinish, materialResponse, orbitalKey, orbitHDR;
 uniform mat3 orbitPos, orbitNeg;
 uniform vec4 planetDisk;
 uniform vec3 planetRadiance;
@@ -341,6 +359,7 @@ uniform float fowSide;
 uniform vec4 landStyle;
 #if defined(WIND_LEAVES) || (defined(ENDOR_WOODLAND) && defined(ALPHA)) || defined(CANOPY_STEM)
 uniform vec4 canopyView;
+uniform vec2 canopyCenter;
 #endif
 #ifdef ENDOR_WOODLAND
 varying float stemHeight;
@@ -437,6 +456,9 @@ void main() {
   }
 #endif
   vec3 albedo = base.rgb;
+  #ifdef TERRAIN_GRASS
+  ${grassBladeColor(false)}
+  #endif
 #ifdef COLORIZE
   albedo = mix(albedo, albedo * colorization.rgb, base.a);
 #endif
@@ -470,6 +492,9 @@ ${LIVERY_FRAG_APPLY}
 #else
   vec3 n = normalize(vNormal);
   float gloss = 0.25;
+  #ifdef SCENERY_SCAN
+  ${sceneryProjection(false)}
+  #endif
   #if defined(BUMP) || defined(SPECGLOW) || defined(REFLECT)
   vec4 nt = texture2D(normalMap, vUv);
   #endif
@@ -644,10 +669,10 @@ ${LIVERY_FRAG_APPLY}
     float nv=clamp(dot(n,v),0.001,1.0), nl=clamp(dot(n,sunDir),0.0,1.0), nh=clamp(dot(n,h),0.0,1.0);
     float d=nh*nh*(a2-1.0)+1.0, k=(rough+1.0)*(rough+1.0)/8.0;
     vec3 f0=mix(vec3(0.035),vec3(0.22),g)*mask;
-    vec3 F=f0+(1.0-f0)*pow(1.0-clamp(dot(v,h),0.0,1.0),5.0);
+    vec3 F=${authoredFresnel(false, 'clamp(dot(v,h),0.0,1.0)')};
     vec3 direct=sunSpecular*F*(a2/(3.14159*d*d))*(nl/max(4.0*mix(nv,1.0,k)*mix(nl,1.0,k),0.001))*sun;
     float sky=clamp(0.5+0.5*reflect(-v,n).z,0.0,1.0);
-    vec3 bounce=(ambient+fillColor)*sky*(f0+(1.0-f0)*pow(1.0-nv,5.0))*(1.0-0.7*rough);
+    vec3 bounce=(ambient+fillColor)*sky*(${authoredFresnel(false, 'nv')})*(1.0-0.7*rough);
     #ifdef FITTING_FINISH
     col += materialFinish*(direct-legacy);
     #else
@@ -749,6 +774,8 @@ ${LIVERY_FRAG_APPLY}
 }`;
 
 export const planetClock = { value: 0 };
+// Linear-light night fill and limb scattering. Only the strategic film uses these.
+export const planetFinish = { value: new THREE.Vector2(0.006, 1) };
 let planetEffect = null;
 function planetEffectInfo() {
   return (planetEffect ||= Promise.all(['Data/Art/Shaders/Planet.fxo', 'Data/Art/Shaders/Engine/Global.fxo'].map(fetchBinary)).then(
@@ -778,9 +805,12 @@ function makePlanetMaterial(p) {
   const selected = planetEffectInfo().then(effect => {
     const technique = selectEffectTechnique(effect, detail, { validate: t => [0, 2, 3].includes(effectLOD(t.annotations.LOD)) });
     const lod = technique ? effectLOD(technique.annotations.LOD) : detail >= 3 ? 3 : detail >= 2 ? 2 : 0;
-    m.defines = definesFor(lod);
+    // (a planet drawn with a mod's own effect keeps that effect's program)
+    if (!m.userData.modEffect) {
+      m.defines = definesFor(lod);
+      m.needsUpdate = true;
+    }
     m.userData.planetTechnique = technique?.name || '';
-    m.needsUpdate = true;
     return { effect, technique, lod };
   });
   const tex = (name, sampler, stage) => {
@@ -844,8 +874,13 @@ function makePlanetMaterial(p) {
       diffuse: { value: c3(p.Diffuse, 1) },
       specular: { value: c3(p.Specular, 1) },
       atmosphere: { value: new THREE.Vector4(...(p.Atmosphere || [0, 0, 0, 1])) },
+      orbitalLongitude: { value: 0 },
       cityColor: { value: c3(p.CityColor, 1) },
       atmospherePower: { value: p.AtmospherePower ?? 4.5 },
+      galaxyExposure: { value: 0 }, planetFinish,
+      hasRelief: { value: p.NormalTexture ? 1 : 0 },
+      hasCloudRelief: { value: p.CloudNormalTexture ? 1 : 0 },
+      hasNightLights: { value: p.BaseTexture && p.CityColor ? 1 : 0 },
       orbitalAir: tacticalPlanetAir,
       planetColumn: tacticalPlanetColumn,
       cloudLayer: { value: p.CloudTexture ? 1 : 0 },
@@ -984,7 +1019,8 @@ export function leafShadowMaterial(m){
   return d;
 }
 const depthTwins = new WeakMap();
-export function depthMaterial(m) {
+export function depthMaterial(material) {
+  const m = depthSources.get(material) || material;
   if (!m || !m.isShaderMaterial || !m.userData || !m.userData.depthOk || m.depthWrite === false || m.vertexShader !== VERT) return null;
   let d = depthTwins.get(m);
   if (d && (d.uniforms !== m.uniforms || d.defines !== m.defines)) d = null;
@@ -1059,6 +1095,10 @@ function liveryUniformSet(paint, bounds) {
 }
 
 const propSources = new WeakMap();
+export function sceneryInputs(material) {
+  const params = propSources.get(material)?.mat?.params;
+  return params ? { color: params.BaseTexture || '', normal: params.NormalTexture || '' } : null;
+}
 export function sceneryMaterial(original, role) {
   const src = propSources.get(original);
   const finish = src && !original.defines?.NATIVE_MESH_GLOSS_EMISSIVE && naturalSlot(role, src.mat.shader, src.mat.params.BaseTexture);
@@ -1128,6 +1168,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false, livery = null,
     m.userData.additive = false;
     m.userData.alpha = false;
     materialCache.set(key, m);
+    useModEffect(m, shader, p, format, teamColor, skinned, true);
     return m;
   }
   const defines = {};
@@ -1215,6 +1256,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false, livery = null,
   }
   m.userData.stockDestroyerPaint = shader === 'meshbumpcolorize.fx' && /^ev_stardestroyer(?:\.(?:dds|tga))?$/i.test((p.BaseTexture || '').split(/[\\/]/).pop());
   m.userData.additive = additive;
+  m.userData.planetGlowSprite = additive && /(?:^|[\\/])w_glow01\.(?:tga|dds)$/i.test(p.BaseTexture || '');
   m.userData.alpha = alpha;
   if (shader === 'grass.fx') m.userData.grassCard = true;
   m.userData.palette = !!(paint || teamColor);
@@ -1230,11 +1272,211 @@ function makeMaterial(mat, format, teamColor, selfShadow = false, livery = null,
   if (!skinned && !alpha) instanceable.add(m);
   if (!skinned && alpha) alphaInstanceable.add(m);
   if (skinned && !alpha) skinBatchable.add(m);
-  if (!finish && !teamColor && !paint && !skinned) propSources.set(m, { mat, format, selfShadow });
+  if (!teamColor && !paint && !skinned) propSources.set(m, { mat, format, selfShadow });
   materialCache.set(key, m);
   retainPalette(key, m);
   hideWithoutShader(shader, m);
+  useModEffect(m, shader, p, format, teamColor, skinned);
   return m;
+}
+
+// A mod's changed copy of this shader draws the material as the mod made it (d3d9/material.js); our own program
+// until the effect has loaded, or when it is one the translation does not run.
+function useModEffect(m, shader, params, format, teamColor, skinned, planet = false) {
+  const detail = gfx.shader | 0;
+  // (an effect with a bone palette needs a skinned mesh, and one without it an unskinned one)
+  const fits = compiled => compiled && compiled.skinned === skinned;
+  const compiled = modEffectNow(shader, detail);
+  if (fits(compiled)) applyModEffect(m, compiled, params, format, teamColor, planet);
+  else if (compiled === undefined)
+    loadModEffect(shader, detail).then(loaded => {
+      if (fits(loaded)) applyModEffect(m, loaded, params, format, teamColor, planet);
+    });
+}
+
+// The lights a planet is drawn with: the planets' own (the map's values as they are; the galaxy screens set them), the
+// fog and the rest as our model lighting has them.
+const planetLightSource = {
+  ...planetLighting,
+  mapColourScale: 1,
+  fogRange: lighting.fogRange,
+  fowSide: lighting.fowSide,
+  cloudMap: { value: null },
+  cloudAt: { value: new THREE.Vector3(0, 0, 0) }
+};
+
+// A planet texture at most `cap` texels across, as our planet program loads them (the galaxy map lifts the cap on
+// zoom).
+function cappedTexture(name) {
+  const source = loadTexture(name),
+    cap = planetCap;
+  if (!cap) return source;
+  const texture = capClone(source, cap);
+  texture.userData = { ...source.userData };
+  const ready = Promise.resolve(source.userData.ready).then(() => {
+    texture.copy(source);
+    capCopy(texture, cap);
+    texture.needsUpdate = true;
+    texture.userData.ready = ready;
+  });
+  texture.userData.ready = ready;
+  return texture;
+}
+
+// What our own programs read that a material made for another (a planet) may lack.
+const effectDefaults = () => ({
+  tint: { value: new THREE.Vector4(1, 1, 1, 0) },
+  opacity: { value: 1 },
+  glow: { value: 1 },
+  ghost: { value: 0 },
+  dissolve: { value: 0 },
+  alphaRef: { value: -1 }
+});
+
+// D3DBLEND numbers as three.js factors.
+const BLEND_FACTORS = [
+  null,
+  THREE.ZeroFactor,
+  THREE.OneFactor,
+  THREE.SrcColorFactor,
+  THREE.OneMinusSrcColorFactor,
+  THREE.SrcAlphaFactor,
+  THREE.OneMinusSrcAlphaFactor,
+  THREE.DstAlphaFactor,
+  THREE.OneMinusDstAlphaFactor,
+  THREE.DstColorFactor,
+  THREE.OneMinusDstColorFactor
+];
+
+// D3DCMPFUNC (1 never .. 8 always) and D3DSTENCILOP (1 keep .. 8 decrement) as three.js values.
+const DEPTH_FUNCTIONS = [null, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDepth, THREE.LessEqualDepth, THREE.GreaterDepth, THREE.NotEqualDepth, THREE.GreaterEqualDepth, THREE.AlwaysDepth];
+const STENCIL_FUNCTIONS = [null, THREE.NeverStencilFunc, THREE.LessStencilFunc, THREE.EqualStencilFunc, THREE.LessEqualStencilFunc, THREE.GreaterStencilFunc, THREE.NotEqualStencilFunc, THREE.GreaterEqualStencilFunc, THREE.AlwaysStencilFunc];
+const STENCIL_OPERATIONS = [null, THREE.KeepStencilOp, THREE.ZeroStencilOp, THREE.ReplaceStencilOp, THREE.IncrementStencilOp, THREE.DecrementStencilOp, THREE.InvertStencilOp, THREE.IncrementWrapStencilOp, THREE.DecrementWrapStencilOp];
+// D3DRENDERSTATETYPE
+const RS = { zEnable: 7, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
+
+// The depth, colour write and stencil states a pass sets as plain values.
+function applyEffectStates(m, compiled) {
+  const states = compiled.renderStates;
+  const has = number => states.has(number);
+  if (has(RS.zEnable)) m.depthTest = !!states.get(RS.zEnable);
+  if (has(RS.zFunc)) m.depthFunc = DEPTH_FUNCTIONS[states.get(RS.zFunc)] ?? m.depthFunc;
+  if (has(RS.colorWriteEnable)) m.colorWrite = (states.get(RS.colorWriteEnable) & 7) !== 0;
+  if (states.get(RS.stencilEnable)) {
+    m.stencilWrite = true;
+    m.stencilFunc = STENCIL_FUNCTIONS[states.get(RS.stencilFunc) ?? 8] ?? THREE.AlwaysStencilFunc;
+    m.stencilRef = states.get(RS.stencilRef) ?? 0;
+    m.stencilFuncMask = states.get(RS.stencilMask) ?? 0xff;
+    m.stencilWriteMask = states.get(RS.stencilWriteMask) ?? 0xff;
+    m.stencilFail = STENCIL_OPERATIONS[states.get(RS.stencilFail) ?? 1] ?? THREE.KeepStencilOp;
+    m.stencilZFail = STENCIL_OPERATIONS[states.get(RS.stencilZFail) ?? 1] ?? THREE.KeepStencilOp;
+    m.stencilZPass = STENCIL_OPERATIONS[states.get(RS.stencilPass) ?? 1] ?? THREE.KeepStencilOp;
+  }
+}
+
+// How a translated material blends and writes depth: by its pass states (the shader adds our fades for additive
+// and alpha blending, so those keep our usual factors).
+function applyEffectBlend(m, compiled) {
+  const { kind, source, target } = compiled.blend;
+  m.transparent = kind !== 'opaque';
+  m.depthWrite = compiled.depthWrite ?? kind === 'opaque';
+  m.userData.additive = kind === 'additive';
+  m.userData.alpha = kind === 'alpha' || kind === 'custom';
+  if (kind === 'opaque') m.blending = THREE.NoBlending;
+  else if (kind === 'alpha') m.blending = THREE.NormalBlending;
+  else {
+    m.blending = THREE.CustomBlending;
+    m.blendSrc = kind === 'additive' ? THREE.OneFactor : BLEND_FACTORS[source] ?? THREE.OneFactor;
+    m.blendDst = kind === 'additive' ? THREE.OneFactor : BLEND_FACTORS[target] ?? THREE.ZeroFactor;
+  }
+}
+
+// The materials a translated one draws its shadow with: our own program as it was before (much cheaper than the
+// effect, and its depth is the same).
+const depthSources = new WeakMap();
+// The materials of an effect's further passes, drawn after the material's own (buildModel adds them as meshes).
+const extraPassMaterials = new WeakMap();
+
+function applyModEffect(m, compiled, params, format, teamColor, planet = false) {
+  const vertexColor = format.endsWith('C');
+  const lights = planet ? planetLightSource : lighting;
+  const loaded = [];
+  const sources = {
+    white: whiteTexture,
+    black: blackTexture,
+    load: name => {
+      const texture = planet ? cappedTexture(name) : loadTexture(name);
+      loaded.push(texture);
+      return texture;
+    },
+    sky: () => skyAtlas.value,
+    fow: () => lighting.fowMap.value,
+    clouds: () => lighting.cloudMap.value
+  };
+  const ours = m.uniforms;
+  if (compiled.extraPasses?.length && !extraPassMaterials.has(m))
+    extraPassMaterials.set(
+      m,
+      compiled.extraPasses.map(pass => {
+        const copy = THREE.ShaderMaterial.prototype.clone.call(m);
+        applyModEffect(copy, pass, params, format, teamColor, planet);
+        return copy;
+      })
+    );
+  if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) {
+    const twin = THREE.ShaderMaterial.prototype.clone.call(m);
+    twin.uniforms = { ...twin.uniforms, ghost: ours.ghost, dissolve: ours.dissolve };
+    depthSources.set(m, twin);
+  }
+  const defaults = effectDefaults();
+  m.uniforms = {
+    ...defaults,
+    ...effectUniforms(compiled, params, teamColor, vertexColor, lights, planetClock, sources),
+    ...boltLights,
+    shadowMap: lighting.shadowMap,
+    shadowMatrix: lighting.shadowMatrix,
+    shadowOn: lighting.shadowOn,
+    shadowTexel: lighting.shadowTexel,
+    shadowTint: lighting.shadowTint,
+    ...(ours.boneMatrices ? { boneMatrices: ours.boneMatrices } : {}),
+    ...(ours.boneTex ? { boneTex: ours.boneTex } : {}),
+    tint: ours.tint || defaults.tint,
+    opacity: ours.opacity || defaults.opacity,
+    glow: ours.glow || defaults.glow,
+    ghost: ours.ghost || defaults.ghost,
+    dissolve: ours.dissolve || defaults.dissolve,
+    alphaRef: ours.alphaRef || defaults.alphaRef,
+    // (the object's fade, as the galaxy map sets it: times the effect's LIGHT_SCALE)
+    lightScale: { value: new THREE.Vector4(1, 1, 1, 1) },
+    ...(ours.uvScroll ? { uvScroll: ours.uvScroll } : {}),
+    ...(ours.colorization ? { colorization: ours.colorization } : {}),
+    ...(ours.diffuse ? { diffuse: ours.diffuse } : {}),
+    ...(ours.map ? { map: ours.map } : {}),
+    fogTint: lighting.fogTint,
+    fogRange: lighting.fogRange,
+    sunDir: lights.sunDir,
+    fillDir: lights.fillDir,
+    fillDir2: lights.fillDir2
+  };
+  if (planet) m.userData.ready = Promise.all(loaded.map(texture => texture.userData.ready));
+  m.vertexShader = compiled.glsl.vertexShader;
+  m.fragmentShader = compiled.glsl.fragmentShader;
+  m.defines = {
+    D3D9_EFFECT: compiled.id * 2 + (vertexColor ? 1 : 0),
+    ...(vertexColor ? { USE_VCOLOR: 1 } : {}),
+    ...(m.defines.SKINNED ? { SKINNED: 1 } : {}),
+    ...(m.defines.INSTSKIN ? { INSTSKIN: 1 } : {})
+  };
+  applyEffectBlend(m, compiled);
+  applyEffectStates(m, compiled);
+  m.userData.depthOk = false;
+  m.userData.modEffect = compiled.shader;
+  m.clone = function () {
+    const copy = THREE.ShaderMaterial.prototype.clone.call(this);
+    applyModEffect(copy, compiled, params, format, teamColor, planet);
+    return copy;
+  };
+  m.needsUpdate = true;
 }
 
 const shaderFound = new Map();
@@ -1423,10 +1665,11 @@ function buildGeometry(model, g) {
   if (tan && bin && nrm && uv && !tan.some(v => v !== 0)) ({ tan, bin } = deriveTangents(pos, nrm, uv, indices, n));
   geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 3));
-  geo.setAttribute('binormal', new THREE.BufferAttribute(bin, 3));
+  // a positions-only parse (battle worker) has no other streams
+  if (nrm) geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (tan) geo.setAttribute('tangent', new THREE.BufferAttribute(tan, 3));
+  if (bin) geo.setAttribute('binormal', new THREE.BufferAttribute(bin, 3));
   if (col) geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
@@ -1871,6 +2114,11 @@ export function buildModel(
       }
       if (obj.material.userData.additive) obj.renderOrder = 2;
       else if (obj.material.userData.alpha) obj.renderOrder = 1;
+      (extraPassMaterials.get(obj.material) || []).forEach((material, pass) => {
+        const next = new PartMesh(geo, material);
+        next.renderOrder = obj.renderOrder + pass + 1;
+        obj.add(next);
+      });
       group.add(obj);
       any = true;
       if (!mesh.hidden) {
@@ -1908,6 +2156,7 @@ export function buildModel(
 export async function loadModel(name, opts) {
   const data = await loadALO(name);
   if (!data) return null;
+  if (!data.isParticle) await loadEffectsOf(data);
   return buildModel(data, opts);
 }
 
@@ -1920,9 +2169,19 @@ export async function preloadModels(names, onProgress = () => {}) {
     list.map(async n => {
       const data = await loadALO(n).catch(() => null);
       ready.set(n, data && !data.isParticle ? data : null);
+      if (data && !data.isParticle) await loadEffectsOf(data);
       onProgress(++done, list.length);
     })
   );
+}
+
+// A mod's changed shaders a model draws with, loaded before its materials are made.
+function loadEffectsOf(model) {
+  // (the battle thread builds its models without materials)
+  if (typeof document === 'undefined') return null;
+  const shaders = new Set();
+  for (const mesh of model.meshes || []) for (const sub of mesh.subs || []) if (sub.material?.shader) shaders.add(sub.material.shader);
+  return Promise.all([...shaders].map(shader => loadModEffect(shader, gfx.shader | 0)));
 }
 
 export function getModelData(name) {

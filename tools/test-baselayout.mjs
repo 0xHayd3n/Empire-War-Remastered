@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
 const mod = process.argv.indexOf('--mod');
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
+const archive = openGame(process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod < 0 ? [] : [process.argv[mod + 1]]);
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('api/find?q=')) {
@@ -89,7 +89,13 @@ const normal = [...db.types.values()].find(
     !groups.specific.some(m => m.type.list('Marker_For_Specific_Object_Type').some(n => n.toUpperCase() === t.name.toUpperCase()))
 );
 const company = [...db.types.values()].find(
-  t => forceKind(t) === 'company' && db.type(t.list('Company_Transport_Unit')[0]) && t.list('Company_Units').length
+  // The tactical assertion below needs a company that actually disembarks. In some Workshop
+  // load orders the first transportable company is a non-combat hero who remains aboard.
+  t => forceKind(t) === 'company' && db.type(t.list('Company_Transport_Unit')[0]) &&
+    t.list('Company_Units').some(n => {
+      const u = db.type(n);
+      return u && (!u.bool('Stay_In_Transport_During_Ground_Battle') || u.str('Unique_Ground_Unit'));
+    })
 );
 assert(normal && company);
 g.autoReveal = false;
@@ -202,6 +208,9 @@ const spawned = [],
     points: [],
     units: [],
     factions: [owner, foe],
+    owned: [[], []],
+    garrisons: new Map(),
+    garrisonBusy: 0,
     ready: [[], []],
     time: 0,
     nearestOpen: (x, y) => ({ x, y }),
@@ -296,6 +305,8 @@ if (repeated) {
     }
   };
   const tactical = {
+    ...world, // Mod structures can be garrison spawners; retain the tactical world services.
+    garrisons: new Map(),
     sites: [site],
     points: [],
     units: [],
@@ -330,6 +341,7 @@ if (repeated) {
 stepVisibility(g, owner);
 assert(canViewBaseLayout(g, p, owner));
 p.owner = foe;
+p.currentCorruption = -1; // Isolate spy levels from a mod faction's automatic corruption intelligence.
 p.garrison.forEach(u => (u.owner = foe));
 p.groundStructures.forEach(u => (u.owner = foe));
 g.fleets = [];

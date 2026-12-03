@@ -16,7 +16,7 @@ export const geonosisRecipe = {
   "ted": "d75806a0b3f23511c9d318b03a8b4343e2c0431e6fc5d810b6d45cf8a3354b4b",
   "option": "geonosisLandscape",
   "policy": "polyhaven-2k",
-  "stamp": "3308e52a8fa07d64701cea89de0ade8cdd7acce21e2147f7c6b3f86615d809f0",
+  "stamp": "e12cbf8236a089b6c6bec84621ef14e8988a807f7dccff4d0f44b7f6b4c5c328",
   "slots": {
     "0": {
       "family": "alluvial-grit",
@@ -252,7 +252,15 @@ export const geonosisRecipe = {
       "asset": "tiger_rock",
       "role": "rock",
       "tileMeters": 2.55,
-      "colorHash": "df0b911af2efd89352fef71645afc80b2cb64ed4c239e3727219b7d80c46cdc1",
+      "albedoTone": {
+        "gain": 94,
+        "lift": [
+          18,
+          18,
+          16
+        ]
+      },
+      "colorHash": "24f6b979c30da3bfc57ae4b4a26ac5965e790abe81ebc04d94f39bab949ca6e9",
       "surfaceHash": "22eb3120d5d75fdbb19a42018aeef8b350804516a7802d1b7dcc24013c0a2328",
       "regular": false
     },

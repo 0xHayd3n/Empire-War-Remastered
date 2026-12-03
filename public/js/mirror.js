@@ -341,6 +341,8 @@ export class MirrorRenderer {
   }
   dispose() {
     this.worker.terminate();
+    for (const { reject } of this.reads.values()) reject(new Error('Render worker disposed during capture'));
+    this.reads.clear();
     if (active === this) active = null;
   }
   forceContextLoss() {}
@@ -456,7 +458,7 @@ export class MirrorRenderer {
   readPixels() {
     const id = this.next++;
     this.ops.push(['read', id]);
-    return new Promise(res => this.reads.set(id, res));
+    return new Promise((resolve, reject) => this.reads.set(id, { resolve, reject }));
   }
 
   send(frame) {
@@ -493,9 +495,10 @@ export class MirrorRenderer {
       if (res) res();
     }
     if (d.read) {
-      const res = this.reads.get(d.read);
+      const request = this.reads.get(d.read);
       this.reads.delete(d.read);
-      if (res) res(d.pixels);
+      if (d.readError) request?.reject(new Error(d.readError));
+      else request?.resolve(d.pixels);
     }
     if (d.error) console.warn('render worker:', d.error);
     if (d.gpuLost) dropGPU();

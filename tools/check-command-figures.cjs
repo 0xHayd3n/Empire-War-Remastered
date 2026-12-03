@@ -1,10 +1,10 @@
 // Exercise every choice on the player's ACTUAL, unfiltered Teams carousel. A
 // detached one-model test scene won't find a focus that loaded but never drew.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1000, height: 690 } });
     await page.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');

@@ -1,3 +1,4 @@
+import { markAtlasImage } from './portraitbadge.js';
 import { armoryPreview, saveArmoryPreview } from './armorypreference.js';
 import {menuMotion} from './menumotion.js';
 import { fetchPart } from '../vfs.js';
@@ -162,6 +163,7 @@ class ArmoryStage extends HTMLElement {
     delete this.surface.dataset.drag;
     this.present(false);
     this.icon.hidden = !unit?.portrait;
+    markAtlasImage(this.icon, unit?.type, unit?.iconName);
     if (unit?.portrait) {
       this.icon.alt = `Command portrait of ${unit.label}`;
       this.icon.src = unit.portrait;
@@ -239,8 +241,11 @@ class ArmoryStage extends HTMLElement {
             const path = String(q.path).replaceAll('\\', '/'),
               cap = 32 * MiB;
             const valid = /^data\/art\/(models|textures|shaders)\//i.test(path) && !path.split('/').includes('..');
-            const label=usingRefit&&/^data\/art\/textures\/(SWR_SHIPYARD__[^/]+)$/i.exec(path);
-            let bytes = valid && received < 96 * MiB ? (label?await readMaterialFile(label[1],file=>fetchPart('Data/Art/Textures/'+file,0,cap+1)):await fetchPart(path, 0, cap + 1)) : null;
+            const label = usingRefit && /^data\/art\/textures\/(SWR_SHIPYARD__[^/]+)$/i.exec(path);
+            const read = async file => (await fetchPart(file, 0, cap + 1))?.bytes ?? null;
+            const bytes = valid && received < 96 * MiB
+              ? (label ? await readMaterialFile(label[1], file => read('Data/Art/Textures/' + file)) : await read(path))
+              : null;
             if (this.worker !== w) return;
             if (bytes) received += bytes.byteLength;
             if (bytes?.byteLength > cap || received > 96 * MiB) throw Error('Preview asset limit');

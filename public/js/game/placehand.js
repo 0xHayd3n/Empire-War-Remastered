@@ -1,4 +1,5 @@
 import { iconUrl } from '../icons.js';
+import { markPortrait } from './portraitbadge.js';
 import { iconNameFor } from './hud.js';
 
 let el = null,
@@ -28,6 +29,8 @@ export function showHand(list, x, y) {
       const c = document.createElement('span');
       c.style.cssText =
         'position:absolute;right:1px;bottom:0;font:bold 11px "Segoe UI",sans-serif;color:#fff;text-shadow:0 0 2px #000,0 0 2px #000';
+      markPortrait(d, t);
+      c.className = 'portrait-count';
       c.textContent = n;
       d.appendChild(c);
       el.appendChild(d);

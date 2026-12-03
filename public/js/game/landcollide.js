@@ -1082,22 +1082,22 @@ function busy(b) {
   return !u || !!u.structure || !!u.rooted || !!u.inside || !!u.setup || !!(u.needsDeploy && u.deployed);
 }
 
-function standAside(W, mover, b, bodies) {
+function standAside(W, mover, b, bodies, bothSides = false) {
   if (b.side < 0 || busy(b)) return false;
   const side = -Math.sin(mover.h) * (b.x - mover.x) + Math.cos(mover.h) * (b.y - mover.y) > 0 ? 1 : -1;
-  const h = mover.h + (side * Math.PI) / 4,
-    dx = Math.cos(h),
-    dy = Math.sin(h),
-    far = radius(mover) + radius(b) + 10;
-  for (let r = 10; r <= far * 2; r += 5) {
-    const x = b.x + dx * r,
-      y = b.y + dy * r;
-    if (!W.isOpen(x, y, b.need) || !W.clear(b.x, b.y, x, y, b.need)) continue;
-    if (bodies.some(o => o !== b && o !== mover && (o.x - x) ** 2 + (o.y - y) ** 2 < (radius(o) + radius(b)) ** 2)) continue;
-    if (r < far && Math.abs(-Math.sin(mover.h) * (x - mover.x) + Math.cos(mover.h) * (y - mover.y)) < radius(mover) + radius(b)) continue;
-    if (b.q) W.order(b.q, x, y);
-    else b.u.path = [{ x, y }];
-    return true;
+  const far = radius(mover) + radius(b) + 10;
+  for (const flank of bothSides ? [side, -side] : [side]) {
+    const h = mover.h + flank * Math.PI / (bothSides ? 2 : 4), dx = Math.cos(h), dy = Math.sin(h);
+    for (let r = 10; r <= far * 2; r += 5) {
+      const x = b.x + dx * r, y = b.y + dy * r;
+      if (!W.isOpen(x, y, b.need) || !W.clear(b.x, b.y, x, y, b.need)) continue;
+      if (bothSides && W.ramImpacts?.terrain?.limit({ need: b.need }, b, { x: x - b.x, y: y - b.y }, false, b.need) < 1) continue;
+      if (bodies.some(o => o !== b && o !== mover && (o.x - x) ** 2 + (o.y - y) ** 2 < (radius(o) + radius(b)) ** 2)) continue;
+      if ((bothSides || r < far) && Math.abs(-Math.sin(mover.h) * (x - mover.x) + Math.cos(mover.h) * (y - mover.y)) < radius(mover) + radius(b)) continue;
+      if (b.q) W.order(b.q, x, y);
+      else b.u.path = [{ x, y }];
+      return true;
+    }
   }
   return false;
 }
@@ -1552,6 +1552,36 @@ function decide(W, c, bodies, T) {
   } else classifyMS(W, c, bodies, T);
 }
 
+// Keep the verified vehicle lane intact. Foot units yield locally without
+// changing their company route or introducing a hard vehicle stop.
+export function yieldToVehicleLanes(W, dt) {
+  const vehicles = W.units.filter(u => !u.dead && !u.inside && u.vehicleLane && u.vehicleLane.goal === u.path.at(-1));
+  if (!vehicles.length) return;
+  for (const u of W.units) {
+    if (!u.foot || u.dead || u.inside || u.flight || u.rope || u.rooted || u.direct || u.remote || u.pilot ||
+        u.scriptHidden || u.scriptZ !== undefined || u.stunUntil > W.time || !u.path.length) continue;
+    let closest, slack = 0;
+    for (const v of vehicles) {
+      if (!W.ally(u.side, v.side)) continue;
+      const miss = u.hitRadius + v.hitRadius - Math.hypot(u.x - v.x, u.y - v.y);
+      if (miss > slack) { slack = miss; closest = v; }
+    }
+    if (!closest) continue;
+    const v = closest, d = Math.hypot(u.x - v.x, u.y - v.y);
+    const heading = d > 1e-5 ? Math.atan2(u.y - v.y, u.x - v.x) : v.heading + Math.PI / 2;
+    const step = Math.min(slack, u.speed * dt * 2);
+    for (const turn of [0, Math.PI / 4, -Math.PI / 4]) {
+      const x = u.x + Math.cos(heading + turn) * step, y = u.y + Math.sin(heading + turn) * step;
+      if (!W.clear(u.x, u.y, x, y, u.need)) continue;
+      u.x = x;
+      u.y = y;
+      u.z = W.groundZ(x, y) + u.lift + u.hoverZ;
+      u.holder.position.set(x, y, u.z);
+      break;
+    }
+  }
+}
+
 export function tickCollisions(W) {
   readConstants();
   const T = db.constants.num('MovingVsMovingLookAheadTime', 1.5),
@@ -1567,14 +1597,15 @@ export function tickCollisions(W) {
   for (const b of bodies) b.cap = Infinity;
   const live = [],
     here = new Set(bodies),
-    waiting = W.colls.filter(c => c.pending && here.has(c.a) && here.has(c.b));
+    softPair = (a, b) => W.battlePhysicsRule >= 6 && !a.fixed && !b.fixed && W.ally(a.side, b.side),
+    waiting = W.colls.filter(c => c.pending && here.has(c.a) && here.has(c.b) && !softPair(c.a, c.b));
   if (waiting.length) {
     for (const c of waiting) c.left = timeLeft(W, c, bodies);
     waiting.sort((p, q) => p.left - q.left);
     for (const c of waiting) decide(W, c, bodies, T);
   }
   for (const c of W.colls) {
-    if (!here.has(c.a) || !here.has(c.b)) continue;
+    if (!here.has(c.a) || !here.has(c.b) || (c.kind !== 'ss' && softPair(c.a, c.b))) continue;
     if (c.pending) {
       live.push(c);
       continue;
@@ -1653,6 +1684,15 @@ export function tickCollisions(W) {
           if (b === a || inColl.has(a.id * 1e6 + b.id) || !collides(W, a, b)) continue;
           const rb = radius(b);
           if (Math.abs(b.x - a.x) > 80 + rb || Math.abs(b.y - a.y) > 80 + rb) continue;
+          if ((a.moving || b.moving) && softPair(a, b)) {
+            // A moving vehicle gets right of way. Only idle friends get a
+            // sidestep order; moving, queued and combat orders stay intact.
+            const unit = unitOf(b), q = b.q || unit?.squad;
+            if (a.moving && a.cls >= 7 && !b.moving && !b.path.length && unit && !unit.direct && unit.scriptZ === undefined &&
+                !q?.legs?.length && !q?.march && !q?.post && !q?.foe && !q?.busy && !q?.pending && !(unit.stunUntil > W.time) && !targetOf(b) &&
+                runsInto(a, b, a.max * Math.max(T, a.mpi)) >= 0 && standAside(W, a, b, bodies, true)) b.moving = true;
+            continue;
+          }
           let c = null;
           if (!a.moving) {
             if (b.moving || (a.x - b.x) ** 2 + (a.y - b.y) ** 2 > (a.r + rb) ** 2 || !stoppedOverlap(W, a, b)) continue;
@@ -1710,16 +1750,16 @@ export function tickCollisions(W) {
       for (let j = gy - 1; j <= gy + 1; j++)
         for (const b of grid.get(i * 65536 + j) || []) {
           if (b === a || b.cls > 6) continue;
-          const dx = b.x - a.x,
-            dy = b.y - a.y,
-            d = Math.hypot(dx, dy),
-            R = 1.3 * (radius(a) + radius(b));
-          if (d >= R || ca * dx + sa * dy < 0) continue;
-          const side = -sa * dx + ca * dy > 0 ? -1 : 1,
+          const soft = softPair(a, b), dx = b.x - a.x, dy = b.y - a.y;
+          const d = Math.hypot(dx, dy), R = (soft ? 2.4 : 1.3) * (radius(a) + radius(b));
+          if (d >= R || (!soft && ca * dx + sa * dy < 0)) continue;
+          const across = -sa * dx + ca * dy;
+          const side = Math.abs(across) < 1e-6 && soft ? (a.id < b.id ? 1 : -1) : (across > 0 ? -1 : 1),
             px = -sa * side,
             py = ca * side;
-          if (!W.isOpen(a.x + px * 25, a.y + py * 25, a.need)) continue;
-          const w = 1 - d / R;
+          const room = soft ? Math.min(25, R) : 25;
+          if (!W.isOpen(a.x + px * room, a.y + py * room, a.need)) continue;
+          const w = (soft ? 1.3 : 1) * (1 - d / R);
           pushes.push({ x: px * w, y: py * w, w });
         }
     if (!pushes.length) continue;

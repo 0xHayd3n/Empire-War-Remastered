@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 const storage = new Map([
-  ['swr-player-view-v1', JSON.stringify({ pan: 99, wheel: null, captionInk: 'red', musicResume: 0, replayRate: 64, radarGrid: false })]
+  ['swr-player-view-v1', JSON.stringify({ pan: 99, wheel: null, captionInk: 'red', musicResume: 0, replayRate: 64, radarGrid: false, planetView: 'fleet' })]
 ]);
 globalThis.localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) };
 const {
@@ -11,6 +11,13 @@ const {
   tacticalWheel
 } = await import('../public/js/game/viewpreferences.js');
 assert.deepEqual([v.pan, v.wheel, v.captionInk, v.musicResume, v.replayRate, v.radarGrid], [1, 1, 'white', true, 16, false]);
+// A stored value outside the authored choices falls back to the surface command.
+assert.equal(v.planetView, 'surface');
+set('planetView', 'organizer');
+assert.equal(v.planetView, 'organizer');
+assert.equal(JSON.parse(storage.get('swr-player-view-v1')).planetView, 'organizer');
+set('planetView', 'fleet');
+assert.equal(v.planetView, 'organizer');
 // The land and space defaults differ, even when the subject is neither selected nor damaged.
 assert.deepEqual([showUnitVitals(false, false, false), showUnitVitals(true, false, false)], [false, true]);
 for (const [mode, expected] of [

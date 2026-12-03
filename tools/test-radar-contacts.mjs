@@ -6,7 +6,11 @@ import { setViewOption as set } from '../public/js/game/viewpreferences.js';
 // Exercise the two production draw loops, recording path primitives instead of needing a GPU.
 const ink = [];
 const g = new Proxy({}, { get: (o, k) => o[k] ?? ((...args) => ink.push([k, ...args])) });
-const cv = { width: 100, height: 100, clientWidth: 100, getContext: () => g, getBoundingClientRect: () => ({ width: 100, height: 100 }) };
+const cv = {
+  width: 100, height: 100, clientWidth: 100,
+  parentElement: { hasAttribute: () => false },
+  getContext: () => g, getBoundingClientRect: () => ({ width: 100, height: 100 })
+};
 globalThis.window = { devicePixelRatio: 1 };
 globalThis.document = { getElementById: () => cv, createElement: () => ({ ...cv }) };
 set('radarView', false);
@@ -25,12 +29,13 @@ const units = [
   u(60, enemy, { seenBy: 0, seen: false }),
   u(70, enemy, { type: { show: false } })
 ];
+const noAuthoredTexture = { rgb: '#aac', icons: new Map() };
 const R = Object.assign(Object.create(Radar.prototype), {
   settings: { base: [0, 0, 0] },
   events: [],
   of: t => t || def,
   teamTypeOf: t => t,
-  colorOf: () => ({ rgb: '#aac' })
+  colorOf: () => noAuthoredTexture
 });
 const shapes = () => ink.filter(([op]) => ['arc', 'rect', 'moveTo'].includes(op)).map(([op, x]) => [op, Math.round(x)]);
 const world = { units, squads: [], min: { x: 0, y: 0 }, max: { x: 100, y: 100 }, fog: true, radarAlways: true };

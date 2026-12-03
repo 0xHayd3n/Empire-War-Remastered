@@ -60,7 +60,7 @@ export class Advisor {
 
   update(dt) {
     const g = this.game;
-    if (!this.enabled || g.over || g.setup.benchmark || g.setup.attract) return;
+    if (!this.enabled || g.over || g.setup.benchmark || g.setup.attract || g.spaceShooter || g.setup.sandbox) return;
     if (g.advisorEnabled?.[String(g.human?.factionName || '').toUpperCase()] === false) return;
     this.timer -= dt;
     if (this.timer > 0) return;
@@ -71,7 +71,7 @@ export class Advisor {
     this.log.push({ time: g.world.time, text });
     g.audio.play(g.human.faction.str('SFXEvent_HUD_Advisor_Hint'));
     const bar = g.ui && g.ui.bar;
-    if (bar && bar.showHint) bar.showHint(text, SHOW_SECONDS * prefs.advisorHold);
+    if (bar && bar.showHint) bar.showHint(text, SHOW_SECONDS * prefs.advisorHold, false);
   }
 
   async openLog() {

@@ -1,11 +1,11 @@
-// Optional mounted check: serve the game with npm start, then run this with Chrome and playwright-core.
+// Optional mounted check: serve the game with npm start, then run this with Brave and playwright-core.
 // Set SHOTS to an existing temporary directory for local visual review (never commit mounted artwork).
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('../../../../tools/brave-browser.cjs');
 const base = process.env.BASE_URL || 'http://127.0.0.1:8377';
 (async () => {
-  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     const p = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
     const errors = [];

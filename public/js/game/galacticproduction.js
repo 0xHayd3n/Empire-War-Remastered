@@ -5,6 +5,9 @@ import { planetAllowsCompany } from './invasion.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { strategicStealth } from './galacticfog.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
+import { suppliedWorlds, supplyRate } from './conquest-logistics.js';
+import { localQuartermaster, crossesFloor, treasuryFloor, yardHeld } from './quartermaster-rules.js';
+import { priorityAt } from './campaign-aftermath.js';
 
 const mobile = t => ['company', 'starship', 'squadron'].includes(forceKind(t));
 export const techAdvance = t => t.num('Build_Advances_Tech_Level', 0);
@@ -374,6 +377,7 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null) {
   )
     return 'Requires an owned production planet';
   if (p.destroyed && kind === 'ground') return 'Cannot be produced here';
+  if ((force === 'starship' || force === 'squadron') && yardHeld(g, p, owner)) return 'Shipyard is being recommissioned';
   if (type.bool('Cinematic_Object_Only') || !planetAllowsCompany(p, type)) return 'Cannot be produced here';
   if (!info(type).affiliation.has(String(owner).toUpperCase())) return 'Requires the matching faction';
   if (type.num('Build_Cost_Credits', 0) <= 0 || type.num('Build_Time_Seconds', -1) < 0) return 'Cannot be produced';
@@ -390,15 +394,10 @@ function prerequisite(g, p, owner, type, strategic = false, snap = null) {
   if (allowed.length && !allowed.includes(p.type.name.toUpperCase())) return 'Requires another production planet';
   if (!hasStructures(p, owner, type)) return 'Requires a special structure';
   if (!hasOrbiting(g, p, owner, type)) return 'Requires an orbiting unit';
-  // Structure slots hold for every builder: what stands on the planet plus what is queued there must fit.
+  // Structure slots are shared by builders; count reservations in the planet's queues.
   if (force === 'ground structure' || force === 'orbital structure') {
-    const pending = Object.values(p.production || {})
-      .flat()
-      .filter(q => forceKind(q.type) === force).length;
-    if (
-      force === 'ground structure' &&
-      p.groundStructures.length + pending >= planetMaxGroundSlots(p)
-    )
+    const pending = Object.values(p.production || {}).flat().filter(q => forceKind(q.type) === force).length;
+    if (force === 'ground structure' && p.groundStructures.length + pending >= planetMaxGroundSlots(p))
       return 'No ground structure slots';
     if (force === 'orbital structure' && p.orbitalStructures.length + pending >= p.type.num('Special_Structures_Space', 5))
       return 'No orbital structure slots';
@@ -549,7 +548,7 @@ export function productionBlock(g, planet, owner, type, context) {
   return null;
 }
 
-export function queueUnit(g, planet, owner, type) {
+export function queueUnit(g, planet, owner, type, { repeat = false } = {}) {
   const p = g.planets[planet];
   if (!p) return 'Requires an owned production planet';
   const context = productionContext(g, p, owner),
@@ -558,8 +557,9 @@ export function queueUnit(g, planet, owner, type) {
   const cost = productionCost(g, p, owner, type, context),
     total = productionTime(g, p, owner, type, context);
   const payg = payAsYouGo(g, owner);
-  if (!payg) adjustCredits(g, owner, -cost);
-  p.production[kindOf(type)].push({ type, owner, cost, total, left: total, ...(payg ? { payg: true, paid: 0 } : {}) });
+  if (repeat && (!localQuartermaster(g) || crossesFloor(g, owner, cost) || cost > playerOf(g, owner).credits)) return 'Repeat order waiting for available funds';
+  if (!payg) adjustCredits(g, owner, -cost, false, 'production', p.index);
+  p.production[kindOf(type)].push({ type, owner, cost, total, left: total, ...(payg ? { payg: true, paid: 0 } : {}), ...(repeat ? { repeat: true } : {}) });
   tell('begin', p, type);
   return null;
 }
@@ -571,18 +571,84 @@ export function cancelProduction(g, planet, owner, item) {
     const at = list.indexOf(item);
     if (at < 0) continue;
     list.splice(at, 1);
-    adjustCredits(g, owner, item.ai || item.payg ? item.paid || 0 : item.cost, true);
+    adjustCredits(g, owner, item.ai || item.payg ? item.paid || 0 : item.cost, true, 'production', p.index);
     tell('cancel', p, item.type);
     return true;
   }
   return false;
 }
 
+export function moveWaitingJob(g, p, owner, job) {
+  const list = p.production?.space;
+  const at = list?.indexOf(job) ?? -1;
+  if (p.owner !== owner || job.owner !== owner || at < 2 || list[at - 1].owner !== owner || job.left !== job.total) return false;
+  [list[at - 1], list[at]] = [job, list[at - 1]];
+  return true;
+}
+
+export function productionFloorWarning(g, p, owner, type) {
+  if (!treasuryFloor(g, owner) || !g.planets[p]) return 0;
+  const cost = productionCost(g, g.planets[p], owner, type);
+  return crossesFloor(g, owner, cost) ? treasuryFloor(g, owner) : 0;
+}
+export function waitingTransferQuote(g, from, to, q) {
+  if (!localQuartermaster(g) || !q || from === to || from?.owner !== g.active || to?.owner !== g.active || q.owner !== g.active || q.ai || q.repeat || q.left !== q.total || q.paid ||
+      !['starship', 'squadron'].includes(forceKind(q.type)) || !to.station || (to.stationOwner || to.owner) !== g.active) return null;
+  const list = from.production.space, index = list.indexOf(q);
+  if (index <= 0) return null;
+  const cost = productionCost(g,to,q.owner,q.type), total = productionTime(g,to,q.owner,q.type), delta = q.payg ? 0 : cost - q.cost;
+  const pl = playerOf(g, q.owner);
+  if (delta > pl.credits) return null;
+  // Capacity and build-count checks must exclude the original reservation; only the price difference is due.
+  list.splice(index,1);
+  try {
+    if (prerequisite(g,to,q.owner,q.type) || to.production.space.length >= db.constants.num('Max_Build_Queue',5) ||
+        q.type.num('Population_Value',0) > Math.max(0,populationCap(g,q.owner) - populationUsed(g,q.owner))) return null;
+  } finally { list.splice(index,0,q); }
+  const eta = (productionEstimates(g,to,q.owner).at(-1)?.eta || 0) + total / buildRate(g,to,q,suppliedWorlds(g));
+  return { cost,total,delta,eta };
+}
+export function transferWaitingJob(g, from, to, q, expected) {
+  const offer = waitingTransferQuote(g,from,to,q);
+  if (!offer || !expected || offer.cost !== expected.cost || offer.total !== expected.total || offer.delta !== expected.delta || crossesFloor(g,q.owner,offer.delta)) return false;
+  from.production.space.splice(from.production.space.indexOf(q),1);
+  to.production.space.push({ ...q, cost:offer.cost, total:offer.total, left:offer.total });
+  adjustCredits(g,q.owner,-offer.delta,true,'production',to.index);
+  return true;
+}
+export function stepRepeatProduction(g) {
+  const book = g.quartermaster, r = book?.repeat;
+  if (!r || !localQuartermaster(g)) return;
+  const p = g.planets[r.planet], type = db.type(r.type);
+  if (!p || p.owner !== g.active || !type || !['starship','squadron'].includes(forceKind(type))) { book.repeat = null; return; }
+  if (!p.station || (p.stationOwner || p.owner) !== g.active || p.production.space.length || enemyInOrbit(g,p,g.active)) return;
+  if (queueUnit(g,p.index,g.active,type,{ repeat:true }) === null && --r.left === 0) book.repeat = null;
+}
+
+function buildRate(g, p, q, supplied) {
+  const kind = forceKind(q.type), ship = kind === 'starship' || kind === 'squadron';
+  const rate = supplied && ship ? supplyRate(g, supplied, q.owner, p.index) : 1;
+  const priority = q.owner === g.active && priorityAt(g, p);
+  return rate * (priority === 'shipbuilding' && ship || priority === 'defenses' && kind === 'ground structure' ? 1.25 : 1);
+}
+
+export function productionEstimates(g, p, owner, supplied = suppliedWorlds(g)) {
+  if (p.owner !== owner || !p.production?.space?.length) return [];
+  let eta = 0, blocked = false;
+  return p.production.space.flatMap((item, index) => {
+    if (item.owner !== owner || item.ai) return [];
+    eta += item.left / buildRate(g, p, item, supplied);
+    const stalled = blocked ? 'Waiting for stalled job' : item.payg && item.cost > (item.paid || 0) && !(playerOf(g, owner)?.credits > 0) ? 'Waiting for credits' : '';
+    blocked ||= !!stalled;
+    return [{ item, index, eta, stalled }];
+  });
+}
+
 const PLACED_ELSEWHERE = ['DUMMY_STAR_BASE', 'DUMMY_GROUND_BASE', 'DUMMY_ORBITAL_STRUCTURE', 'DUMMY_GROUND_STRUCTURE'];
 const ORBITAL_PRODUCT = ['FLEET', 'DUMMY_SPACE_FIGHTER_SQUADRON', 'DUMMY_ORBITAL_STRUCTURE', 'DUMMY_STARSHIP'];
 const baseLevels = new WeakMap();
 export function stepProduction(g, seconds, ai = null, conflictAt = null) {
-  const completed = [];
+  const completed = [], supplied = suppliedWorlds(g);
   for (const p of g.planets) {
     const starbaseOwner = p.station ? p.stationOwner || p.owner : null;
     const levels = { ground: groundLevel(p, p.owner), space: p.station && starbaseOwner === p.owner ? p.spaceLevel || 0 : 0 },
@@ -632,11 +698,11 @@ enemyInOrbit(g, p, q.owner)
     for (const list of Object.values(p.production)) {
       const q = list[0];
       if (!q) continue;
-      const next = Math.max(0, q.left - seconds);
+      const next = Math.max(0, q.left - seconds * buildRate(g, p, q, supplied));
       if (q.payg) {
         const amount = q.total > 0 ? ((q.left - next) / q.total) * q.cost : q.cost - (q.paid || 0);
-        if (amount > (playerOf(g, q.owner)?.credits ?? 0)) continue;
-        adjustCredits(g, q.owner, -amount);
+        if (amount > (playerOf(g, q.owner)?.credits ?? 0) || q.repeat && crossesFloor(g, q.owner, amount)) continue;
+        adjustCredits(g, q.owner, -amount, false, 'production', p.index);
         q.paid = (q.paid || 0) + amount;
       }
       if (q.ai) {
@@ -654,7 +720,7 @@ enemyInOrbit(g, p, q.owner)
       }
       const record = advance > 0 ? null : placeStartingForce(p, q.owner, q.type, g.fleets);
       if (!advance && !record && !PLACED_ELSEWHERE.some(b => hasBehavior(q.type, b)))
-        adjustCredits(g, q.owner, q.ai || q.payg ? q.paid || 0 : q.cost, true);
+        adjustCredits(g, q.owner, q.ai || q.payg ? q.paid || 0 : q.cost, true, 'production', p.index);
       const player = playerOf(g, q.owner),
         counts = player.builtCounts || (player.builtCounts = {});
       counts[q.type.name] = (counts[q.type.name] || 0) + 1;

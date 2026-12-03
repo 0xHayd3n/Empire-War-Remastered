@@ -1,8 +1,9 @@
-// Run against the mounted Universal window. A fresh Chrome context keeps the player's preferences untouched.
+// Run against the mounted Universal window. A fresh Brave context keeps the player's preferences untouched.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const {topic,stepTo}=require('./gameplay-test-fields.cjs');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
     const errors = [];
@@ -92,8 +93,8 @@ const { chromium } = require('playwright-core');
     assert.equal(await s.evaluate(() => JSON.parse(localStorage.getItem('swr-gfx')).shadowRange), 4.5);
     await tab('Gameplay').click();
     const lanes = name => s.getByRole('tablist', { name: `${name} categories` });
-    assert.deepEqual(await lanes('Gameplay').getByRole('tab').allTextContents(), ['General', 'HUD', 'Replays and Spectate']);
-    await s.getByLabel('Periodic campaign checkpoint').selectOption('1');
+    assert.deepEqual(await lanes('Gameplay').getByRole('tab').allTextContents(), ['General', 'HUD', 'UI Layout', 'Replays and Spectate']);
+    await topic(s,'starts');await stepTo(s,'Periodic campaign checkpoint',1);
     await s.getByLabel('Save before entering a tactical battle').uncheck();
     await s.getByText('Battle setup defaults', { exact: true }).click();
     const sk = s.getByRole('group', { name: 'Solo skirmish' }),
@@ -124,20 +125,20 @@ const { chromium } = require('playwright-core');
       modTerms = true;
       assert.equal(await s.evaluate(async () => (await import('/js/game/campaignpreferences.js')).campaignPreferences().payAsYouGo), true);
     }
-    await tab('General').press('ArrowRight');
-    await s.getByLabel('Planet income', { exact: true }).check();
+    await tab('General').press('ArrowRight');await topic(s,'map');
+    await s.getByLabel('Planet income', { exact: true }).check();await topic(s,'units');
     await s.getByLabel('Tactical advisor hints').uncheck();
     assert.equal(await s.evaluate(() => game.advisor?.enabled ?? localStorage.getItem('swr.hints') !== '0'), false);
-    await s.getByLabel('Unit and planet marker size').selectOption('1.5');
-    await s.getByLabel('Planet name and income text size').selectOption('1.25');
-    await s.getByLabel('Trade route line width').selectOption('1.5');
+    await topic(s,'radar');await stepTo(s,'Unit and planet marker size',1.5);
+    await topic(s,'map');await stepTo(s,'Planet name and income text size',1.25);
+    await stepTo(s,'Trade route line width',1.5);
     await s.getByLabel('Fleet movement lines').selectOption('mine');
     await s.getByLabel('Animate traffic on trade routes').uncheck();
-    await s.getByRole('checkbox', { name: 'Local radar', exact: true }).uncheck();
+    await topic(s,'shooter');await s.getByRole('checkbox', { name: 'Local radar', exact: true }).uncheck();
     await s.getByRole('combobox', { name: 'Crosshair' }).selectOption('dot');
-    await s.getByRole('checkbox', { name: 'Show capture progress bars' }).waitFor();
-    await tab('HUD').press('ArrowRight');
-    await s.getByLabel('Playback speed for new replays').selectOption('4');
+    await topic(s,'units');await s.getByRole('checkbox', { name: 'Show capture progress bars' }).waitFor();
+    await tab('HUD').press('ArrowRight');assert.equal(await tab('UI Layout').getAttribute('aria-selected'),'true');
+    await tab('UI Layout').press('ArrowRight');await stepTo(s,'Playback speed for new replays',4);
     await s.getByLabel('Show team power balance').uncheck();
     await s.getByLabel('Battle log filter').selectOption('production');
     await s.getByLabel('First battle report graph').selectOption('Income');
@@ -156,7 +157,7 @@ const { chromium } = require('playwright-core');
       ['none', '', 'production', 'Income']
     );
     await tab('Replays and Spectate').press('Home');
-    const bf = s.getByRole('checkbox', { name: 'Battlefront mode (land battles)' });
+    await topic(s,'battlefront');const bf = s.getByRole('checkbox', { name: 'Battlefront mode (land battles)' });
     assert(await slider('Soldiers per side').isHidden());
     await bf.check();
     await slider('Soldiers per side').fill('85');
@@ -374,7 +375,7 @@ const { chromium } = require('playwright-core');
     assert.equal(await s.getByRole('checkbox', { name: 'Ambient chatter' }).isChecked(), false);
     await tab('Gameplay').click();
     await tab('Replays and Spectate').click();
-    assert.equal(await s.getByLabel('Playback speed for new replays').inputValue(),'4');
+    assert.equal(await slider('Playback speed for new replays').getAttribute('aria-valuetext'),'4×');
     assert(await s.getByRole('checkbox', { name: /followed team’s fog of war/ }).isChecked());
     await tab('Accessibility').click();
     await tab('Colourblindness').click();
@@ -396,8 +397,8 @@ const { chromium } = require('playwright-core');
       assert.equal(await s.locator('.us-panel:not([hidden])').count(), 1);
       if (label === 'Gameplay') {
         await tab('HUD').click();
-        await s.getByLabel('Trade route line width').focus();
-        assert.equal(await s.getByLabel('Trade route line width').inputValue(), '1.5');
+        await topic(s,'map');await s.getByLabel('Trade route line width').focus();
+        assert.equal(await slider('Trade route line width').getAttribute('aria-valuetext'), '150%');
         if (process.env.SWR_ROUTES_NARROW_SHOT) await page.screenshot({path:process.env.SWR_ROUTES_NARROW_SHOT});
       }
       if (label === 'Controls') {
@@ -497,7 +498,7 @@ const { chromium } = require('playwright-core');
         await tab('Gameplay').click();
         await tab('HUD').click();
         assert.equal(await s.evaluate(()=>game.setup.campaignSettings.credits),8000);
-        const routes = () => s.evaluate(() => {
+        await topic(s,'map');const routes = () => s.evaluate(() => {
           game.updateRoutes(0, 0);
           return game.routes.map(r => [r.quad.group.width[r.quad.base], r.sa]);
         });
@@ -509,11 +510,11 @@ const { chromium } = require('playwright-core');
         assert.equal(await s.getByLabel('Fleet movement lines').inputValue(), 'visible');
         assert(await s.getByLabel('Animate traffic on trade routes').isChecked());
         const marker=()=>s.evaluate(()=>{game.radar.refresh();return game.radar.blips.find(b=>b.known && b.width>0).width;});
-        const larger=await marker();await s.getByLabel('Unit and planet marker size').selectOption('1');
+        const larger=await marker();await topic(s,'radar');await stepTo(s,'Unit and planet marker size',1);
         assert.equal(larger,(await marker())*1.5);
         await s.getByLabel('Show camera footprint').uncheck();
         assert(await s.evaluate(()=>{game.radar.drawFrame();return game.radar.outline.hidden && game.radar.canvas.hidden;}));
-        assert(await s.getByLabel('Planet income', { exact: true }).isChecked());
+        await topic(s,'map');assert(await s.getByLabel('Planet income', { exact: true }).isChecked());
         await s.getByLabel('Planet income', { exact: true }).uncheck();
         assert.deepEqual(
           await s.evaluate(() => [game.filters, game.galaxy.displayFilters, localStorage.getItem('swr-new-galaxy-overlays')]),

@@ -6,6 +6,7 @@ import { el, action } from './commandui.js';
 import { reading, readingChoices, setReading } from './readingpreferences.js';
 import { categories, group, check, slider, select, flag, remember } from './settingsfields.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
+import { combatCaptions, setCombatCaptions } from './combat-captions.js';
 import { battlefrontFields } from './settingsbattlefront.js';
 import { shooterPreferences, setShooterPreference } from './shooterpreferences.js';
 
@@ -149,6 +150,7 @@ export function accessibilityTab(panel, game, _signal, narration) {
   feedbackOptions(pages.General);
   battlefrontFields(pages.General, game, 'motion', 'Battlefront camera motion');
   check(group(pages.Subtitles, 'Movies'), 'Movie subtitles', movieSubtitles(), setMovieSubtitles);
+  check(group(pages.Subtitles, 'Battle'), 'Directional combat captions', combatCaptions(), setCombatCaptions);
   captionOptions(pages.Subtitles);
   const colours = group(pages.Colourblindness, 'Faction and team colours');
   check(colours, 'Simplified faction colors', !expansion() || flag('swr-simplified-faction-colors'), on => {

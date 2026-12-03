@@ -3,7 +3,7 @@ import { settingsControls } from './universalcontrols.js';
 import { sidebarTabs } from './universalsidebartabs.js';
 import { strategicPreview } from './universalpreview.js';
 
-export function atlasBoard(back, play, reset) {
+export function atlasBoard(back, play, reset, { survey = false } = {}) {
   const el = document.createElement('dialog');
   el.className = 'uc-atlas';
   el.dataset.universalScreen = 'campaign';
@@ -24,17 +24,64 @@ export function atlasBoard(back, play, reset) {
     controls = settingsControls(panel);
   const start = el.querySelector('.uc-start'),
     fields = new Map();
-  const canvas = el.querySelector('.uc-canvas');
-  mapHeading(canvas, 'Galactic Conquest', back, 'uc-heading');
+  const canvas = el.querySelector('.uc-canvas'),
+    roster = el.querySelector('.uc-roster'),
+    footer = el.querySelector('footer'),
+    resetButton = footer.querySelector('.uc-reset');
+  const exit = mapHeading(canvas, 'Galactic Conquest', goBack, 'uc-heading');
+  const heading = el.querySelector('#uc-heading');
+  let configure, dossier, surveyScroll = 0, step = 'setup';
+  function goBack() {
+    if (configure && step === 'setup' && !content.inert) {
+      setStep('survey');
+      content.scrollTop = surveyScroll;
+      configure.focus({ preventScroll: true });
+    } else back();
+  }
+  function setStep(next) {
+    step = next;
+    el.dataset.campaignStep = next;
+    const browsing = step === 'survey';
+    roster.hidden = !browsing;
+    setup.bar.hidden = browsing;
+    for (const pane of setup.panels) pane.inert = browsing;
+    configure.hidden = !browsing;
+    start.hidden = resetButton.hidden = browsing;
+    heading.textContent = browsing ? 'Campaign survey' : 'Campaign setup';
+    const label = browsing ? 'Back to main menu' : 'Back to survey';
+    exit.title = label;
+    exit.setAttribute('aria-label', label);
+  }
+  if (survey) {
+    dossier = document.createElement('div');
+    dossier.className = 'uc-survey-brief';
+    dossier.hidden = true;
+    dossier.innerHTML = '<strong></strong><p></p>';
+    footer.prepend(dossier);
+    configure = document.createElement('button');
+    configure.className = 'uc-configure';
+    configure.type = 'button';
+    configure.textContent = 'Configure campaign';
+    configure.disabled = true;
+    configure.onclick = () => {
+      if (configure.disabled || step !== 'survey') return;
+      surveyScroll = content.scrollTop;
+      setStep('setup');
+      content.scrollTop = 0;
+      exit.focus({ preventScroll: true });
+    };
+    footer.append(configure);
+    setStep('survey');
+  }
   document.body.append(el);
   el.showModal();
   const map = strategicPreview(canvas);
   el.oncancel = e => {
     e.preventDefault();
-    back();
+    goBack();
   };
-  el.querySelector('.uc-reset').onclick = reset;
-  start.onclick = play;
+  resetButton.onclick = () => { if (step === 'setup') reset(); };
+  start.onclick = () => { if (step === 'setup') play(); };
   return {
     el,
     map,
@@ -43,7 +90,13 @@ export function atlasBoard(back, play, reset) {
       (id === 'faction' ? factionCards : controls).radios(id, ...args);
     },
     panel: content,
-    roster: el.querySelector('.uc-roster'),
+    roster,
+    setSurveyBrief(title, facts) {
+      if (!dossier) return;
+      dossier.hidden = !title;
+      dossier.querySelector('strong').textContent = title;
+      dossier.querySelector('p').textContent = facts;
+    },
     status: el.querySelector('[role="status"]'),
     close(remember = false) {
       map.dispose(remember);
@@ -51,6 +104,7 @@ export function atlasBoard(back, play, reset) {
       el.remove();
     },
     allow(b) {
+      if (configure) configure.disabled = !b;
       start.disabled = !b;
       start.setAttribute('aria-disabled', String(!b));
     },

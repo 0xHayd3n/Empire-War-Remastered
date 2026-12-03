@@ -1,11 +1,11 @@
 // Compare only terrain pixels under a real, normally batched AT-ST in mounted Endor.
 // Reverse the world-space sun along X; the silhouette must cross the vehicle, not
 // stay attached to the camera or darken both sides. No simulation time between A/B.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 const gl = process.env.LOOK_BACKEND === 'webgl';
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 800, height: 500 } }),
       errors = [];

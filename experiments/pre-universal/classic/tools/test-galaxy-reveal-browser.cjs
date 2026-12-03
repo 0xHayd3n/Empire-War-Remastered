@@ -1,9 +1,9 @@
-// Optional mounted smoke: start the game server and run with Chrome + playwright-core.
+// Optional mounted smoke: start the game server and run with Brave + playwright-core.
 // Record the actual scene draw, not just the presence of planet model objects.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('../../../../tools/brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+  const browser = await launchBrave();
   try {
     const p = await browser.newPage();
     const errors = [];

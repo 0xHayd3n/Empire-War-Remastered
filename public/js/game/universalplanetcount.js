@@ -3,7 +3,7 @@ import { countLabel } from './universalmaplist.js';
 // One legend across both campaign browsers. A family may span multiple sizes.
 export function showPlanetCount(cell, [lo, hi], setup = false) {
   const text = countLabel([lo, hi], setup);
-  if (cell.title === text) return text;
+  if ((cell.title || cell.dataset.swrTip) === text) return text;
   cell.title = text;
   const tint = n => {
     const span = document.createElement('span');

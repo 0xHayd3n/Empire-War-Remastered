@@ -3,6 +3,7 @@
 import * as T from 'three';
 import { depositField } from './ground-deposition.js';
 import { buildScenicRing } from './scenic-ring.js';
+import { exteriorLiquid } from './liquid-sheet.js';
 import { digest } from '../texture-showcase/recipes.js';
 import { textureFromBytes, whiteTexture } from '../dds.js';
 import { groveMaterial, randomAt } from './endor-grove.js';
@@ -101,20 +102,23 @@ export async function prepareOutskirts(g, t, material, policy, crown, signal, de
     polar=policy.profile==='glacial-basin' && policy.treeClass===null,
     mesas=policy.profile==='eroded-badlands' && policy.treeClass===null,
     shelf=policy.profile==='sinkhole-shelf' && policy.treeClass===null,
-    meadow=policy.profile==='terraced-meadow' && policy.treeClass===null, bare=desert||polar||mesas||meadow||shelf;
-  if (policy.treatment !== (polar?'mountains':'foothills') || (!bare && policy.treeClass !== 'canopy') || t.water?.mode === 1)
+    meadow=policy.profile==='terraced-meadow' && policy.treeClass===null,
+    steppe=policy.profile==='river-steppe' && policy.treeClass===null, bare=desert||polar||mesas||meadow||shelf||steppe;
+  if (policy.treatment !== (polar?'mountains':'foothills') || (!bare && policy.treeClass !== 'canopy') ||
+      (t.water?.mode === 1) !== steppe || (steppe && !g.water?.userData.attachExterior))
     throw Error('Unsupported reviewed outskirts');
   const r = buildScenicRing(t, {
     relief: mesas?'benches':'foothills',
     seed: policy.seed,
     reach: 7400,
-    amplitude: shelf ? 185 : meadow ? 255 : polar ? 890 : mesas ? 590 : desert ? 645 : 480,
+    amplitude: steppe ? 325 : shelf ? 185 : meadow ? 255 : polar ? 890 : mesas ? 590 : desert ? 645 : 480,
     lift: polar ? 1.18 : desert ? 1.05 : 1.3,
     // Keep the open meadow skyline low. Descend behind the foothills, rather than
     // lifting their crests to hide the polygon edge from the maximum oblique camera.
-    backSlope: shelf ? 10 : meadow ? 7 : 2.8,
+    backSlope: steppe ? 8 : shelf ? 10 : meadow ? 7 : 2.8,
     ease: 480,
-    ...(polar||mesas||meadow||shelf?{maxGap:260,maxSpacing:185}:{}),
+    ...(steppe ? { shore: { level: t.water.level, reach: 240 } } : {}),
+    ...(polar||mesas||meadow||shelf||steppe?{maxGap:260,maxSpacing:185}:{}),
     maxTriangles: 29000
   });
   if (!r.ok) throw Error('Scenic terrain: ' + r.message);
@@ -125,7 +129,9 @@ export async function prepareOutskirts(g, t, material, policy, crown, signal, de
     own = o => (owned.push(o), o);
   group.name = 'Reviewed outskirts';
   group.visible = false;
+  let shallows;
   function dispose() {
+    shallows?.detach();
     group.removeFromParent();
     for (const o of owned) o.dispose();
     owned.length = 0;
@@ -147,7 +153,13 @@ export async function prepareOutskirts(g, t, material, policy, crown, signal, de
           }
         })
       );
-    mat.uniforms.groundMixB.value.w = meadow ? 6 : (mesas||shelf) ? 5 : polar ? 4 : desert ? 3 : 2;
+    const interior=material.uniforms.groundMixB.value.w;
+    mat.uniforms.groundMixB.value.w = steppe ? (interior>=64?interior+64:7) : meadow ? 6 : (mesas||shelf) ? 5 : polar ? 4 : desert ? 3 : 2;
+    if (steppe) {
+      const sheet = exteriorLiquid(r, t.water.level, 320);
+      if (!sheet) throw Error('Missing wet rim continuation');
+      shallows = g.water.userData.attachExterior(own(sheet));
+    }
     const shade = new Float32Array(r.vertexCount),
       layers = new Float32Array(4 * r.vertexCount),
       corners = new Float32Array(2 * r.vertexCount);
@@ -230,7 +242,9 @@ export async function prepareOutskirts(g, t, material, policy, crown, signal, de
     return {
       group,
       dispose,
-      receipt: { treatment: policy.treatment, triangles: r.triangleCount, crowns, stands: standCount, reach: r.reach, rim: r.rimCount }
+      setVisible(on) { group.visible = on; if (shallows) shallows.group.visible = on; },
+      receipt: { treatment: policy.treatment, triangles: r.triangleCount, crowns, stands: standCount, reach: r.reach, rim: r.rimCount,
+        ...(shallows ? { wetRim: true } : {}) }
     };
   } catch (e) {
     dispose();

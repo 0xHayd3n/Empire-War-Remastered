@@ -1,6 +1,6 @@
 // Can sky really show through an interior land cell? Change ONLY the backdrop behind
 // the main terrain draw. A colour change in the frozen image means uncovered samples.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -11,7 +11,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   out = path.join(os.tmpdir(), 'land-sky-cracks', (gl ? 'gl' : 'gpu') + (aa ? '' : '-no-aa'));
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 1 }),
       errors = [];

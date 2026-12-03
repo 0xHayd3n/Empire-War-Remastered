@@ -13,13 +13,24 @@ Open your Nightly checkout in T3/Pi and say **“Update and launch Nightly”**,
 
 The launcher fast-forwards a clean checkout and starts Universal. With local edits or diverged commits, it launches your local version without merging. It leaves other servers running and may use a different port; browser saves and settings stay on their original port. It never pushes or releases anything. You still need your local Gold Pack installation.
 
+## What ships by default
+
+Finished features and fixes ship enabled on the normal player route. Keep explicit saved choices, supported fallbacks, and replay or multiplayer rules intact. Leave previews opt-in until their feature or map passes its release checks; call out anything still waiting for sign-off.
+
+Before handing back, start from the mounted Universal title (normally `http://127.0.0.1:8590/`) in a fresh browser profile. Check the first visible state before changing Settings or adding a URL flag. Confirm the host is serving the checkout or production build you intend to test. For shared tactical changes, repeat in Land and Space on both stock and a representative Workshop mount. Then check that switching back to the original still works. A direct `play.html` URL, the classic checkout, or a manually enabled preview is not evidence of the default.
+
 ## Incoming Browser Edition changes
 
-[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours, or on **Run workflow → nightly**. The run summary records the upstream commit and the number of incoming commits even when the merge is blocked. Upstream is tracked directly rather than mirrored to a writable fork branch, which would need additional permissions for upstream workflow changes.
+[Sync Browser Edition into Nightly](https://github.com/0xHayd3n/Empire-War-Remastered/actions/workflows/sync-browser-edition.yml) fetches `Glenn332/Empire-At-War-Browser-Edition:main` every six hours. For an on-demand check, use **Run workflow → nightly** and leave **Report and test without publishing to Nightly** enabled. The run summary records both commit IDs and the incoming commit count even when a merge is blocked.
 
-The workflow tries an ordinary Git merge, runs `npm ci` and `npm run check:nightly` on the combined tree without retail data, and fast-forwards `nightly` to a two-parent merge commit only if both tips and the tested tree still match. This retains both projects’ histories. The workflow does not rebase, force-push, change `main` or upstream, deploy a server, or download game data.
+- **Automatic:** a clean merge may add or edit only these non-executable repository documents: `README.md`, `progression.md`, `progression.svg`. A merge with no tree changes can record history. The workflow runs `npm ci` and `npm run check:nightly` on the exact combined tree without retail data. The publish job rechecks both tips, the allowlist and the tested tree. It publishes a two-parent merge only if it is a fast-forward and remote `nightly` still equals the tested base when Git updates the ref.
+- **Review:** any conflict, deletion, mode change or other changed path (including new paths) blocks the entire automatic merge before the build. A failed check also blocks publication. The Actions summary includes affected paths and Git's conflict explanations when available. The workflow never chooses a side, rewrites Nightly history, changes stable `main` or upstream, or publishes an installer.
 
-On a conflict, failed check, or sensitive workflow/publisher/hosting change, the job leaves Nightly untouched and reports the reason in Actions. It does **not** resolve conflicts by always preferring one project. To reconcile locally, fetch upstream, branch from current `origin/nightly`, merge `upstream/main`, resolve the affected systems, run the same checks and mounted gameplay checks, then submit a PR to `nightly`. For someone who just cloned the fork:
+The final read of Browser Edition `main` in the publish job is the upstream freshness cutoff. Git cannot check refs in two separate repositories in one atomic update, so upstream changes after that read are picked up by a later run.
+
+For review work, branch from current `origin/nightly` and port one playable slice per PR using the upstream commit pinned in the report. Use the [Browser → Universal parity guide](browser-universal-parity.md): verify renderer changes on the default mounted Universal renderer (and affected Workshop data if applicable), physics changes with the default simulation and the actual player action, and multiplayer changes with two Universal clients. Add a replay or lockstep check when the port changes shared state. Keep unrelated ports out of the PR; when reconciling full history later, validate the combined tree rather than accepting either side wholesale.
+
+For someone who just cloned the fork:
 
 ```sh
 git remote add upstream https://github.com/Glenn332/Empire-At-War-Browser-Edition.git

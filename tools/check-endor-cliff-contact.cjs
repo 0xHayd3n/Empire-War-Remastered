@@ -1,6 +1,6 @@
 // Mounted Endor Ultra, three reproduced rocky banks. LOOK_BACKEND=webgl for the fallback.
 // Compare the exact same depth attachment and camera; all captures stay in OS temp.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
 const { PNG } = require(path.join(path.dirname(require.resolve('playwright-core')), 'lib/utilsBundle.js'));
 const gl = process.env.LOOK_BACKEND === 'webgl', out = path.join(os.tmpdir(), 'endor-cliff-contact', gl ? 'gl' : 'gpu');
@@ -17,7 +17,7 @@ function darkerPixels(on, off) {
 
 (async () => {
   fs.mkdirSync(out, {recursive:true});
-  const browser = await chromium.launch({channel:'chrome', args:['--enable-unsafe-swiftshader']});
+  const browser = await launchBrave({args:['--enable-unsafe-swiftshader']});
   try {
     const p = await browser.newPage({viewport:{width:1080,height:640}, deviceScaleFactor:1}), errors = [];
     p.on('pageerror', e => errors.push(e.message));

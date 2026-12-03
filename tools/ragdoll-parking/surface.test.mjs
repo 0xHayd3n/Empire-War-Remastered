@@ -9,7 +9,7 @@ import { FLOOR, INTERIOR, ridge } from './fixture.mjs';
 
 const span = () => ({ matrix: new Matrix4() });
 
-function geometry(rows, { index = 'fan' } = {}) {
+function geometry(rows, { index = 'fan', drawRange = null } = {}) {
   const n = rows.length;
   const position = new Float32Array(n * 3),
     skinIndex = new Uint16Array(n * 4),
@@ -25,7 +25,10 @@ function geometry(rows, { index = 'fan' } = {}) {
   const ix = [];
   if (index === 'fan') for (let k = 1; k + 1 < n; k++) ix.push(0, k, k + 1);
   else if (Array.isArray(index)) ix.push(...index);
-  g.setIndex(ix);
+  // index === null leaves the geometry non-indexed, as a rigid kit or an
+  // unindexed Workshop skin can be.
+  if (index !== null) g.setIndex(ix);
+  if (drawRange) g.setDrawRange(drawRange[0], drawRange[1]);
   return g;
 }
 
@@ -117,6 +120,84 @@ test('rigid kit is measured, and the correction stays bounded', () => {
   const split = [0, 0];
   exactClearance([kit, owned], () => 0, limb, 5, split);
   assert.ok(Math.abs(split[0] - need) < 1e-6 && Math.abs(split[1] - need) < 1e-6);
+});
+
+// Three draws only geometry.drawRange. A merged or LOD-split buffer can keep
+// leftover triangles outside it; those vertices are not on screen, so they must
+// not lift a frozen body that never gets another frame to correct itself.
+const TWO_DEPTHS = [
+  [0, 0, -8],
+  [0.2, 0, -8],
+  [0, 0.2, -8],
+  [0, 0, 0.5],
+  [0.2, 0, 0.5],
+  [0, 0.2, 0.5]
+];
+
+function rigid(rows, opts) {
+  return { mesh: { geometry: geometry(rows, opts), visible: true }, s: span(), bind: new Matrix4() };
+}
+
+function liftFor(c) {
+  const lift = [0, 0];
+  exactClearance([c], () => 0, null, 10, lift);
+  return lift;
+}
+
+test('parked fit measures only the drawn span, indexed or not', () => {
+  // Control: with the whole buffer drawn the leftover triangle is the deepest
+  // point, so it raises the body by 8.07. That is the behaviour under test.
+  assert.deepEqual(liftFor(rigid(TWO_DEPTHS, { index: [0, 1, 2, 3, 4, 5] })), [8.07, 0]);
+  // Draw only the shallow triangle, in the same buffer: nothing needs lifting.
+  for (const opts of [
+    { index: [0, 1, 2, 3, 4, 5], drawRange: [3, 3] },
+    { index: null, drawRange: [3, 3] },
+    { index: [0, 1, 2, 3, 4, 5], drawRange: [3, Infinity] }
+  ]) {
+    const g = geometry(TWO_DEPTHS, opts);
+    const c = { mesh: { geometry: g, visible: true }, s: span(), bind: new Matrix4() };
+    assert.deepEqual(liftFor(c), [0, 0], `drawRange ${g.drawRange.start}+${g.drawRange.count} lifted the body`);
+  }
+});
+
+test('drawn span is clamped to available data and an empty span draws nothing', () => {
+  // Past the end, empty, and wholly outside the buffer: nothing is drawn.
+  for (const drawRange of [
+    [100, 50],
+    [0, 0],
+    [3, 0]
+  ]) {
+    assert.deepEqual(liftFor(rigid(TWO_DEPTHS, { index: [0, 1, 2, 3, 4, 5], drawRange })), [0, 0], `${drawRange}`);
+  }
+  // A count running past the stored indices is clamped, not an error.
+  assert.deepEqual(liftFor(rigid(TWO_DEPTHS, { index: [0, 1, 2, 3, 4, 5], drawRange: [0, 99] })), [8.07, 0]);
+  // Non-indexed: start offsets vertices, not triangles.
+  assert.deepEqual(liftFor(rigid(TWO_DEPTHS, { index: null, drawRange: [0, 99] })), [8.07, 0]);
+  assert.deepEqual(liftFor(rigid(TWO_DEPTHS, { index: null, drawRange: [3, 99] })), [0, 0]);
+});
+
+test('the live support cache also ignores vertices outside the drawn span', () => {
+  const s = span();
+  // The fan draws (0,1,2) then (0,2,3); only the second triangle holds the deep
+  // vertex, and the draw range shows just the first.
+  const g = geometry(
+    [
+      [0, 0, 0.1],
+      [0.2, 0, 0.1],
+      [0, 0.2, 0.1],
+      [0, 0, -8]
+    ],
+    { index: [0, 1, 2, 0, 2, 3], drawRange: [0, 3] }
+  );
+  const c = { mesh: { geometry: g, visible: true }, weights: [{ s, bind: new Matrix4() }] };
+  const live = [0, 0];
+  supportClearance(c, () => 0, null, live);
+  assert.deepEqual(live, [0, 0], `live lift ${live} counted an undrawn vertex`);
+  assert.ok(!c.support.some(([, j]) => j === 3), 'an undrawn vertex must not become a support sample');
+  // And the same range keeps the parked fit tight.
+  const parked = [0, 0];
+  exactClearance([c], () => 0, null, 10, parked);
+  assert.deepEqual(parked, [0, 0]);
 });
 
 test('bad heights, hidden meshes and unreferenced vertices cannot move the corpse', () => {

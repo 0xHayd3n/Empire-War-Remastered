@@ -188,6 +188,15 @@ export class TacticalSuperweapons {
         if (before / max / 30 - 2 > threshold && r.previousDistance / max / 30 - 2 <= threshold) this.voice(u, threshold);
     return distance <= u.type.num('TSW_Attack_Distance_From_Target', 0);
   }
+  finishShot(r) {
+    r.state = 0;
+    r.target = null;
+    r.targetType = null;
+    r.transform = null;
+    if (this.disableDepth > 0) this.disableDepth--;
+    this.resetHUD();
+    this.music('');
+  }
   update() {
     if (!this.units.length) return;
     this.frame++;
@@ -195,12 +204,20 @@ export class TacticalSuperweapons {
     this.events = [];
     for (const e of events) if (!e.unit.dead && e.unit.player === e.player) e.command === 1 ? this.approach(e.unit) : this.fire(e.unit);
     for (const u of this.units) {
-      if (u.dead) continue;
       const r = this.record(u);
+      // fire() acquired one victory lock. Every exit from states 5–13 must
+      // release it, even if the attacker or its pre-impact target was killed.
+      if (u.dead) {
+        if (r.state >= 5) this.finishShot(r);
+        continue;
+      }
       if (!r.initialized) this.initialize(r);
       if (r.target?.dead && r.state < 9) {
-        r.target = null;
-        r.state = 0;
+        if (r.state >= 5) this.finishShot(r);
+        else {
+          r.target = null;
+          r.state = 0;
+        }
       }
       switch (r.state) {
         case 1: {
@@ -254,7 +271,7 @@ export class TacticalSuperweapons {
         case 9: {
           const t = r.target;
           if (!t) {
-            r.state = 0;
+            this.finishShot(r);
             break;
           }
           r.state = 10;
@@ -291,12 +308,7 @@ export class TacticalSuperweapons {
           }
           break;
         case 13:
-          r.state = 0;
-          r.target = null;
-          r.targetType = null;
-          this.resetHUD();
-          this.music('');
-          if (this.disableDepth > 0) this.disableDepth--;
+          this.finishShot(r);
           break;
       }
     }

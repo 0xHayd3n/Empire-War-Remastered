@@ -1,6 +1,6 @@
 // Same mounted camera route, with the full terrain draw as a reference. Measures
 // completed fixed-simulation render batches, not a predicted FPS from triangle counts.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -10,7 +10,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   out = path.join(os.tmpdir(), 'ultra-terrain-cost', gl ? 'gl' : 'gpu');
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }),
       errors = [];

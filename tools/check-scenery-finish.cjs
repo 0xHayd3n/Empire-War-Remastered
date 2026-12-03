@@ -1,10 +1,10 @@
 // An actual mounted rock cluster, lit in the live land colour pass. Isolate its pixels so
 // camera motion on the terrain cannot be mistaken for a highlight on the rock.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict');
 (async () => {
   const gl = process.env.LOOK_BACKEND === 'webgl',
-    b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+    b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1024, height: 640 } }),
       errors = [];

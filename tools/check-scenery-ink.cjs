@@ -1,7 +1,7 @@
 // Mounted Tatooine: broad, nearly mist-coloured rock faces must not acquire ink
 // outlines just because the contact pass sees a change of depth. A/B/A on exactly
 // the same camera and sim time. Keep native sharpening and the two sun maps on.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { PNG } = require('pngjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -24,7 +24,7 @@ function measure(a, b, area) {
 }
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1344, height: 680 }, deviceScaleFactor: 1 }),
       errors = [];

@@ -2,6 +2,9 @@ import { db } from '../gamedata.js';
 import { bombingRun, garrison, ungarrison, orbitalBombard, canExit } from './landbase.js';
 import { PICKS_UNIT, SILENT } from './landabilities.js';
 import { Beacons, beaconType } from './beacons.js';
+import { fieldRepair } from './tactical-support.js';
+import { landDoctrine } from './land-doctrine.js';
+import { startPickup, cancelPickup } from './transport-pickup.js';
 
 export function executeLand(game, side, cmd) {
   const w = game.world;
@@ -9,7 +12,15 @@ export function executeLand(game, side, cmd) {
   const own = () => (Array.isArray(cmd.u) ? cmd.u : []).map(squad).filter(q => q && q.side === side);
   const movers = () => own().filter(q => q.isMobile && !q.native);
   const num = v => (Number.isFinite(+v) ? +v : 0);
+  if (w.pickup && ['move', 'stop', 'garrison', 'ability', 'formmove'].includes(cmd.c)) {
+    const ids = Array.isArray(cmd.u) ? cmd.u : Array.isArray(cmd.p) ? cmd.p.map(p => p?.[0]) : [];
+    if (w.pickup.q.side === side && (ids.includes(w.pickup.q.id) || ids.includes(w.pickup.s.id))) cancelPickup(game);
+  }
   switch (cmd.c) {
+    case 'doctrine': return landDoctrine(w, side, own(), cmd);
+    case 'pickup': return startPickup(game, own(), cmd) ? {} : { why: 'Select one infantry company and a compatible transport, then pick a reachable pickup point.' };
+    case 'cancel-pickup': if (w.pickup?.q.side === side) cancelPickup(game); return {};
+    case 'field-repair': return fieldRepair(w, side, own());
     case 'beacon': {
       const b = (w.beacons ||= new Beacons()).place(
         side,
@@ -44,7 +55,10 @@ export function executeLand(game, side, cmd) {
         q.pending = null;
         q.busy = false;
         q.march = q.post = q.leash = null;
-        if (mode !== 'waypoint') q.legs = null;
+        if (mode !== 'waypoint') {
+          q.legs = null;
+          q.arrivalFacing = null;
+        }
         if (!attack && g && mode === 'attack' && q.members.some(u => u.needsDeploy && u.weapon)) {
           w.bombard(q, g.x, g.y);
           continue;
@@ -77,7 +91,8 @@ export function executeLand(game, side, cmd) {
         q.march = q.post = q.leash = null;
         q.legs = null;
         q.foe = null;
-        w.order(q, num(x), num(y), num(cmd.h));
+        const face = num(cmd.h);
+        q.arrivalFacing = w.order(q, num(x), num(y), face) ? face : null;
         if (mode === 'attackmove') q.march = { x: num(x), y: num(y) };
         went.push(q);
       }
@@ -85,7 +100,10 @@ export function executeLand(game, side, cmd) {
       return {};
     }
     case 'stop':
-      for (const q of movers()) w.stop(q);
+      for (const q of movers()) {
+        q.arrivalFacing = null;
+        w.stop(q);
+      }
       return {};
     case 'garrison': {
       const host = squad(cmd.t)?.members[0];

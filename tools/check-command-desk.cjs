@@ -1,10 +1,10 @@
-// Local Chrome, disposable browser storage. A temporary registry keeps the playset smoke check out of the player's library.
+// Local Brave, disposable browser storage. A temporary registry keeps the playset smoke check out of the player's library.
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
   os = require('node:os'),
   { spawn } = require('node:child_process'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const port = +(process.env.SWR_TEST_WINDOW_PORT || 8840),
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eaw-playset-')),
@@ -21,7 +21,7 @@ const assert = require('node:assert/strict'),
       });
       server.once('exit', c => no(Error('server exit ' + c)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(65000);
     const errors = [];

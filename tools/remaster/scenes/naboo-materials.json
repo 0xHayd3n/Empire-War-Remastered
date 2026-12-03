@@ -1,0 +1,20 @@
+{
+  "job":"490435e4137147e142c9c3df434cbcee7946d04f977fcba6e668d96b6ac17b83",
+  "map":"_MP_LAND_NABOO.TED",
+  "stamp":"7e226d177425af9290af3474073692be3c55bf04941780042f7d120faec36abe",
+  "mode":"placement",
+  "legend":{
+    "meadow-turf":{"neighbors":"Open cover and sheltered soil.","forbid":"Do not cross authored floors or water beds.","near":"Soft, fine ground grains.","mid":"Connect the grass around real building aprons.","broad":"Maintain the green banks."},
+    "open-cover":{"neighbors":"Meadow turf, root mat and track wear.","forbid":"Avoid steep exposed faces.","near":"Fine dry organic grains.","mid":"Distinct open meadow shoulders.","broad":"Quiet grassland between buildings."},
+    "worn-track":{"neighbors":"Grass and alluvial gravel.","forbid":"Do not simulate masonry at unbuilt edges.","near":"Compacted soil and minute grains.","mid":"A worn shoulder, not a road stripe.","broad":"Keep terrain visually continuous."},
+    "bed-gravel":{"neighbors":"River margins and natural rock.","forbid":"Do not route it over courts.","near":"Fine water-worn particles.","mid":"Follow the low incisions.","broad":"Subordinate to the meadows."},
+    "rock":{"neighbors":"Steep banks and nearby gravel.","forbid":"Avoid paving-like flats away from exposed geology.","near":"Score grain on sloped ground.","mid":"Bank material follows terrain.","broad":"Keep exposed faces subordinate."},
+    "root-mat":{"neighbors":"Roots and damp meadow.","forbid":"Away from road and active pads.","near":"Dark flecks and fine litter.","mid":"Patches follow local shelter.","broad":"Subtle texture accents."},
+    "court-sett":{"neighbors":"Reviewed building aprons touching turf.","forbid":"No regular stone in wilderness or on steep banks.","near":"Compare aligned joints against building scale; no deployed boots on this apron in the sample.","mid":"Stop the aligned joint field at the built edge.","broad":"Theed building footprints, not a city-sized carpet."},
+    "concrete":{"neighbors":"Live construction and its natural fallback.","forbid":"No remote wilderness footprint.","near":"Measure as manufactured rather than natural grain.","mid":"Pad has an intentional edge.","broad":"Retain small marked footprints."}
+  },
+  "regions":[
+    {"view":"stone","role":"built-edge","cause":"A building-anchored Theed apron uses aligned stone. The final border can weather into turf while the joints stay crisp and coherently aligned.","scale":"Inspect joint size against the adjacent building, then trace the aligned joints to where the turf takes over."},
+    {"view":"wild-rock","role":"open-control","cause":"Wilderness rock and meadow remain natural, even where stock paint was brick-colored.","scale":"Use the same loaded donors on sloping ground as a negative built-use control."}
+  ]
+}

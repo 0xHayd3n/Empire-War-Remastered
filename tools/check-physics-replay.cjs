@@ -1,14 +1,16 @@
 // Record a real mounted fleet, then use the game's replay launcher. No synthetic checksum.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1024, height: 720 } }),
       errors = [];
     p.setDefaultTimeout(150000);
     p.on('pageerror', e => errors.push(e.message));
-    await p.goto('http://127.0.0.1:8590/');
+    const base = process.env.BASE_URL;
+    if (!base && process.env.REPLAY_FIBER) await require('./use-checkout-universal.cjs').useCheckout(p, { fiber: true });
+    await p.goto(base || 'http://127.0.0.1:8590/');
     const f = p.frameLocator('#game');
     await f.locator('[data-id="TITLE_PLAY"]').waitFor();
     await require('./mounted-space-roster.cjs')(f, 6);
@@ -22,7 +24,8 @@ const assert = require('node:assert/strict');
         await new Promise(r => setTimeout(r, 250));
         if (window.game?.world?.time >= 10) replay = await captureReplay(game);
       } while (!replay?.checks?.length);
-      if (!game.renderer.spaceWrecks || game.mirror.ramRule !== 1 || replay.setup.ramRule !== 1 || replay.setup.battlePhysicsRule !== 1 || game.mirror.battlePhysicsRule !== 1 || replay.version !== 3) throw Error('Missing ramming rule in worker or saved replay');
+      const { BATTLE_PHYSICS_RULE } = await import('/js/game/battle-physics.js');
+      if (!game.renderer.spaceWrecks || game.mirror.ramRule !== 1 || replay.setup.ramRule !== 1 || replay.setup.battlePhysicsRule !== BATTLE_PHYSICS_RULE || game.mirror.battlePhysicsRule !== BATTLE_PHYSICS_RULE || replay.version !== 3) throw Error('Missing ramming rule in worker or saved replay');
       return replay;
     });
     await body.evaluate(async (_, rep) => {
@@ -33,14 +36,16 @@ const assert = require('node:assert/strict');
       timeout: 180000
     });
     const result = await frame.evaluate(async () => ({
+      fiber: game.renderer.renderer.isFiberRenderer === true && game.renderer.renderer.fiberFrames > 0,
       version: game.renderer.spaceWrecks?.R.version(), ramRule:game.mirror.ramRule, battlePhysicsRule:game.mirror.battlePhysicsRule,
       checks: (await game.mirror.replayLog()).checks,
       finished: game.paused,
       until: game.setup.replay.until
     }));
+    if (process.env.REPLAY_FIBER) assert(result.fiber, 'The replay must draw on the default Fiber renderer');
     assert.equal(result.version, '0.17.3');
     assert.equal(result.ramRule, 1);
-    assert.equal(result.battlePhysicsRule, 1);
+    assert.equal(result.battlePhysicsRule, replay.setup.battlePhysicsRule);
     assert(result.finished);
     assert.equal(result.until, replay.until);
     assert.deepEqual(result.checks, replay.checks);

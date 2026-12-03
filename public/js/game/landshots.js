@@ -68,11 +68,14 @@ export class Shots {
         const near = p.near || 0,
           scale = 1 - near * 0.91,
           focused = this.launches.focused.has(s),
-          len = L.long * scale * (focused ? 1.7 : 1),
-          width = L.wide * scale * (focused ? 1.8 : 1);
+          // The player's own bolts are drawn bolder in the shooter (BOLT_LOOK); a focused
+          // blaster adds the viewmodel's own length and width on top.
+          B = this.boost ? this.boost(s) : null,
+          len = L.long * scale * (focused ? 1.7 : 1) * (B ? B.long : 1),
+          width = L.wide * scale * (focused ? 1.8 : 1) * (B ? B.wide : 1);
         // The pill is centered. Its trailing cap, not its middle, leaves the tip.
         const front = (p.launch || 0) * (len * 0.5 + width);
-        L.batch.add(p.x + dx * front, p.y + dy * front, p.z + dz * front, dx, dy, dz, len, width, L.laser);
+        L.batch.add(p.x + dx * front, p.y + dy * front, p.z + dz * front, dx, dy, dz, len, width, B ? (L.lit ||= { ...L.laser, r: L.laser.r * B.bright, g: L.laser.g * B.bright, b: L.laser.b * B.bright }) : L.laser);
         continue;
       }
       seen.add(s);

@@ -1,5 +1,5 @@
 // Actual Instant Battle and normal strategy camera in the mounted Universal window. No archive exports.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
@@ -8,7 +8,7 @@ const world = process.env.LOOK_WORLD || 'Tatooine',
   id = process.env.LOOK_PROFILE || 'stock',
   gl = process.env.LOOK_BACKEND === 'webgl';
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       bad = [];

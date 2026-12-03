@@ -1,5 +1,5 @@
 // Run against a trusted local checkout and a game install (see docs/fleet-render.md).
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -208,7 +208,7 @@ async function measure({ frames, ticks, split }) {
         if (u) ok(u[1]);
       });
     });
-    browser = await chromium.launch({ channel: 'chrome', args: process.platform === 'win32' ? ['--use-angle=d3d11'] : [] });
+    browser = await launchBrave({ args: process.platform === 'win32' ? ['--use-angle=d3d11'] : [] });
     const viewport = { width: +size[1], height: +size[2] };
     const p = await browser.newPage({ viewport, deviceScaleFactor: 1 });
     const errors = [];

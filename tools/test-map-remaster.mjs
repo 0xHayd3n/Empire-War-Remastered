@@ -72,7 +72,9 @@ try {
   assert.equal(job.slots[0].reviews[0].decision, 'avoid');
   annotate(job, [note], [{ ...pin, colorHash: 'changed' }]);
   assert.equal(job.slots[0].reviews.length, 0);
-  const changed = { id: 'other', slots: [{ ...job.slots[0], pair: mounts[1] }] };
+  const [changedDiffuse, changedBump] = mounts[1].split(':');
+  const changedIdentity = { ...identity, slots: [[0, 'A', changedDiffuse, 'B', changedBump]] };
+  const changed = { id: fingerprint(changedIdentity), identity: changedIdentity, slots: [{ ...job.slots[0], pair: mounts[1] }] };
   annotate(changed, [note], [pin]);
   assert.equal(changed.slots[0].reviews.length, 0);
   const q = makeQueue([job, { ...job, id: 'second', slots: [...job.slots, ...job.slots] }, changed]);

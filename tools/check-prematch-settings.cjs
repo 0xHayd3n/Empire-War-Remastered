@@ -1,9 +1,9 @@
 // Check the settings in the live map, not just the title controls or localStorage.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 (async () => {
   const profile = process.env.TEST_PROFILE || '1125571106'; // Thrawn's Revenge or stock
-  const b = await chromium.launch({channel:'chrome'});
+  const b = await launchBrave();
   try {
     const p = await b.newPage({viewport:{width:1280,height:720}});
     p.setDefaultTimeout(85000);

@@ -1,6 +1,6 @@
 // Mounted frozen tactical views: no changes at the border, off restores the image,
 // and foreground foliage away from the old central cutaway becomes see-through.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   path = require('node:path'),
   os = require('node:os'),
   fs = require('node:fs'),
@@ -10,7 +10,7 @@ const { PNG } = require(path.join(path.dirname(require.resolve('playwright-core'
   const gl = process.env.LOOK_BACKEND === 'webgl',
     out = path.join(os.tmpdir(), 'canopy-view', gl ? 'gl' : 'gpu');
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 }),
       errors = [];

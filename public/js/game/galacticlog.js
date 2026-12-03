@@ -15,6 +15,16 @@ import {
   updateHistory
 } from './galacticlogdata.js';
 import { finderEnabled, finderRows } from './shipyardfinder.js';
+import { blueprintRows } from './fleetblueprints.js';
+import { patrolRows } from './fleet-patrol.js';
+import { afterRows } from './campaign-aftermath.js';
+import { ledgerRows } from './economy-ledger.js';
+import { dealRows, signDeal } from './neutral-deals.js';
+import { operationsAllowed, operationsRows } from './operations-board.js';
+import { mountGalaxyDesk } from './galaxy-desk.js';
+import { mountQuartermaster } from './quartermaster-desk.js';
+import { adjustCredits } from './galacticeconomy.js';
+import { logisticsRows } from './conquest-logistics.js';
 import { hireRows, hireEscort } from './mercenarycontract.js';
 import { assignCrew, recoveryRows, settlePrize } from './derelictrecovery.js';
 import { acceptConvoy, convoyRows } from './convoycontract.js';
@@ -67,6 +77,9 @@ export class GalacticLog {
     }
     this.flagshipPrompt = null;
     this.salvagePrompt = null;
+    this.dealPrompt = null;
+    this.operationsView = null;
+    this.rendezvousDraft = null;
     this.yardView = yardType ? { type: yardType, page: 0 } : null;
     this.encyclopedia?.hide();
     this.cleanup?.();
@@ -146,7 +159,7 @@ export class GalacticLog {
       throw error;
     }
   }
-  async picture(d, id, name, color = [255, 255, 255], frame = false) {
+  async picture(d, id, name, color = [255, 255, 255], frame = false, type = null) {
     const ctl = d.ctl(id);
     if (!ctl) return;
     const request = (ctl._pictureRequest = Symbol());
@@ -180,7 +193,7 @@ export class GalacticLog {
         })()
       );
     const url = await pictures.get(key);
-    if (this.dialog === d && ctl._pictureRequest === request) d.setImage(id, url);
+    if (this.dialog === d && ctl._pictureRequest === request) d.setImage(id, url, type);
   }
   fillLog(d) {
     const game = this.game,
@@ -224,12 +237,52 @@ export class GalacticLog {
             locate
           )
         : [];
+    const blueprint = () => {
+      if (!finderEnabled(game)) return [];
+      const scope = document.querySelector('meta[name="swr-still-scope"]')?.content || '';
+      return blueprintRows(g, this.blueprintView, `${scope}:${g.campaign.name}:${g.active}`, view => {
+        if (!this.opened || this.dialog !== d || this.page !== 0) return;
+        this.blueprintView = view;
+        this.fillLog(d);
+      }, locate, game.selected);
+    };
+    const ledger = () => ledgerRows(g, this.ledgerOpen, open => {
+      if (!this.opened || this.dialog !== d || this.page !== 0) return;
+      this.ledgerOpen = open;
+      this.fillLog(d);
+    }, locate);
+    const operations = () => operationsRows(game, this.operationsView, locate, tab => {
+      if (!this.opened || this.dialog !== d || this.page !== 0) return;
+      this.operationsView = tab;
+      this.fillLog(d);
+    }, () => this.opened && this.dialog === d && this.page === 0 && !game.busy && !game.over);
     d.coloredTextList('IDC_DROID_LIST', () =>
-      this.yardView
+      this.operationsView ? operations() : this.yardView
         ? yards()
-        : [
+        : this.blueprintView ? blueprint() : this.ledgerOpen ? ledger() : [
             ...logRows(g),
             ...objectiveRows(g, locate),
+            ...dealRows(g, () => this.opened && this.dialog === d && this.page === 0 && !game.over && !game.busy, p => {
+              this.dealPrompt = p;
+              this.fillLog(d);
+            }, locate),
+            ...(this.dealPrompt ? [
+              { text: 'Pay 300 credits · earn 150 per cycle for three cycles with clear orbit and your fleet present.' },
+              { text: 'Sign neutral trade contract', activate: () => {
+                if (!this.opened || this.dialog !== d || this.page !== 0 || game.over || game.busy || !this.dealPrompt) return;
+                const p = this.dealPrompt;
+                this.dealPrompt = null;
+                if (signDeal(g, p, adjustCredits)) game.ui?.refresh();
+                else game.say?.('Contract unavailable: check credits and orbit.');
+                this.fillLog(d);
+              } },
+              { text: 'Cancel contract', activate: () => {
+                this.dealPrompt = null;
+                if (this.dialog === d) this.fillLog(d);
+              } }
+            ] : []),
+            ...afterRows(g, () => this.opened && this.dialog === d && this.page === 0 && !game.over && !game.busy, () => this.fillLog(d)),
+            ...logisticsRows(g, () => this.fillLog(d), locate, () => this.opened && this.dialog === d && this.page === 0 && !game.over && !game.busy),
             ...(!game.net && g.convoy && game.me === g.active
               ? convoyRows(
                   g,
@@ -281,8 +334,24 @@ export class GalacticLog {
                 })
               : []),
             ...commandRows(),
-            ...yards()
-          ]
+            ...patrolRows(game, this.patrolFleet, f => {
+              if (!this.opened || this.dialog !== d || this.page !== 0) return;
+              this.patrolFleet = f;
+              this.fillLog(d);
+            }),
+            ...blueprint(),
+            ...ledger(),
+            ...yards(),
+            ...operations(),
+            ...(operationsAllowed(game) ? [{ text: 'Galaxy tools', activate: () => {
+              const live = () => this.opened && this.dialog === d && this.page === 0 && !game.busy && !game.over;
+              if (live()) mountGalaxyDesk(game, d.el, locate, live);
+            } }, { text:'Quartermaster', activate: () => {
+              const live = () => this.opened && this.dialog === d && this.page === 0 && !game.busy && !game.over;
+              if (live()) mountQuartermaster(game,d.el,locate,live);
+            } }] : [])
+          ],
+      { follow: !this.operationsView }
     );
   }
   async renderLog(d) {

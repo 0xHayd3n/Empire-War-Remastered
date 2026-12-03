@@ -340,6 +340,7 @@ export class LandInstances {
       plan.groups.push({
         material,
         geometry: mergedGeometry(material, merging, holder),
+        geos: merging.map(mesh => mesh.geometry),
         renderOrder: first.renderOrder,
         meshes: merging,
         probe: merging[0]
@@ -348,11 +349,28 @@ export class LandInstances {
     return plan;
   }
 
+  // Scenery swaps a member's geometry in place when its LOD band changes, but a plan
+  // is reused for up to 64 frames, so the baked merge can outlive the topology it was
+  // built from. Re-bake on an identity mismatch; the geometry key keeps a reverted
+  // swap on its original merge instead of baking a duplicate.
+  rebake(group, holder) {
+    const meshes = group.meshes,
+      geos = group.geos;
+    for (let i = 0; i < meshes.length; i++)
+      if (geos[i] !== meshes[i].geometry) {
+        for (let k = 0; k < meshes.length; k++) geos[k] = meshes[k].geometry;
+        group.geometry = mergedGeometry(group.material, meshes, holder);
+        group.pool = undefined;
+        return;
+      }
+  }
+
   putLoose(holder) {
     const plan = this.planOf(holder);
     let rest = false;
     for (const mesh of plan.singles) if (this.put(mesh, holder, false, null)) rest = true;
     for (const group of plan.groups) {
+      this.rebake(group, holder);
       const merged = !group.probe.matrixAutoUpdate && group.meshes.every(mesh => shownUnder(mesh, holder)) && this.putMerged(group, holder);
       if (!merged) for (const mesh of group.meshes) if (this.put(mesh, holder, false, null)) rest = true;
     }

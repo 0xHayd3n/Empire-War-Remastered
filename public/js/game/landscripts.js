@@ -364,6 +364,8 @@ class LandView {
     return b.structure ? this.w.productionFor(b.members[0], p.id) : [];
   }
   cantBuild(b, t, p) {
+    // In the shooter soldiers take the posts: the side's AI does not build on them.
+    if (b.isSite && this.w.shooter) return 'Not available';
     if (b.isSite)
       return !this.w.siteOptions(b.site, p.id).includes(t)
         ? 'Not available'
@@ -373,6 +375,7 @@ class LandView {
     return this.w.cantBuy(b.members[0], t, p.id);
   }
   startBuild(b, t, p) {
+    if (b.isSite && this.w.shooter) return 'Not available';
     return b.isSite ? this.w.startSite(b.site, t, p.id) : this.w.buy(b.members[0], t, p.id);
   }
   ownedCount() {
@@ -494,7 +497,7 @@ export class LandScripts {
       },
       cmd: s.cmd(),
       perceive: (p, name, e) => s.perceive(p, name, e),
-      spawnNow: (t, p, at) => s.spawnNow(t, p, at),
+      spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
       grantUpgrade: (t, p) => game.world.grant(p.id, t),
       targetThing: t => (t.unit && t.unit.squad ? t.unit.squad : t.site ? s.view.site(t.site) : t.point ? s.view.point(t.point) : null)
     }, prepared).catch(e => {
@@ -672,6 +675,13 @@ export class LandScripts {
               u.scriptZ = z;
             }
           }
+          // A scripted jump is not travel: any existing tread trail resumes from the
+          // landed position instead of smearing marks back across the skipped ground.
+          if (u.markAt) {
+            u.markAt[0] = u.x;
+            u.markAt[1] = u.y;
+          }
+          if (u.tracks) u.tracks.gone = 0;
         }
         q.foe = null;
         q.march = null;
@@ -736,7 +746,8 @@ export class LandScripts {
     };
   }
 
-  spawnNow(type, player, at) {
+  // With all, every squad the spawn makes (a company can be several), as Spawn_Unit returns them; otherwise the first.
+  spawnNow(type, player, at, all = false) {
     const w = this.game.world;
     if ([...type.list('Behavior'), ...type.list('LandBehavior')].some(name => /^CAPTURE_POINT$/i.test(name))) {
       // a capture point made by a script (the field base pads EaW-X puts on every reinforcement point) is set up
@@ -749,11 +760,13 @@ export class LandScripts {
     const hostile = !!player && player === w.hostilePlayer;
     w.spawning = null;
     w.spawn(type.name, o.x, o.y, 0, hostile ? w.wild : player.id).catch(e => console.warn('script spawn', type.name, e));
-    const q = w.spawning?.[0],
+    const made = w.spawning || [],
+      q = made[0],
       by = this.host?.current?.e;
     if (q) q.scriptPosition = { x: o.x, y: o.y, z: at.z, preserveFormation: true };
-    if (q && hostile) q.native = true;
-    if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by);
+    if (hostile) for (const s of made) s.native = true;
+    if (q && by && w.onScriptSpawn) w.onScriptSpawn(q, by, made);
+    if (all) return made.slice();
     return q || null;
   }
 

@@ -3,11 +3,15 @@ import { db } from '../gamedata.js';
 import { rescueDeath } from './universalrescue.js';
 import { applyTransportLosses, autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
+import { chronicleOwnership } from './campaign-operations.js';
+import { activeCeasefire } from './galaxy-desk.js';
+import { noteYardCapture } from './quartermaster-rules.js';
 import { enteredOrbit } from './galaxy.js';
 import { retreatFleet } from './fleets.js';
 import { enemy, hidden, conflictAt } from './galacticrelation.js';
 import { groundLevel } from './galacticproduction.js';
 import { galacticBounty } from './galacticbounty.js';
+import { shipOwner } from './galacticowner.js';
 
 const key = x => String(x || '').toUpperCase();
 export const battleHostile = (owner, other) => enemy(owner, other);
@@ -50,7 +54,8 @@ export class GalacticBattles {
         defender: r.defender,
         mode: r.mode || 'space',
         ...(o.raid ? { raid: true } : {}),
-        ...(ids.length ? { ids } : {})
+        ...(ids.length ? { ids } : {}),
+        ...(o.opening && gid(o.opening) ? { opening: gid(o.opening) } : {})
       };
     }
     return out;
@@ -78,8 +83,9 @@ export class GalacticBattles {
       add = (type, record, extra = {}) => rows.push(autoCombatant(type, owner, { record, space, tech, ...extra }));
     if (space) {
       for (const fleet of g.fleets)
-        if (fleet.planet === p && !fleet.leg && key(fleet.owner) === key(owner))
-          for (const u of fleet.units) if (!u.dead) add(u.carries || u.type, u, { transport: !!carriedCompany(u) });
+        if (fleet.planet === p && !fleet.leg)
+          for (const u of fleet.units)
+            if (!u.dead && key(shipOwner(u, fleet)) === key(owner)) add(u.carries || u.type, u, { transport: !!carriedCompany(u) });
       if (planet.station && key(planet.stationOwner || planet.owner) === key(owner)) add(planet.station, null, { station: true });
     } else {
       if (records) {
@@ -177,8 +183,9 @@ export class GalacticBattles {
         }
     });
     for (const fleet of g.fleets)
-      if (fleet.planet === p && !fleet.leg && [attacker, defender].includes(fleet.owner)) {
+      if (fleet.planet === p && !fleet.leg) {
         fleet.units = fleet.units.filter(u => !u.dead);
+        if (!fleet.units.length || ![attacker, defender].includes(fleet.owner)) continue;
         fleet.path = [];
         fleet.dest = -1;
       }
@@ -252,6 +259,8 @@ export class GalacticBattles {
     const oldOwner = planet.owner;
     if (result.winner === 0) this.game.story?.captureBaseCleanup(planet, attacker);
     applyInvasionResult(g, { ...row, sides: [attacker, defender], participants: [...ids.values()], alive });
+    chronicleOwnership(this.game, planet, oldOwner);
+    noteYardCapture(g,planet,oldOwner);
     this.game.story?.planetCaptured(planet, oldOwner);
     if (escaping.length) {
       for (const u of escaping) {
@@ -274,7 +283,7 @@ export class GalacticBattles {
   }
   engage(p, attacker, defender, mode = 'space', options = {}) {
     const game = this.game;
-    if (game.busy || !game.pendingBattle) return false;
+    if (game.busy || !game.pendingBattle || activeCeasefire(game.galaxy, p, attacker, defender)) return false;
     if (options.invasionIds && !options.records) options = { ...options, records: this.landRecords(options.invasionIds) };
     if (mode === 'land' && options.records && !options.leads) options = this.landForces(p, attacker, options);
     return game.pendingBattle.begin({ p, attacker, defender, mode, options });
@@ -332,7 +341,8 @@ export class GalacticBattles {
     if (this.resume && !game.busy) {
       const r = this.resume;
       this.resume = null;
-      const options = { ...(r.ids ? { invasionIds: r.ids } : {}), ...(r.raid ? { raid: true } : {}) };
+      const opening = !game.net && r.opening ? this.landRecords([r.opening])[0] : null;
+      const options = { ...(r.ids ? { invasionIds: r.ids } : {}), ...(r.raid ? { raid: true } : {}), ...(opening ? { opening } : {}) };
       if (r.mode === 'space' || options.invasionIds) {
         this.dirty.delete(r.p);
         if (this.engage(r.p, r.attacker, r.defender, r.mode, options)) {

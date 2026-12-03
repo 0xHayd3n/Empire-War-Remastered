@@ -1,6 +1,7 @@
 // Project a profile into small, data-only tactical rosters. Never copy a donor
 // manifest, script, campaign, UI, global constant or primary VFS into a game.
 import { db, skirmishFactions } from '../public/js/gamedata.js';
+import { portraitClass } from '../public/js/game/portraitclass.js';
 const military = /^(?:spaceunit|uniqueunit|groundinfantry|groundvehicle|squadron|groundcompany|herocompany)$/i;
 const utility =
   /(?:^|_)(?:dummy|template|death_clone|converted_to_enemy|placeholder|cinematic|cutscene|noncombat|test|storyprop|proxy)(?:_|$)/i;
@@ -166,6 +167,7 @@ export function tacticalRosters(v, campaigns, auxiliaries = []) {
         const props = rosterProps(t, d);
         to[t.name] = { tag: t.tag, label: label(t), props };
         if (kind === 'unit') {
+          to[t.name].portraitClass = portraitClass(t);
           props[d + '_model_name'] = model(t, d);
           if (d === 'land') {
             const clip = t.str('Land_Model_Anim_Override_Name').trim();
@@ -187,6 +189,7 @@ export function tacticalRosters(v, campaigns, auxiliaries = []) {
       }
       const roster = roots.map(({ t, members, campaign, garrison, auxiliary }) => ({
         name: t.name,
+        portraitClass: portraitClass(t),
         ...(campaign
           ? { deployedBy: f.name, campaign }
           : garrison

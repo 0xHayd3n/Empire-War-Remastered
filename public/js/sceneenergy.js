@@ -50,6 +50,18 @@ export function incidentWG(source) {
 export function displayEnergy(wg) {
   return orbitShader(wg ? 'wgsl' : 'glsl');
 }
+// A shared SDR display response, not a color tint. Scale by the RGB peak so hot
+// faction colors / emissives roll into the shoulder without channel-selective clipping.
+export function atmosphereDisplay(wg) {
+  const V = wg ? 'vec3f' : 'vec3', n = wg ? 'let' : 'float';
+  return `${wg ? 'fn atmosphericSDR(x:vec3f, amount:f32)->vec3f' : 'vec3 atmosphericSDR(vec3 x, float amount)'} {
+    ${n} peak=max(x.r,max(x.g,x.b));
+    ${n} over=max(0.0,peak-0.54);
+    ${n} shoulder=min(peak,0.54)+0.46*over/(0.46+over);
+    ${n} toe=0.78+0.22*smoothstep(0.0,0.21,peak);
+    return ${V}(x*mix(1.0,shoulder*toe/max(peak,0.00001),amount));
+  }`;
+}
 export function energyBloom(wg) {
   const V = wg ? 'vec3f' : 'vec3';
   return `${wg ? 'let' : 'float'} peak=max(signal.r,max(signal.g,signal.b));\nreturn ${V}(signal*max(0.0,peak-0.72)/max(peak,0.001));`;

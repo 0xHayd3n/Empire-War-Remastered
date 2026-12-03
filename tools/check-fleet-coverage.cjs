@@ -1,14 +1,14 @@
 // Mounted-only visual acceptance. Captures are private to TEMP, never shipped.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
-const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER==='detail',
+const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER==='detail', steady=process.env.LOOK_FILTER==='steady',
   startFleet = require('./mounted-space-roster.cjs');
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
-  const out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), detail?'universal-fleet-detail':'universal-fleet-edges'), gl ? 'webgl' : 'webgpu');
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
+  const out = path.join(process.env.LOOK_SHOTS || path.join(os.tmpdir(), steady?'universal-steady-battle':detail?'universal-fleet-detail':'universal-fleet-edges'), gl ? 'webgl' : 'webgpu');
   fs.mkdirSync(out, { recursive: true });
   try {
     const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
@@ -29,11 +29,11 @@ const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER=
       }
     });
     if (gl) await p.addInitScript(() => sessionStorage.setItem('swr-webgpu-dropped', '1'));
-    await p.goto('http://127.0.0.1:8590/');
+    await p.goto(process.env.BASE_URL || 'http://127.0.0.1:8590/');
     const f = p.frameLocator('#game'),
       body = f.locator('body'),
       s = f.getByRole('dialog', { name: 'Settings', exact: true }),
-      box = s.getByRole('checkbox', { name: detail?'Steady surface detail':'Steady fleet edges', exact:true });
+      box = s.getByRole('checkbox', { name: steady?'Steady battle image':detail?'Steady surface detail':'Steady fleet edges', exact:true });
     async function settings() {
       await f.getByRole('button', { name: 'System menu' }).click();
       await f.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -53,8 +53,8 @@ const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER=
     assert(await box.isChecked());
     await s.getByRole('button', { name: 'Back', exact: true }).click();
     await startFleet(f);
-    const { report, images } = await body.evaluate(async (_, {gl,detail}) => {
-      const pref=detail?'steadyDetail':'fleetCoverage';
+    const { report, images } = await body.evaluate(async (_, {gl,detail,steady}) => {
+      const pref=steady?'battleSteady':detail?'steadyDetail':'fleetCoverage';
       const start = performance.now();
       while (!(window.game?.world?.time > 5)) {
         if (performance.now() - start > 180000) throw Error('No battle');
@@ -80,7 +80,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER=
       Object.assign(r.rig, { x: u.x, y: u.y, z: u.z || 0, dist: 4900, pitch: 0.94, free: true, shake: 0 });
       r.post.flare = false;
       r.render(w, 0);
-      if (!detail && r.post.sceneDensity !== (gl ? 1.25 : 1.5)) throw Error('Unexpected ratio: ' + r.post.sceneDensity);
+      if (!detail && r.post.sceneDensity !== (gl ? 1.25 : steady ? 4 / 3 : 1.5)) throw Error('Unexpected ratio: ' + r.post.sceneDensity);
       const center = s => {
         const p = r.project(s.x, s.y, s.z || 0, {});
         return { x: Math.round((p.x * W) / r.width), y: Math.round((p.y * H) / r.height), behind: p.behind };
@@ -202,7 +202,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl', detail=process.env.LOOK_FILTER=
       report.elapsedSim = w.time - t0;
       report.fighterTravel = Math.hypot(live.x - from[0], live.y - from[1]);
       return { report, images };
-    }, {gl,detail});
+    }, {gl,detail,steady});
     for (const [key, img] of Object.entries(images)) fs.writeFileSync(path.join(out, key + '.png'), Buffer.from(img, 'base64'));
     fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report), out);

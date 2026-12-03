@@ -1,5 +1,12 @@
 // Cross-mount preferences are explicit player choices, not a copy of profile storage.
 // Flat string keys let the launcher merge edits without interpreting any game's files.
+import { layoutModes, layoutFieldKeys, layoutKey } from './game/interfacelayout.js';
+import { deckBindings } from './game/deckbindings.js';
+import { commonItemKey, validCommandChoice } from './game/interfaceitems.js';
+import {geometryKey,portableGeometry,validGeometry} from './game/elementgeometry.js';
+import { hudPlacementKey, validHudPanel, validHudPosition } from './game/hudplacement.js';
+const geomRecords = new Set(Object.keys(layoutModes).map(geometryKey));
+const hudRecords = new Set(Object.keys(layoutModes).map(hudPlacementKey));
 const scalars = new Set(`swr-master swr-audio-headphones swr-extra-fx swr-armory-portrait
 swr-both-rotate swr-edge-pan swr-capturebars swr-alluniticons swr-record-battles swr-keylabels swr-multiplace
 swr-reinforce-turn swr-line-move swr-direct swr-clear-shots swr-autofire swr-shooter swr-shooter-overlord
@@ -12,8 +19,19 @@ swr-reading-speeds swr-shooter-settings swr-observer-display swr-solo-battlefron
 // These two records also contain rosters, maps and seats. Only the scalar defaults
 // that the Settings page actually edits may leave the profile.
 const draftFields = new Map([['swr-skirmish-setup',['fog','preBuilt','credits','popCap']], ['swr-instant-setup',['fog','budget']]]);
+const commandRecords = new Set(Object.keys(layoutModes).map(commonItemKey));
+for (const mode of Object.keys(layoutModes)) {
+  const key = layoutKey(mode);
+  records.add(key);
+  draftFields.set(key, layoutFieldKeys(mode));
+  records.add(geometryKey(mode));draftFields.set(geometryKey(mode),[...portableGeometry.keys()]);
+  records.add(hudPlacementKey(mode));
+  records.add(commonItemKey(mode));
+  draftFields.set(commonItemKey(mode), [...deckBindings.keys()]);
+}
 const fieldOK = (key, field) => /^[\w-]{1,80}$/.test(field) && !['constructor','prototype','__proto__'].includes(field) &&
   (!draftFields.has(key) || draftFields.get(key).includes(field)) &&
+  (!hudRecords.has(key) || validHudPanel(field)) &&
   !(key === 'swr-gfx' && (field === 'battleRealism' || field === 'level')); // separate master; preset indexes are mount-specific
 const detailFields = new Set(['texMip','shader','shadow','shadows','aa','supersample','scale','mesh','particle','bloom','heat','flare','soft']);
 function record(text) {
@@ -28,7 +46,7 @@ export function preferenceSnapshot(storage, effective = {}) {
   }
   for (const key of records) {
     const values = effective[key] || record(storage.getItem(key));
-    for (const [field,v] of Object.entries(values)) if (fieldOK(key,field)) out[key+'/'+field] = JSON.stringify(v);
+    for (const [field,v] of Object.entries(values)) if (fieldOK(key,field) && (!geomRecords.has(key)||validGeometry(v)) && (!hudRecords.has(key) || validHudPosition(v)) && (!commandRecords.has(key) || validCommandChoice(v))) out[key+'/'+field] = JSON.stringify(v);
   }
   return out;
 }
@@ -55,6 +73,9 @@ export function applyPreferences(storage, patch) {
     else {
       try {
         const value = JSON.parse(v);
+        if (geomRecords.has(key) && !validGeometry(value)) continue;
+        if (hudRecords.has(key) && !validHudPosition(value)) continue;
+        if (commandRecords.has(key) && !validCommandChoice(value)) continue;
         if (key === 'swr-keys' ? Array.isArray(value) && value.every(x=>typeof x==='string') : ['string','boolean','number'].includes(typeof value)) {
           if (key === 'swr-gfx' && detailFields.has(field) && bag[field] !== value) bag.level = -1;
           bag[field] = value;

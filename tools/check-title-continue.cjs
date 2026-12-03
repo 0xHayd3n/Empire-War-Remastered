@@ -1,4 +1,4 @@
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict');
 (async () => {
@@ -14,7 +14,7 @@ const { chromium } = require('playwright-core'),
       });
       s.once('exit', () => no(Error('Could not start test host')));
     });
-    b = await chromium.launch({ channel: 'chrome' });
+    b = await launchBrave();
     const page = await b.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(90000);
     page.on('pageerror', e => console.log('ERROR', e.message));

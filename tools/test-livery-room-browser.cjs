@@ -1,13 +1,12 @@
 // Optional end-to-end check: retail game server + a disposable, locally running lobby Worker.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const base = process.env.BASE_URL || 'http://127.0.0.1:8377',
     relay = process.env.SWR_TEST_RELAY,
     mode = process.argv.includes('--land') ? 'land' : 'space';
   assert(relay && ['localhost', '127.0.0.1'].includes(new URL(relay).hostname), 'Set SWR_TEST_RELAY to a local test Worker');
-  const b = await chromium.launch({
-    channel: 'chrome',
+  const b = await launchBrave({
     args: ['--enable-unsafe-swiftshader', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
   });
   try {

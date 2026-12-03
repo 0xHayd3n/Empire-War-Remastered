@@ -1,0 +1,308 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "pack": "dantooine-ground",
+  "policy": "polyhaven-2k",
+  "families": [
+    {
+      "id": "meadow-turf",
+      "asset": "forrest_ground_01",
+      "reuse": "naboo-ground",
+      "role": "grass",
+      "tileMeters": 2,
+      "regular": false,
+      "use": "natural",
+      "evidence": "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+      "why": "Fine grassy patches give sheltered ground lower-contrast blades without adding a dense canopy.",
+      "slots": [
+        12,
+        14,
+        38
+      ]
+    },
+    {
+      "id": "steppe-sward",
+      "asset": "leafy_grass",
+      "tileMeters": 2,
+      "role": "grass",
+      "regular": false,
+      "use": "natural",
+      "evidence": "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "why": "Mixed green blades and copper litter keep open sward recognizable as growth instead of an unbroken brown wash.",
+      "slots": [
+        3,
+        4,
+        5,
+        13
+      ]
+    },
+    {
+      "id": "fan-gravel",
+      "asset": "dry_ground_rocks",
+      "reuse": "geonosis-ground",
+      "tileMeters": 4,
+      "role": "soil",
+      "regular": false,
+      "use": "natural",
+      "evidence": "fb3a5ee80f7e6db76195823e6c68116d24bf86984ac084413cb8a297fc60870b",
+      "why": "Golden-brown packed earth with light grit reads as exposed traffic wear beside the olive-gold sward, without the uniform red wash of the previous donor.",
+      "slots": [
+        28,
+        30,
+        32,
+        39
+      ]
+    },
+    {
+      "id": "track-earth",
+      "asset": "forest_ground_05",
+      "reuse": "yavin-ground",
+      "role": "soil",
+      "tileMeters": 2,
+      "regular": false,
+      "use": "natural",
+      "evidence": "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "why": "Quiet fine loam with small litter; grounds the blades and reads as exposed soil where no grass grows, without replacing the approved compacted crossing dirt.",
+      "slots": [24]
+    },
+    {
+      "id": "bed-gravel",
+      "asset": "gravel_floor_02",
+      "reuse": "naboo-ground",
+      "role": "sand",
+      "tileMeters": 2,
+      "regular": false,
+      "use": "natural",
+      "evidence": "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61",
+      "why": "Fine aggregate is reserved for moist sediment rather than dry sand ridges along the bank.",
+      "slots": [
+        29,
+        34,
+        35,
+        58,
+        59
+      ]
+    },
+    {
+      "id": "rock",
+      "asset": "mossy_rock",
+      "reuse": "endor-terrain",
+      "role": "rock",
+      "tileMeters": 3,
+      "regular": false,
+      "use": "natural",
+      "evidence": "0510998aaf8322a4beefd735c318de21798fb94766b8a4ced35c8cc0959742e7",
+      "why": "Lichen-grained stone shows a weathered shelf beneath green ground rather than an endless bare wall.",
+      "slots": [
+        15,
+        16,
+        17,
+        18,
+        37
+      ]
+    },
+    {
+      "id": "mud",
+      "asset": "brown_mud_02",
+      "reuse": "endor-terrain",
+      "role": "mud",
+      "tileMeters": 1.3,
+      "regular": false,
+      "use": "natural",
+      "evidence": "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61",
+      "why": "Submerged fine soil is darker than the upper bank and continuous at the waterline.",
+      "slots": [
+        0,
+        8,
+        9,
+        31,
+        36
+      ]
+    },
+    {
+      "id": "concrete",
+      "asset": "concrete_floor_02",
+      "reuse": "endor-terrain",
+      "role": "concrete",
+      "tileMeters": 2,
+      "regular": true,
+      "use": "built",
+      "evidence": "54de48ae67be1d254b0fc0e22710415152db3bd17120e4b75f180d2dc4404090",
+      "why": "The stock dynamic material is allowed only on actual construction footprints, never the crossing.",
+      "slots": [
+        62
+      ]
+    }
+  ],
+  "composition": {
+    "kind": "river-steppe",
+    "channels": [
+      14,
+      4,
+      28,
+      34,
+      16,
+      15,
+      17,
+      24
+    ],
+    "planting": {"dirtControl": [1430, 1260, 185, 120]},
+    "pathHints": [
+      28,
+      30,
+      32,
+      39
+    ],
+    "bedHints": [
+      34,
+      35,
+      36,
+      58,
+      59
+    ],
+    "rockHints": [
+      15,
+      16,
+      17,
+      18,
+      37
+    ],
+    "grassHints": [
+      4,
+      5,
+      12,
+      13,
+      14
+    ],
+    "approach": {
+      "rect": [2040, 2000, 2790, 2530],
+      "trail": [[2240,2090],[2350,2155],[2430,2195],[2490,2240],[2515,2300],[2560,2345],[2665,2390]],
+      "halfWidth": 29,
+      "ledge": [[2135,2150],[2220,2240],[2255,2310],[2250,2390]],
+      "evidence": "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a"
+    },
+    "deposition": {
+      "seed": 8687,
+      "heading": 0.63,
+      "length": 820,
+      "width": 310
+    },
+    "regions": [
+      {
+        "name": "southern-muster",
+        "view": "command",
+        "grid": [
+          48,
+          44,
+          54,
+          37
+        ],
+        "maxBoundary": 0.26,
+        "maxSmallShare": 0.11,
+        "maxJump": 0.1
+      },
+      {
+        "name": "ruin-crossing",
+        "view": "ruin-crossing",
+        "grid": [
+          85,
+          87,
+          59,
+          49
+        ],
+        "maxBoundary": 0.26,
+        "maxSmallShare": 0.11,
+        "maxJump": 0.1
+      }
+    ],
+    "variation": {
+      "pair": [
+        24,
+        28
+      ],
+      "minSpan": 0.1,
+      "process": "Quiet loam fills unrooted flats; worn strips retain compacted grit and grass covers suitable sheltered ground.",
+      "preserve": "Keep the existing muster dirt, deliberate ruts, standing water and ledge rock distinct from pasture."
+    },
+    "design": "Keep olive-grass shelves, ochre worn ground and shallow river sediment. Follow the exposure of the actual ledges rather than spreading bare rock by paint alone.",
+    "evidence": [
+      "a398a1ff7d37e0be4703a3c19f6ff5e75a22c7d3f0630d2f8cdc6fb5cca04d4a",
+      "af1749cede88e4e74a442d5e3d1bd863f2bb713219ce3fa3de62713d48074ca7",
+      "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590",
+      "fb3a5ee80f7e6db76195823e6c68116d24bf86984ac084413cb8a297fc60870b",
+      "3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"
+    ]
+  },
+  "zones": [
+    {
+      "slot": 62,
+      "natural": 28,
+      "construction": true,
+      "aprons": [],
+      "evidence": "54de48ae67be1d254b0fc0e22710415152db3bd17120e4b75f180d2dc4404090"
+    }
+  ],
+  "binding": {
+    "key": "dantooine",
+    "release": true,
+    "retainedPlants": {
+      "low-cover": [
+        "W_GRNDCVR_B.ALO",
+        "W_GRNDCVR_C.ALO",
+        "W_GRNDCVR_D.ALO",
+        "W_GRNDCVR_E.ALO",
+        "W_GRNDCVR_F.ALO",
+        "W_GRNDCVR_G.ALO",
+        "W_GRNDCVR_H.ALO",
+        "W_GRNDCVR_I.ALO"
+      ],
+      "shore-reeds": [
+        "W_TEMP_CATTAIL.ALO"
+      ],
+      "scattered-trees": [
+        "W_TREE_DEC_00_HI.ALO"
+      ]
+    },
+    "detail": {
+      "seed": 145709,
+      "grassPaint": {
+        "seed": 145709,
+        "spacing": 1.55,
+        "height": [1.0, 3.35],
+        "grade": 0.62,
+        "color": [0.218, 0.260, 0.077],
+        "wind": 1.10,
+        "p90ToUnit": 0.24,
+        "maxToUnit": 0.30,
+        "zones": [
+          {"id":"ruin-bench","density":0.96,"feather":32,"points":[[2070,2080],[2180,2025],[2310,2090],[2490,2018],[2630,2052],[2756,2114],[2781,2192],[2730,2425],[2530,2490],[2290,2440],[2175,2410],[2055,2260]],"evidence":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"},
+          {"id":"muster-outer-shoulder","density":0.76,"feather":58,"points":[[865,1550],[1060,1540],[1210,1610],[1410,1640],[1660,1585],[1890,1680],[1850,1860],[1620,1965],[1370,1920],[1180,1950],[940,1850]],"evidence":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"},
+          {"id":"west-pasture","density":0.21,"feather":88,"points":[[890,3010],[1160,2790],[1440,2860],[1600,3140],[1530,3400],[1315,3520],[1040,3440],[810,3240]],"evidence":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"},
+          {"id":"west-lee","density":0.70,"stride":3,"feather":78,"points":[[667,1926],[830,1870],[1076,1978],[1200,2120],[1160,2330],[918,2370],[690,2200]],"evidence":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"},
+          {"id":"middle-pasture","density":0.80,"stride":3,"feather":90,"points":[[2290,2770],[2520,2700],[2740,2810],[2960,3050],[2780,3290],[2510,3265],[2310,3070]],"evidence":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"},
+          {"id":"north-folds","density":0.68,"stride":3,"feather":108,"points":[[2850,3630],[3220,3530],[3480,3600],[3620,3860],[3455,4170],[3120,4200],[2895,3970]],"evidence":"4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"},
+          {"id":"inlet-shoulder","density":0.45,"feather":54,"points":[[4640,2160],[4770,2010],[5060,2020],[5220,2240],[5090,2470],[4840,2440]],"evidence":"3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"}
+        ],
+        "keepClear": [[[2360,2235],[2432,2205],[2506,2255],[2483,2322],[2390,2346]]]
+      },
+      "anchors": {
+        "pack": "yavin-jungle",
+        "asset": "jacaranda_tree",
+        "atlas": "jacaranda.png",
+        "files": {
+          "jacaranda.png": "7805b6a8d78db836e44b91f951fcae9f4de680ef125cacd6b158565bfd97a641",
+          "jacaranda.bin": "9dbac55fd79566649cb8d4d4f4d85b8315e1a6cca9f2914cb2ada4addfaac2dc",
+          "jacaranda-far.bin": "3cbeea811c220808c792d6773a57f0e8c8906e1f415b795566a82395426da3b8"
+        },
+        "models": [{"file":"jacaranda.bin","vertices":972,"triangles":742},{"file":"jacaranda-far.bin","vertices":300,"triangles":270}],
+        "roots": [[2480,2400,3.25,2.3,1.12],[2526,2418,2.25,1.7,0.97],[2620,2115,2.0,0.8,0.94],[2724,2152,2.58,0.5,1.18],[982,1804,2.78,2.1,1.14],[1038,1744,1.93,1.15,0.96],[1186,2942,3.30,0.75,1.25],[1252,2946,2.05,0.25,1.05]],
+        "evidence": "4dafca700c6a98bfd292e6284ecda9a505914aac0a01fed5a9c086161a32d590"
+      },
+      "clearings": [[1430, 1260, 420], [3802, 4456, 335], [2419, 2293, 50], [5286, 1332, 95]],
+      "lanes": [[1480, 1310, 2220, 1900, 85], [2220, 1900, 2400, 2090, 73], [2240,2090,2350,2155,30], [2350,2155,2490,2240,30], [2490,2240,2560,2345,34], [2560,2345,2750,2400,36], [4500, 2450, 4790, 2270, 54]],
+      "zones": [
+        {"id":"east-inlet", "kind":"reeds", "rect":[4460,1790,5220,2580], "step":67, "radius":12, "attempts":6, "fill":0.58, "minHeight":-114.5, "maxHeight":-89, "maxGrade":0.38, "scale":[0.62,1.42], "evidence":"3df4a897c00e3d97e2eaa53431d20441f841c6c20c86fb4c19585f017663cf61"}
+      ]
+    },
+    "seed": 4611
+  }
+}

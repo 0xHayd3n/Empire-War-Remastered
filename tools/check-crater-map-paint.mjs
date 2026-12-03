@@ -3,7 +3,7 @@
 // No game assets or pixels are persisted; saved orders need not be server ports.
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {createRequire} from 'node:module';import {parseArgs} from 'node:util';
 import {readLibrary} from './workshop-library.mjs';import {scope,openScope,fingerprint,sha} from './remaster/survey.mjs';
-const require=createRequire(import.meta.url),{chromium}=require('playwright-core'),paint=require('./craters/painted-map.cjs');
+const require=createRequire(import.meta.url),{ launchBrave }=require('./brave-browser.cjs'),paint=require('./craters/painted-map.cjs');
 const {values:a}=parseArgs({options:{plan:{type:'string'},terrain:{type:'string',default:path.join(os.tmpdir(),'land-crater-map-library.json')},out:{type:'string',default:path.join(os.tmpdir(),'land-crater-map-pixels.json')},match:{type:'string',default:''},resume:{type:'boolean'}}});
 if(!a.plan)throw Error('Supply --plan <report from map-remaster.mjs plan --scope all>');
 const read=f=>JSON.parse(fs.readFileSync(f)), home=path.dirname(a.plan),plan=read(a.plan),lib=readLibrary(),looseIndex=new Map();
@@ -11,7 +11,7 @@ const proof=read(a.terrain), results={},receipt={coverage:'Paired WebGL crop: id
 const code=fingerprint(['game/terrain.js','game/terrain-craters.js','game/terrain-cell.js','game/land-scars.js','game/crater-field.js','dds.js'].map(k=>sha(fs.readFileSync(new URL('../public/js/'+k,import.meta.url)))).concat(sha(fs.readFileSync(new URL('./craters/painted-map.cjs',import.meta.url))),sha(fs.readFileSync(new URL(import.meta.url)))));
 receipt.check=code;if(a.resume&&fs.existsSync(a.out)){const old=read(a.out);if(old.check!==code||old.match!==a.match)throw Error('Evidence belongs to different code or scope');Object.assign(results,old.results);}
 function write(){fs.mkdirSync(path.dirname(path.resolve(a.out)),{recursive:true});fs.writeFileSync(a.out+'.tmp',JSON.stringify(receipt,null,1)+'\n');fs.renameSync(a.out+'.tmp',a.out);}
-const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});let vfs;
+const browser=await launchBrave({args:['--enable-unsafe-swiftshader']});let vfs;
 try{const ctx=await browser.newContext({serviceWorkers:'block'}),p=await ctx.newPage();
   await p.goto(process.env.EW_BASE||'http://127.0.0.1:8590/');const owner=p.frameLocator('#game');await owner.locator('[data-id="TITLE_PLAY"]').waitFor({timeout:120000});
   // Only serve the current load order's winning map and texture files to a

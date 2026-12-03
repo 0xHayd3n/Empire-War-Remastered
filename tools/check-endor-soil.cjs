@@ -1,5 +1,5 @@
-// Requires Chrome, playwright-core, and the running mounted Universal library. Private PNGs stay in TEMP.
-const { chromium } = require('playwright-core'),
+// Requires Brave, playwright-core, and the running mounted Universal library. Private PNGs stay in TEMP.
+const { launchBrave } = require('./brave-browser.cjs'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -8,7 +8,7 @@ const gl = process.env.LOOK_BACKEND === 'webgl',
   eaw = process.env.LOOK_EDITION === 'eaw',
   out = path.join(os.tmpdir(), 'universal-endor-earth-4k', (eaw ? 'eaw-' : '') + (gl ? 'webgl' : 'webgpu'));
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1920, height: 1080 }, reducedMotion: 'reduce' }),
       errors = [];

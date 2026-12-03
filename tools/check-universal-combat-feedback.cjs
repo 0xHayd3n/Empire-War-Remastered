@@ -1,8 +1,8 @@
 // Start a stock land skirmish from the mounted title. A fresh browser profile keeps player data untouched.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'reduce' }),
       errors = [];
@@ -14,10 +14,11 @@ const { chromium } = require('playwright-core');
       tab = name => s.getByRole('tab', { name, exact: true });
     await f.getByRole('button', { name: 'System menu' }).click();
     await f.getByRole('button', { name: 'Settings', exact: true }).click();
-    await tab('Gameplay').click();
+    const {topic}=require('./gameplay-test-fields.cjs');
+    await tab('Gameplay').click();await topic(s,'battlefront');
     await s.getByLabel('Battlefront mode (land battles)').check();
     await s.getByRole('slider', { name: 'Soldiers per side' }).fill('10');
-    await tab('HUD').click();
+    await tab('HUD').click();await topic(s,'feedback');
     await s.getByLabel('Crosshair opacity').fill('0.6');
     await s.getByRole('button', { name: 'Restore combat feedback defaults' }).click();
     assert.equal(await s.getByLabel('Crosshair opacity').inputValue(), '0.2');

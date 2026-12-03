@@ -173,6 +173,21 @@ flipped = STATE()
 c = run(review())
 check('levelTangent revert restores the pristine surface', len(c) == 1 and STATE() == base, c)
 
+tone = {'gain': 94, 'lift': [18, 18, 16]}
+rev = review(); rev['families'][0]['albedoTone'] = tone
+pristine = dds('alpha','color').read_bytes()
+c = run(rev)
+toned = dds('alpha','color').read_bytes()
+check('albedo tone recooks only its owned color DDS', len(c) == 1 and c[0].startswith('alpha-color.png') and
+      all(h == base[f] for f,h in STATE().items() if f != 'alpha-color.dds'), c)
+a = np.frombuffer(pristine, dtype=np.uint8, offset=128).reshape(-1,16)
+b = np.frombuffer(toned, dtype=np.uint8, offset=128).reshape(-1,16)
+check('albedo changes only BC3 color endpoints, preserving height and selectors',
+      pristine[:128] == toned[:128] and np.array_equal(a[:,:8],b[:,:8]) and
+      np.array_equal(a[:,12:],b[:,12:]) and not np.array_equal(a[:,8:12],b[:,8:12]))
+check('tone pin is published and repeat recook is a hit', json.loads((ART/PACK/'materials.json').read_text())[0].get('albedoTone') == tone and run(rev)==[])
+c = run(); check('removing tone restores the original bytes', len(c) == 1 and STATE() == base, c)
+
 IDENTITY['texconv']['banner'] = 'fake v2'
 c = run()
 check('a texconv identity change recooks every owned DDS', len(c) == 4, c)

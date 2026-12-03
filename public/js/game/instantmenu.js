@@ -1,3 +1,4 @@
+import { markPortrait, markClassKey } from './portraitbadge.js';
 import { db, factionColor } from '../gamedata.js';
 import { alternateShade } from './commandgroups.js';
 import { iconUrl } from '../icons.js';
@@ -24,7 +25,7 @@ import { sidebarTabs } from './universalsidebartabs.js';
 import { battlefieldAtlas } from './operationatlas.js';
 import { groundForces } from './planetbattle.js';
 import { soloLibrary } from './solooperationlibrary.js';
-import { instantForces, packArmy, unpackArmy } from './instantforces.js';
+import { companyOptions, instantForces, packArmy, unpackArmy } from './instantforces.js';
 import { guestRefs } from './tacticalroster.js';
 import { listingNote } from './lobby.js';
 import { paintCrest } from './spectator.js';
@@ -218,20 +219,21 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
   const remember = () => { if (!mp) saveBattleDraft(INSTANT_DRAFT,draft()); };
 
   const humans = () => players.filter(p => p.kind === 'human');
+  const listingMeta = () => ({
+    name: mp.gameName,
+    host: mp.name,
+    map: st.mapFile,
+    mode: 'instant',
+    locked: !!mp.password,
+    players: humans().length,
+    slots: players.filter(p => p.kind === 'human' || p.kind === 'open').length,
+    version: mp.version,
+    mod: mp.data,
+    content: listingContent(contentNow(), { listLocal: listLocalPref() })
+  });
   const listing = () => {
     if (!net || !host || mp.kind === 'lan') return;
-    net.setListing({
-      name: mp.gameName,
-      host: mp.name,
-      map: st.mapFile,
-      mode: 'instant',
-      locked: !!mp.password,
-      players: humans().length,
-      slots: players.filter(p => p.kind === 'human' || p.kind === 'open').length,
-      version: mp.version,
-      mod: mp.data,
-      content: listingContent(contentNow(), { listLocal: listLocalPref() })
-    });
+    net.setListing(listingMeta());
   };
   const publish = () => {
     if (!net || !host) return;
@@ -253,7 +255,12 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     draw();
   };
 
-  const groundPicks = foes().map((f,i)=>{const source=sources&&saved.groundSources?.[i];return source?{faction:sources.resolve('land',source)||'Unavailable',source,company:typeof saved.groundCompanies?.[i]==='string'?saved.groundCompanies[i]:''}:{faction:f};});
+  const groundPicks = foes().map((f, i) => {
+    const source = sources && saved.groundSources?.[i];
+    if (source) return { faction: sources.resolve('land', source) || 'Unavailable', source, company: typeof saved.groundCompanies?.[i] === 'string' ? saved.groundCompanies[i] : '' };
+    const faction = sources?.localGround?.(f) || f;
+    return { faction, loadOnLand: sources?.guest?.('land', faction) };
+  });
   if(sources)await Promise.all(groundPicks.filter(p=>p.source).map(async p=>{try{await sources.load('land',p.faction)}catch(e){p.problem=e.message;}}));
   const groundArmy = p => sources?.guest?.('land',p.faction) ? sources.ground(p.faction,p.company) : groundForces(p.faction);
   const blocked = list => list.find(p=>p.pending || p.problem);
@@ -263,7 +270,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     // Native-only editing keeps the existing prune-on-change behavior.
     const startingKit = domain === 'space' && !c.home;
     if(startingKit)p.army=[];
-    if(domain==='land')p.company='';
+    if(domain==='land'){p.company='';p.loadOnLand=false;}
     draw();
     try {await sources.load(domain,value); if(p.pending!==token||ended)return;
       if(domain==='space'){
@@ -491,7 +498,14 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     } else st.turn = Math.random() * Math.PI * 2;
     changed(null, true);
   });
+  // multiplayer: the host may keep the game listed and open while the battle runs; open seats fight as computer fleets
+  const hotBtn = button('', () => {
+    st.hotjoin = !st.hotjoin;
+    drawOpts();
+    changed(null, true);
+  });
   mapOpts.append(fogBtn, spinBtn);
+  if (net) mapOpts.append(hotBtn);
   const dynOpts = el('div', 'ib-tools ib-mapopts ib-dynopts');
   const sizeBtns = DYNAMIC_SIZES.map(s =>
     button(s.label, () => {
@@ -548,6 +562,8 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
   const drawOpts = () => {
     fogBtn.textContent = st.fog ? 'Fog of War: On' : 'Fog of War: Off';
     fogBtn.classList.toggle('on', st.fog);
+    hotBtn.textContent = st.hotjoin ? 'Hot Join: On' : 'Hot Join: Off';
+    hotBtn.classList.toggle('on', !!st.hotjoin);
     const dyn = isDynamic(st.mapFile);
     dynOpts.classList.toggle('hidden', !dyn);
     seeds.update();
@@ -574,6 +590,26 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
 
   const fleetRows = [];
   const typing = e => document.activeElement === e;
+  // The fleet rows and the unit catalog are rebuilt after every change, which
+  // drops focus to <body>. Remember the logical control (data-focus-key) and put
+  // focus back on it, or on its declared fallback, after the redraw.
+  const usable = node => !!node && node.isConnected && !node.disabled && !node.closest('[hidden]');
+  const heldFocus = () => {
+    const focused = document.activeElement,
+      held = focused?.closest?.('[data-focus-key]');
+    if (!held || !panel.contains(held) || panel.hidden) return null;
+    return { focused, keys: [held.dataset.focusKey, held.dataset.focusAlt].filter(Boolean) };
+  };
+  const restoreHeldFocus = held => {
+    if (!held || panel.hidden || !panel.isConnected) return;
+    if (held.focused.isConnected && document.activeElement === held.focused) return;
+    const targets = new Map();
+    for (const node of panel.querySelectorAll('[data-focus-key]')) targets.set(node.dataset.focusKey, node);
+    const next =
+      held.keys.map(k => targets.get(k)).find(usable) ||
+      [...targets.values()].find(n => n.hasAttribute('data-focus-home') && usable(n));
+    if (next) next.focus({ preventScroll: true });
+  };
   const fleetRow = i => {
     const P = () => players[i];
     const p = P(),
@@ -602,7 +638,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     else if (p.kind === 'human') {
       who = el('div', 'ib-who' + (mine(p) ? '' : ' other'), p.name || 'Player');
       if (p.peer === 0) who.title = 'Host';
-    } else if (host)
+    } else if (host) {
       who = select(net ? [OPEN, ...AI_KINDS] : AI_KINDS, p.kind, v => {
         const q = P();
         q.kind = v;
@@ -610,7 +646,9 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         else if (!q.army.length) q.army = randomArmy(rosterOf(q), q.budget);
         changed(null, true);
       });
-    else who = el('div', 'ib-who other', p.kind === 'open' ? 'Open' : AI_KINDS.find(k => k[0] === p.kind)[1]);
+      who.dataset.focusKey = `fleet:${i}:kind`;
+      who.setAttribute('aria-label', `Fleet ${i + 1} kind`);
+    } else who = el('div', 'ib-who other', p.kind === 'open' ? 'Open' : AI_KINDS.find(k => k[0] === p.kind)[1]);
     const fac = select(
       options('space'),
       p.faction,
@@ -639,11 +677,16 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       'ib-team'
     );
     fac.setAttribute('aria-label',`Fleet ${i+1} faction`);
+    fac.dataset.focusKey = `fleet:${i}:faction`;
+    team.dataset.focusKey = `fleet:${i}:team`;
+    team.setAttribute('aria-label', `Fleet ${i + 1} team`);
     fac.disabled = team.disabled = !edit;
     const color = el('input', 'ib-color');
     color.type = 'color';
     color.value = colorOf(p, i);
     color.title = 'Fleet colour';
+    color.setAttribute('aria-label', `Fleet ${i + 1} colour`);
+    color.dataset.focusKey = `fleet:${i}:colour`;
     color.disabled = !edit;
     color.onclick = e => e.stopPropagation();
     color.oninput = () => {
@@ -654,6 +697,25 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     if (watching(p)) top.append(crest, who, team);
     else top.append(crest, who, fac, team, color);
     const bottom = el('div', 'ib-fleet-bottom');
+    if (board) {
+      const chosen = i === view.sel,
+        pick = button(
+          chosen ? 'Editing' : 'Edit',
+          () => {
+            if (i === view.sel) return;
+            view.sel = i;
+            sound('GUI_Button_Press_2_SFX');
+            draw();
+          },
+          'ib-chip ib-pick' + (chosen ? ' on' : '')
+        );
+      pick.dataset.focusKey = `fleet:${i}:pick`;
+      if (chosen) pick.dataset.focusHome = '1';
+      pick.setAttribute('aria-pressed', String(chosen));
+      pick.setAttribute('aria-label', `${chosen ? 'Editing' : 'Edit'} ${nameOf(p, i)}`);
+      pick.title = chosen ? 'This fleet is open in the editor' : 'Open this fleet in the editor';
+      bottom.append(pick);
+    }
     const refs = { row };
     if (p.kind === 'open') {
       bottom.append(el('div', 'ib-sum', 'Waiting for a player to join'));
@@ -677,6 +739,8 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     const bud = el('input', 'ib-num ib-small');
     refs.bud = bud;
     bud.type = 'number';
+    bud.dataset.focusKey = `fleet:${i}:budget`;
+    bud.setAttribute('aria-label', `Fleet ${i + 1} budget`);
     bud.min = INSTANT_BUDGET_MIN;
     bud.max = INSTANT_BUDGET_MAX;
     bud.step = 500;
@@ -701,6 +765,8 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       'ib-icon'
     );
     dice.title = 'Random fleet within the budget';
+    dice.dataset.focusKey = `fleet:${i}:random`;
+    dice.setAttribute('aria-label', `Random fleet ${i + 1} within the budget`);
     dice.disabled = !edit || p.kind === 'open' || watching(p);
     const del = button(
       '✕',
@@ -716,6 +782,8 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       'ib-icon'
     );
     del.title = p.kind === 'human' ? 'Remove this player from the game' : 'Remove';
+    del.dataset.focusKey = `fleet:${i}:remove`;
+    del.setAttribute('aria-label', `${del.title} (fleet ${i + 1})`);
     if (p.kind === 'you' || !host || mine(p)) del.style.visibility = 'hidden';
     if (watching(p)) bottom.append(del);
     else if (p.kind !== 'open') bottom.append(bud, dice, del);
@@ -781,6 +849,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
     const key = JSON.stringify([i, view.filter, p.kind, p.peer, p.team, p.faction, p.army, p.budget, edit, colorOf(p, i), nameOf(p, i)]);
     if (key === armyKey) return;
     armyKey = key;
+    const held = heldFocus();
     armyCol.style.setProperty('--pc', colorOf(p, i));
     armyCol.classList.toggle('watch', watching(p));
     orders.replaceChildren();
@@ -802,6 +871,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         el('p', '', 'Pick a team number instead to fight with a fleet of your own.')
       );
       catalog.replaceChildren(info);
+      restoreHeldFocus(held);
       return;
     }
     armyTitle.textContent = `${nameOf(p, i)} — ${fLabel(p.faction)}`;
@@ -871,10 +941,12 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         f.label,
         () => {
           view.filter = f.key;
-          drawArmy();
+          redrawEditor();
         },
         'ib-chip' + (view.filter === f.key ? ' on' : '')
       );
+      c.dataset.focusKey = `filter:${f.key}`;
+      c.setAttribute('aria-pressed', String(view.filter === f.key));
       chips.appendChild(c);
     }
     const shown = roster.filter(r =>
@@ -895,6 +967,8 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       const ic = el('div', 'ib-unit-icon');
       const url = iconUrl(r.icon);
       if (url) ic.style.backgroundImage = `url(${url})`;
+      if (r.type) markPortrait(ic, r.type);
+      else markClassKey(ic, r.portraitClass);
       const info = el('div', 'ib-unit-info');
       info.append(
         el('div', 'ib-unit-name', r.label),
@@ -914,8 +988,14 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       };
       const minus = button('−', remove, 'ib-icon');
       minus.disabled = !edit || !n;
+      minus.dataset.focusKey = `unit:${r.name}:remove`;
+      minus.dataset.focusAlt = `unit:${r.name}:add`;
+      minus.setAttribute('aria-label', `Remove ${r.label}`);
       const plus = button('+', e => add(r, e?.shiftKey ? 5 : 1), 'ib-icon');
       plus.disabled = !edit || !canAdd(roster, p.army, p.budget, r);
+      plus.dataset.focusKey = `unit:${r.name}:add`;
+      plus.dataset.focusAlt = `unit:${r.name}:remove`;
+      plus.setAttribute('aria-label', `Add ${r.label}`);
       row.title = !edit
         ? 'Only this fleet’s owner can change it'
         : plus.disabled
@@ -937,6 +1017,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       catalog.appendChild(row);
     }
     catalog.scrollTop = scroll;
+    restoreHeldFocus(held);
     function add(r, times = 1) {
       let put = 0;
       for (; put < times && canAdd(roster, p.army, p.budget, r); put++) p.army.push(r.name);
@@ -945,6 +1026,13 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       p.army.sort((a, b) => order.get(a) - order.get(b));
       changed(p);
     }
+  };
+  // Redraw both editor columns as one step so a focused control survives.
+  const redrawEditor = () => {
+    const held = heldFocus();
+    drawFleets();
+    drawArmy();
+    restoreHeldFocus(held);
   };
 
   const bounds = new Map();
@@ -1045,7 +1133,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
   };
 
   const drawHost = () => {
-    for (const b of [applyAll, fogBtn, spinBtn, ...sizeBtns]) b.disabled = !host;
+    for (const b of [applyAll, fogBtn, spinBtn, hotBtn, ...sizeBtns]) b.disabled = !host;
     seeds.update();
     budgetIn.disabled = !host;
     if (!typing(budgetIn)) budgetIn.value = st.budget;
@@ -1058,7 +1146,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
   const draw = () => {
     invite?.update();
     error.textContent = '';
-    if (!board || editing) { drawOpts(); drawHost(); drawFleets(); drawArmy(); }
+    if (!board || editing) { drawOpts(); drawHost(); redrawEditor(); }
     if (board) {
       const me = players.find(mine);
       summary.textContent = `${filled().length} fleets · ${teamsUsed().length} teams · ${filled().reduce((n,p) => n + p.army.length, 0)} units`;
@@ -1070,7 +1158,7 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         const roster=land && !p.pending && sources?.groundRoster(p.faction);
         wrap.hidden=!roster?.length;
         if(!wrap.hidden && wrap.dataset.faction!==p.faction){
-          sel.replaceChildren(new Option('Default companies',''),...roster.map(r=>new Option(r.label,r.name)));
+          sel.replaceChildren(...companyOptions(roster).map(([label, value]) => new Option(label, value)));
           wrap.dataset.faction=p.faction;
         }
         if(!wrap.hidden)sel.value=p.company || '';
@@ -1152,7 +1240,11 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         ...(refs.length?{skirmishRosters:refs}:{}),instant:{domain:'land',groundArmies:groundPicks.map(groundArmy)}};
       close(true);audio?.unlock?.();start(setup);return;
     }
-    const used = teamsUsed();
+    // hot join: every open seat goes into the battle as a computer fleet that a joining player takes over
+    const hot = !!(net && host && st.hotjoin);
+    if (hot) for (const p of players) if (p.kind === 'open' && !watching(p) && !p.army.length) p.army = randomArmy(rosterOf(p), p.budget);
+    const inBattle = p => (p.kind !== 'open' || hot) && !watching(p);
+    const used = [...new Set(players.filter(inBattle).map(p => p.team))].sort((a, b) => a - b);
     if (used.length < 2) {
       setEditor(true);
       error.textContent = 'At least two teams are needed for a battle.';
@@ -1171,9 +1263,9 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
       return;
     }
     const index = new Map(used.map((t, k) => [t, k]));
-    const teamFactions = used.map(t => players.find(p => p.team === t && p.kind !== 'open').faction);
+    const teamFactions = used.map(t => players.find(p => p.team === t && inBattle(p)).faction);
     const all = colors();
-    const fleets = players.map((p, i) => ({ p, color: all[i] })).filter(({ p }) => p.kind !== 'open' && !watching(p));
+    const fleets = players.map((p, i) => ({ p, color: all[i] })).filter(({ p }) => inBattle(p));
     const watchers = players.filter(p => p.kind === 'human' && watching(p));
     const refs=refsFor('space',fleets.map(f=>f.p));
     const setup = {
@@ -1192,8 +1284,9 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
           ? { human: true, team: index.get(p.team), color, auto: false, livery: activeLivery(p.faction) }
           : p.kind === 'human'
             ? { human: true, peer: p.peer, name: p.name, team: index.get(p.team), color, auto: false, livery: launchPaint(p, p.faction, mine(p)) }
-            : { human: false, team: index.get(p.team), difficulty: p.kind, color, auto: false })
+            : { human: false, team: index.get(p.team), difficulty: p.kind === 'open' ? 'medium' : p.kind, color, auto: false })
       })),
+      ...(hot ? { hotjoin: true } : {}),
       instant: { turn: entryTurn(), armies: fleets.map(({ p }) => p.army.slice()) },
       ...(players.some(p => p.kind === 'you' && watching(p)) ? { spectate: true } : {}),
       ...(watchers.length ? { spectators: watchers.map(p => p.peer), spectatorNames: watchers.map(p => p.name) } : {})
@@ -1215,13 +1308,29 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
         error.textContent = '';
       }
       net.setListing(null);
-      net.lock(true);
+      if (!hot) net.lock(true);
       net.broadcast({ k: 'start', setup });
       mp.started?.({ st: { ...st }, players: JSON.parse(JSON.stringify(players)) });
     }
+    const hotJoin = hot ? hotJoinFor(fleets, teamFactions, used) : null;
     close(true);
     audio?.unlock?.();
-    start(setup);
+    start(setup, hotJoin);
+  }
+
+  // The seats a joining player can take (every player's and open seat's fleet) and how the staging screen shows them.
+  function hotJoinFor(fleets, teamFactions, used) {
+    const seats = [];
+    fleets.forEach(({ p, color }, player) => {
+      if (p.kind !== 'human' && p.kind !== 'open') return;
+      const human = p.kind === 'human';
+      seats.push({ player, peer: human ? p.peer : null, name: human ? p.name : '', was: '', team: p.team, color, faction: p.faction });
+    });
+    const byTeam = [];
+    used.forEach((team, k) => (byTeam[team] = teamFactions[k]));
+    for (let t = 0; t < byTeam.length; t++) byTeam[t] ||= teamFactions[0];
+    const stagingState = { type: 'space', name: mp.gameName, mapFile: st.mapFile, teamFactions: byTeam, credits: 0, popCap: 0, fog: st.fog, preBuilt: true, hotjoin: true };
+    return { seats, version: mp.version, data: mp.data, password: mp.password || '', st: stagingState, meta: mp.kind !== 'lan' ? listingMeta() : null };
   }
 
   if (net && host) {
@@ -1322,6 +1431,11 @@ export async function openInstantBattle({ maps, landMaps = [], factions, audio, 
   if (board) atlas = battlefieldAtlas(board,{files:{space:maps.filter(m=>!isDynamic(m)),land:landMaps},onPlanet:()=>tabs.select(0),change:info=>{
     battle=info;
     if(info.domain==='space' && info.file) st.mapFile=info.file;
+    if (info.domain === 'land' && info.file) for (const pick of groundPicks) {
+      if (!pick.loadOnLand) continue;
+      pick.loadOnLand = false;
+      void choose(pick, 'land', pick.faction);
+    }
     draw();
   }});
   draw();

@@ -1,8 +1,8 @@
-// Real Chrome, local stock + Fall, Revan and Rebellion packs. Set SWR_TEST_ALL_ERAS to check the whole roster.
+// Real Brave, local stock + Fall, Revan and Rebellion packs. Set SWR_TEST_ALL_ERAS to check the whole roster.
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   { spawn } = require('node:child_process'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
   const port = Number(process.env.SWR_TEST_WINDOW_PORT || 8680),
     url = `http://127.0.0.1:${port}/`,
@@ -19,7 +19,7 @@ const assert = require('node:assert/strict'),
       });
       server.once('exit', () => no(Error('Test port unavailable')));
     });
-    b = await chromium.launch({ channel: 'chrome' });
+    b = await launchBrave();
     page = await b.newPage({ viewport: { width: 1366, height: 768 } });
     page.setDefaultTimeout(120000);
     const errors = [];

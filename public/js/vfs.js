@@ -133,7 +133,10 @@ const totalOf = response => {
 };
 
 export async function fetchPart(path, from, length) {
-  if (matchTexture(path)) return (await fetchBinary(path, { keep: false }))?.slice(from, from + length) ?? null;
+  if (matchTexture(path)) {
+    const bytes = await fetchBinary(path, { keep: false });
+    return bytes ? { bytes: bytes.slice(from, from + length), total: bytes.byteLength } : null;
+  }
   const local = await overlay;
   if (local) {
     const mine = local.readPart
@@ -168,6 +171,12 @@ export async function mediaUrl(path) {
 export const loadedMods = () => overlay.then(o => (o ? o.names : []));
 export function fetchGameFile(path) {
   return overlay.then(o => (o ? o.readGame(keyOf(path)) : undefined)).then(b => (b !== undefined ? b : fetchOff(url(path))));
+}
+// The original game's copy of a file, without any mod's (undefined or null when the game has none).
+export function fetchBaseFile(path) {
+  return overlay
+    .then(o => (o ? o.readGame(keyOf(path)) : undefined))
+    .then(b => (b !== undefined ? b : fetchOff(url(path).replace(/(\?|$)/, m => (m ? '?base&' : '?base')))));
 }
 export async function modInfo(path) {
   const o = await overlay,

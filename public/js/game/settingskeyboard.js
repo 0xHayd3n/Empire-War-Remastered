@@ -22,9 +22,11 @@ import { battlefrontFields } from './settingsbattlefront.js';
 import { keyboardMap } from './settingskeymap.js';
 import { cameraOptions, spaceOrderOptions, touchOptions, unitCameraOptions } from './settingsview.js';
 import { replayControls } from './settingstweaks.js';
+import { portableProfile } from './settings-profile.js';
 
 export function controlsTab(panel, game, signal) {
   const { main, pages } = categories(panel, 'Controls', ['General', 'Interface', 'Communication', 'Spectate', 'Replay']);
+  portableProfile(pages.General);
   cameraOptions(pages.General);
   touchOptions(pages.General);
   unitCameraOptions(pages.General);

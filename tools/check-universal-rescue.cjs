@@ -1,6 +1,6 @@
 // Native launches and a disposable save. Battle locations/forces are staged; the
 // battle resolver, casualty callbacks, invasion result, and load are the game's.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   assert = require('node:assert/strict'),
   path = require('node:path');
@@ -20,7 +20,7 @@ const { chromium } = require('playwright-core'),
       host.stderr.on('data', b => process.stderr.write(b));
       host.once('exit', () => no(Error('Disposable port unavailable')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (const alternate of [false, true]) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       page.setDefaultTimeout(90000);

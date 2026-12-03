@@ -1,8 +1,10 @@
 import { viewOptions } from './viewpreferences.js';
+import { tacticalViewYaw } from './battleline-map.js';
 import { spaceBattleLook } from '../battlelook.js';
-import { battlePrefs } from '../battlerealism.js';
+import { battlePrefs, hasBattleAtmosphere } from '../battlerealism.js';
+import { spaceContactVisible } from './tactical-visibility.js';
 import { CloseSubject } from './close-subject.js';
-import { planetDisk, bindPlanetDisk } from './planetdisk.js';
+import { planetDisk, bindPlanetDisk, dominantDisk, readPlanetAlbedo } from './planetdisk.js';
 import { bindOrbitProbe, clearOrbitProbes, finishProbe } from './orbitprobe.js';
 import { DestroyerLook } from './destroyer-look.js';
 import { HullShadow } from './hullshadow.js';
@@ -13,10 +15,15 @@ import { SpaceWrecks } from './space-wrecks.js';
 import { releaseTime } from './wreck-skin.js';
 import { loadWreckPhysics } from './rapier-runtime.js';
 import { BlastField } from './blastfield.js';
+import { BattleImpactFx, impactFxOn } from './battle-impact-fx.js';
+import { BattleSmokeVolume } from './battle-smoke-volume.js';
 import { SpaceBackdrop } from './spacebackdrop.js';
 import * as THREE from 'three';
 import { setPlanetEnvironment, setBattleSurface, tacticalPlanetColumn, depthMaterial, lighting, blastLights, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { openFiberOrbit, openFiberRenderer } from '../gpu/renderer-stack.js';
+import { incidentTargetsGL } from './incidentgl.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -27,6 +34,7 @@ import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { gfx, livePlanetAir, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { BattleRenderBudget } from './battle-render-budget.js';
 import { ModelDetail } from './model-detail.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
@@ -35,6 +43,7 @@ import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
+import { unitOut, unitIn } from './sim.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
@@ -274,8 +283,12 @@ export class CameraRig {
       ? this.pitch + ((s.pitchZoomedIn * DEG - this.pitch) * (s.pitchZoomBegin - t)) / s.pitchZoomBegin
       : this.pitch;
   }
+  viewYaw() {
+    return tacticalViewYaw(this.yaw, this.tacticalBearing?.(), -Math.PI / 2 - (this.spec?.yawDefault || 0) * DEG);
+  }
   forward() {
-    return { x: Math.cos(this.yaw + Math.PI), y: Math.sin(this.yaw + Math.PI) };
+    const yaw = this.viewYaw();
+    return { x: -Math.cos(yaw), y: -Math.sin(yaw) };
   }
   pan(right, fwd) {
     const f = this.forward();
@@ -308,9 +321,10 @@ export class CameraRig {
       sy = (Math.random() - 0.5) * this.shake * viewOptions.spaceShake;
       this.shake *= Math.exp(-dt * 5);
     }
+    const yaw = this.viewYaw();
     c.position.set(
-      this.x + Math.cos(this.yaw) * cp * this.dist + sx,
-      this.y + Math.sin(this.yaw) * cp * this.dist + sy,
+      this.x + Math.cos(yaw) * cp * this.dist + sx,
+      this.y + Math.sin(yaw) * cp * this.dist + sy,
       this.z + sp * this.dist
     );
     c.up.set(0, 0, 1);
@@ -321,16 +335,47 @@ export class CameraRig {
 const RING_GRID = 8,
   RING_GRID_BIG = 32,
   RING_BIG = 80;
+const ADDITIVE_MODES = new Set(['ADDITIVE', 'DEPTHSPRITE_ADDITIVE']),
+  MODULATE_MODES = new Set(['MODULATE', 'DEPTHSPRITE_MODULATE']);
+// How a blob material reaches the screen, as the original game's shaders draw each Render_Mode: ALPHA blends the
+// texture times the color over the ground; ADDITIVE adds it; MODULATE multiplies the ground by the texture plus the
+// color (white parts leave the ground as it is, dark parts take the color); OPAQUE covers it. A stencil-masked
+// material (a selection ring) shows its ring texture in its own colors, outside its mask.
+function blobMaterial(texture, color, mode, masked) {
+  const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  if (masked) {
+    mat.color.set(0xffffff);
+    return mat;
+  }
+  if (ADDITIVE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.OneFactor;
+    mat.blendDst = THREE.OneFactor;
+  } else if (MODULATE_MODES.has(mode)) {
+    mat.blending = THREE.CustomBlending;
+    mat.blendSrc = THREE.ZeroFactor;
+    mat.blendDst = THREE.SrcColorFactor;
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\n\tgl_FragColor = vec4( min( vec3( 1.0 ), sampledDiffuseColor.rgb + diffuse ), 1.0 );'
+      );
+    };
+    mat.customProgramCacheKey = () => 'blob-modulate';
+  } else if (mode === 'OPAQUE') mat.transparent = false;
+  return mat;
+}
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID) {
+  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = GROUND_MARK_LIFT) {
     this.max = max;
+    this.lift = lift;
     this.ground = ground;
     this.G = grid;
     this.textures = [texture, mask].filter(Boolean);
     this.points = (grid + 1) * (grid + 1);
     this.tris = grid * grid * 2;
     const geo = ground ? this.drapedGeometry(max) : new THREE.PlaneGeometry(1, 1);
-    const mat = new THREE.MeshBasicMaterial({ map: texture, color, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = blobMaterial(texture, color, mode, !!mask);
     if (ground) {
       mat.polygonOffset = true;
       mat.polygonOffsetFactor = -1;
@@ -352,7 +397,7 @@ class RingBatch {
         vertexShader:
           'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
         fragmentShader:
-          'uniform sampler2D map; varying vec2 vUv; void main() { vec4 t = texture2D(map, vUv); if (max(t.r, max(t.g, t.b)) * t.a < 0.5) discard; gl_FragColor = vec4(0.0); }',
+          'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a <= 0.5) discard; gl_FragColor = vec4(0.0); }',
         transparent: true,
         colorWrite: false,
         depthWrite: false,
@@ -426,7 +471,7 @@ class RingBatch {
         G = this.G,
         c = Math.cos(heading) * size,
         s = Math.sin(heading) * size;
-      const lift = Math.max(0.6, z - this.ground(x, y));
+      const lift = Math.max(this.lift, z - this.ground(x, y));
       let k = this.n++ * this.points * 3;
       for (let j = 0; j <= G; j++)
         for (let i = 0; i <= G; i++) {
@@ -539,6 +584,31 @@ const _ringM = new THREE.Matrix4(),
   _ringS = new THREE.Vector3(),
   _ringZ = new THREE.Vector3(0, 0, 1);
 
+// A ring texture with its colour taken out (brightness and alpha kept), so a team colour can be laid over it: the
+// faction rings are painted in their own colour.
+const neutralRings = new Map();
+function neutralRing(name) {
+  const key = String(name).toUpperCase();
+  let texture = neutralRings.get(key);
+  if (texture) return texture;
+  texture = new THREE.CanvasTexture(document.createElement('canvas'));
+  texture.colorSpace = THREE.NoColorSpace;
+  neutralRings.set(key, texture);
+  loadTextureCanvas(name)
+    .then(canvas => {
+      if (!canvas) return;
+      const context = canvas.getContext('2d'),
+        picture = context.getImageData(0, 0, canvas.width, canvas.height),
+        px = picture.data;
+      for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = Math.max(px[i], px[i + 1], px[i + 2]);
+      context.putImageData(picture, 0, 0);
+      texture.image = canvas;
+      texture.needsUpdate = true;
+    })
+    .catch(() => {});
+  return texture;
+}
+
 export class SelectionRings {
   constructor(scene, faction, land, ground = null) {
     this.scene = scene;
@@ -552,31 +622,31 @@ export class SelectionRings {
       .str('Selection_Blob_RGBA')
       .split(',')
       .map(v => parseFloat(v) / 255);
-    const factionColor =
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color().setRGB(rgba[0], rgba[1], rgba[2], THREE.SRGBColorSpace) : null;
-    this.color = (
-      rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1)
-    ).lerp(new THREE.Color(1, 1, 1), 0.5);
-    // highlight marks take the faction's selection color as it is
-    this.highlightColor = factionColor || new THREE.Color(1, 1, 1);
+    // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
+    this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
+    // Set by the sandbox, where teams are not tied to factions: every ring is drawn in its owner's team colour.
+    this.tintFor = null;
   }
   get ok() {
     return !!(blobMaterials && blobMaterials.get(this.base));
   }
-  batch(name, own, big = false, tint = null) {
-    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '');
+  // tint colours the picture as it is; team (with a tint) draws a grey copy of the ring in that team's colour
+  batch(name, own, big = false, tint = null, team = false) {
+    const key = name + '|' + (own ? 1 : 0) + (big ? '|big' : '') + (tint ? '|' + tint.getHexString() : '') + (team ? '|team' : '');
     let b = this.batches.get(key);
     if (b) return b;
     const m = blobMaterials && (blobMaterials.get(name) || blobMaterials.get(this.base));
     if (!m) return null;
     const tex = n => loadTexture(n, { repeat: false });
     b = new RingBatch(
-      big ? 64 : own ? 1024 : 256,
-      tex(m.ring),
-      tint || (own ? this.color : new THREE.Color(1, 1, 1)),
+      big ? 64 : own || team ? 1024 : 256,
+      team ? neutralRing(m.ring) : tex(m.ring),
+      team ? tint.clone().lerp(new THREE.Color(1, 1, 1), 0.2) : tint || (own ? this.color : new THREE.Color(1, 1, 1)),
       m.mask ? tex(m.mask) : null,
       this.ground,
-      big ? RING_GRID_BIG : RING_GRID
+      big ? RING_GRID_BIG : RING_GRID,
+      m.mode,
+      GROUND_MARK_LIFT
     );
     this.scene.add(b.mesh);
     if (b.mask) this.scene.add(b.mask);
@@ -586,7 +656,14 @@ export class SelectionRings {
   begin() {
     for (const b of this.batches.values()) b.begin();
   }
-  add(x, y, z, size, heading, own, type) {
+  add(x, y, z, size, heading, own, type, owner = null) {
+    const tint = this.tintFor ? this.tintFor(owner) : null;
+    if (tint) {
+      const name = (type && type.has('Selection_Blob_Material_Name') ? type.str('Selection_Blob_Material_Name').trim().toUpperCase() : '') || this.base;
+      const b = this.batch(name, true, !!this.ground && size > RING_BIG, tint, true);
+      if (b) b.add(x, y, z, size, heading);
+      return;
+    }
     const name = own
       ? (type && type.has('Selection_Blob_Material_Name') ? type.str('Selection_Blob_Material_Name').trim().toUpperCase() : '') || this.base
       : blobMaterials && blobMaterials.has('INVALID_MOVE_LAND')
@@ -601,19 +678,20 @@ export class SelectionRings {
     const b = this.batch(name, false, !!this.ground && size > RING_BIG);
     if (b) b.add(x, y, z, size, 0);
   }
-  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn under
-  // it at all times: in the faction's Selection_Blob_RGBA for the player's side and pure red for enemies, as seen in
-  // the original game.
-  addHighlight(name, x, y, z, size, heading, own) {
+  // A unit's own Highlight_Blob_Material_Name (the role mark under a soldier, the hero mark under a hero), drawn
+  // under it at all times in the faction's Selection_Blob_RGBA, flat on the ground like a shadow blob.
+  addHighlight(name, x, y, z, size, heading) {
     if (!name || !blobMaterials || !blobMaterials.has(name) || !(size > 0)) return;
-    const b = this.batch(name, own, false, own ? this.highlightColor : ENEMY_HIGHLIGHT);
+    const b = this.batch(name, true, false, this.color);
     if (b) b.add(x, y, z, size, heading);
   }
   end() {
     for (const b of this.batches.values()) b.end();
   }
 }
-const ENEMY_HIGHLIGHT = new THREE.Color(1, 0, 0);
+// how far a mark draped on the ground (a land selection ring, highlight mark or radius overlay) sits over the terrain;
+// the depth offset keeps it in front of the ground
+const GROUND_MARK_LIFT = 0.05;
 
 let blobMaterials = null;
 export async function loadBlobMaterials() {
@@ -626,7 +704,11 @@ export async function loadBlobMaterials() {
         const name = m.attrs.name || m.attrs.Name;
         const masked = /stencilmasked/i.test(m.val('Shader_Name')) && m.val('Texture_Name_2');
         if (name)
-          blobMaterials.set(name.toUpperCase(), { ring: masked || m.val('Texture_Name'), mask: masked ? m.val('Texture_Name') : '' });
+          blobMaterials.set(name.toUpperCase(), {
+            ring: masked || m.val('Texture_Name'),
+            mask: masked ? m.val('Texture_Name') : '',
+            mode: m.val('Render_Mode').trim().toUpperCase() || 'MODULATE'
+          });
       }
   return blobMaterials;
 }
@@ -651,7 +733,18 @@ const glOptions = () => ({ antialias: gfx.aa !== false, powerPreference: 'high-p
 export class Renderer {
   static async create(container, spare = null) {
     if (spare) return new Renderer(container, spare.isWebGLRenderer ? null : spare, spare.isWebGLRenderer ? spare : null);
-    return new Renderer(container, await startGPU());
+    // Battle AA is managed by PostFX so the Fiber context need not be recreated.
+    const fiber = await openFiberRenderer({ ...glOptions(), antialias: false });
+    return new Renderer(container, fiber ? null : await startGPU(), fiber);
+  }
+
+  async prepareFiberOrbit(calibrated, neighborhood) {
+    if (!this.renderer.isFiberRenderer || this.fiberOrbital) return;
+    try {
+      this.fiberOrbital = await openFiberOrbit(this, { dominantDisk, lighting, incidentTargetsGL, calibrated, neighborhood, readPlanetAlbedo });
+    } catch (error) {
+      console.warn('Takram atmosphere unavailable; retaining the authored sky.', error);
+    }
   }
 
   constructor(container, gpu = null, gl = null) {
@@ -672,14 +765,16 @@ export class Renderer {
     this.bgScene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, 1, 20, 90000);
     this.rig = new CameraRig(this.camera);
-    this.sprites = new SpriteBatch(6000, glowTex());
+    const glow = glowTex();
+    this.sprites = new SpriteBatch(6000, glow);
+    this.missileHeads = new SpriteBatch(512, glow);
     this.bolts = new BoltBatch(4000, boltTex());
     this.pills = new LaserBatch(4000, false);
     this.kites = new LaserBatch(4000, true);
     this.shotModels = new ShotModels(this.scene);
     this.shotFx = [];
     this.shotStamp = 0;
-    this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
+    this.scene.add(this.sprites.mesh, this.missileHeads.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
@@ -711,10 +806,15 @@ export class Renderer {
 
   dispose(keep = false) {
     this.armorDamage?.clear(); this.armorDamage = null;
+    this.impactFx?.clear(); this.impactFx = null;
+    this.blastSmoke?.dispose(); this.blastSmoke = null;
     this.spaceWrecks?.dispose(); this.spaceWrecks = null;
+    this.fiberOrbital?.dispose(); this.fiberOrbital = null;
+    this.shotModels.disposeCinematic();
     this.modelDetail?.dispose();
     this.planetLight=null;
     this.spaceBackdrop.dispose();
+    this.fxParticles.dispose();
     this.destroyerLook?.dispose();
     this.hullWorkshop?.dispose();
     this.hullDamage?.clear();
@@ -952,10 +1052,18 @@ export class Renderer {
   // A ship off screen still has to be posed and drawn into the shadow map when its shadow can land
   // inside the shadow camera's square; ships farther away cast nothing that can be seen.
   // Squadron fighters cast no shadow: they are small, many and move every step.
+  sampleBattleBudget(real, world, active) {
+    const target = gfx.battleRenderTarget;
+    if (!target && !this.battleBudget) return;
+    (this.battleBudget ||= new BattleRenderBudget()).sample(real, active && target ? Math.min(target, gfx.fpsCap || target) : 0, world.units.length);
+  }
+
+  get shadowBudgetScale() { return this.battleBudget?.shadowScale() ?? 1; }
+
   castsShadowInView(unit) {
     if (!unit.casters || !this.shadowsOn || unit.squad) return false;
     const rig = this.rig,
-      reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
+      reach = shadowHalfExtent(rig.dist) * this.shadowBudgetScale * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
     return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
   }
 
@@ -999,7 +1107,7 @@ export class Renderer {
     lighting.shadowOn.value = 1;
     const rig = this.rig,
       cam = sh.camera,
-      half = shadowHalfExtent(rig.dist),
+      half = shadowHalfExtent(rig.dist) * this.shadowBudgetScale,
       far = half * 4;
     const dir = lighting.sunDir.value;
     cam.left = cam.bottom = -half;
@@ -1078,9 +1186,9 @@ export class Renderer {
       const own = s.player === me;
       if (s.isSquad)
         for (const f of s.fighters) {
-          if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type);
+          if (!f.dead) r.add(f.x, f.y, f.z + f.ringZ, f.ringSize, f.heading, own, f.type, f.player);
         }
-      else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type);
+      else r.add(s.x, s.y, s.z + s.ringZ, s.ringSize, s.heading, own, s.type, s.player);
       // A selected healer shows its Heal_Range_Blob_Material over the area it mends.
       const h = !s.isSquad && own ? s.heal : null;
       if (h && h.blob && h.range > 0) r.addBlob(h.blob, s.x, s.y, s.z + (s.ringZ || 0), h.range * 2);
@@ -1092,6 +1200,8 @@ export class Renderer {
     this.planetLight=null;
     this.closeSubject = null;
     this.blastField = null;
+    this.impactFx?.clear(); this.impactFx = null;
+    this.blastSmoke?.dispose(); this.blastSmoke = null;
     this.blasts = null;
     this.hullDamage?.clear();
     if (!env) return;
@@ -1387,7 +1497,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type.num('Scale_Factor', u.scale));
+    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);
@@ -1563,6 +1673,8 @@ export class Renderer {
     };
   }
 
+  attachShotFx = (p, look) => this.startShotFx(p, look);
+
   startShotFx(p, look) {
     const scale = p.def._shotModel.scale,
       hs = [];
@@ -1619,14 +1731,16 @@ export class Renderer {
           sys.release();
           return true;
         }
-        const c = Math.cos(u.heading),
-          s = Math.sin(u.heading);
-        const ro = u.roll || 0,
+        // A piloted craft can be drawn with a blended or banked orientation (u.view); its effects follow the drawing.
+        const V = u.view || u,
+          c = Math.cos(V.heading),
+          s = Math.sin(V.heading);
+        const ro = V.roll || 0,
           cr = Math.cos(ro),
           sr = Math.sin(ro),
           ly = l.y * cr + l.z * sr,
           rz = l.z * cr - l.y * sr;
-        const pi = u.pitch || 0,
+        const pi = V.pitch || 0,
           cp = Math.cos(pi),
           sp = Math.sin(pi),
           lx = l.x * cp - rz * sp,
@@ -1634,8 +1748,9 @@ export class Renderer {
         f.x = u.x + c * lx - s * ly;
         f.y = u.y + s * lx + c * ly;
         f.z = u.z + lz;
-        f.rot = u.heading + Math.PI / 2;
+        f.rot = V.heading + Math.PI / 2;
         f.roll = ro;
+        f.pitch = pi;
         // An effect on the model's bones is as large as the model (Scale_Factor).
         f.scale = u.scale || 1;
         f.vx = c * u.speed * cp;
@@ -1663,10 +1778,18 @@ export class Renderer {
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
     const prefs = battlePrefs(gfx);
-    if (prefs.hullBlastLight || prefs.litPuffs) (this.blastField ||= new BlastField()).emit(x, y, z, size, big);
+    const distant = this.battleBudget?.level && Math.hypot(x - this.rig.x, y - this.rig.y) > Math.max(1300, this.rig.dist * (this.battleBudget.level === 2 ? 0.8 : 1.5));
+    const lit = !distant && (prefs.hullBlastLight || prefs.litPuffs);
+    if (lit) (this.blastField ||= new BlastField()).emit(x, y, z, size, big);
+    if (!distant && impactFxOn(gfx)) (this.impactFx ||= new BattleImpactFx(this.scene)).blast(x, y, z, size * 2.2, {
+      big, field: lit ? null : (this.blastField ||= new BlastField())
+    });
+    if (!distant && gfx.battleSmokeDepth === true && size >= 42) {
+      (this.blastSmoke ||= new BattleSmokeVolume(this.scene)).emit(x, y, z, size * 1.22);
+    }
     if (!prefs.hullBlastLight && extraFxOn()) {
       const list = (this.blasts ||= []);
-      list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
+      list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), born: this.presentClock || 0 });
       if (list.length > 12) list.shift();
     }
     if (file && this.fxParticles.state(file) === 'ready') {
@@ -1817,10 +1940,31 @@ export class Renderer {
     this.spawnParticle(x, y, z, 0, 0, 0, size * 0.3, size * 2, 0.8, c.r, c.g, c.b, 1.2);
   }
 
+  poseTurret(t) {
+    _tq.setFromAxisAngle(_up, t.yaw);
+    t.bone.quaternion.copy(t.rest).multiply(_tq);
+    if (t.tilt) {
+      _tq.setFromAxisAngle(t.axis, t.pitch);
+      if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
+      else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
+    }
+  }
+
   aimTurrets(u, dt) {
     let moved = null,
       one = null;
     for (const t of u.turrets) {
+      // A turret hardpoint the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
+      const held = t.hp && t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null;
+      if (held) {
+        if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
+        t.yaw = held.yaw;
+        t.pitch = held.pitch;
+        this.poseTurret(t);
+        if (!one) one = t.inst;
+        else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
+        continue;
+      }
       let want = 0,
         lift = 0;
       const tg = t.hp
@@ -1831,9 +1975,17 @@ export class Renderer {
           ? u.target
           : null;
       if (tg) {
-        want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
-        const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
-        lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        if (t.hp && (u.pitch || Math.abs(u.roll || 0) > 0.05)) {
+          const l = t.hp.local;
+          unitOut(u, l.x, l.y, l.z || 0, _tl);
+          unitIn(u, tg.x - (u.x + _tl.x), tg.y - (u.y + _tl.y), (tg.z || 0) - (u.z + _tl.z), _tl);
+          want = Math.atan2(_tl.y, _tl.x) - t.hp.facing;
+          lift = Math.atan2(_tl.z, Math.max(1, Math.hypot(_tl.x, _tl.y)));
+        } else {
+          want = t.hp ? Math.atan2(tg.y - u.y, tg.x - u.x) - u.heading - t.hp.facing : u.aim !== undefined ? u.aim - u.heading : 0;
+          const from = u.z + (t.hp ? t.hp.local.z : u.height * 0.5);
+          lift = Math.atan2(tg.z - from, Math.max(1, Math.hypot(tg.x - u.x, tg.y - u.y)));
+        }
       }
       want = ((((want + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
       if (t.yawLimit < Math.PI) want = Math.max(-t.yawLimit, Math.min(t.yawLimit, want));
@@ -1849,13 +2001,7 @@ export class Renderer {
       const step = t.speed * dt;
       t.yaw += Math.max(-step, Math.min(step, d));
       t.pitch += Math.max(-step, Math.min(step, dp));
-      _tq.setFromAxisAngle(_up, t.yaw);
-      t.bone.quaternion.copy(t.rest).multiply(_tq);
-      if (t.tilt) {
-        _tq.setFromAxisAngle(t.axis, t.pitch);
-        if (t.tilt === t.bone) t.bone.quaternion.multiply(_tq);
-        else t.tilt.quaternion.copy(t.tiltRest).multiply(_tq);
-      }
+      this.poseTurret(t);
       if (!one) one = t.inst;
       else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
     }
@@ -1866,8 +2012,21 @@ export class Renderer {
   updateClones(dt) {
     let n = 0;
     for (const c of this.clones) {
+      const was = c.age;
       c.age += dt;
-      if (c.state) c.state.step(dt);
+      // A frame can span the release point, where the authored DIE clip hides the hull.
+      // Walk the clip only to its last visible pose first so the handoff below can still
+      // capture sections, then finish the frame once the debris owns the art.
+      const split =
+        c.state &&
+        c.flight &&
+        !c.path &&
+        !c.detached &&
+        Number.isFinite(c.limit) &&
+        was < c.releaseAt &&
+        c.age >= c.releaseAt &&
+        c.releaseAt > c.state.time;
+      if (c.state) c.state.step(split ? c.releaseAt - was : dt);
       if (c.flight && !c.path && Number.isFinite(c.limit)) {
         c.holder.position.x += c.flight.x*dt; c.holder.position.y += c.flight.y*dt; c.holder.position.z += c.flight.z*dt;
       }
@@ -1876,6 +2035,11 @@ export class Renderer {
         c.wreck.x = c.holder.position.x;
         c.wreck.y = c.holder.position.y;
       }
+      if (c.flight && !c.path && !c.detached && Number.isFinite(c.limit) && c.age >= c.releaseAt) {
+        c.detached = true;
+        if (this.spaceWrecks?.spawn(c.holder, c.flight, c.radius, c.inst)) c.holder.visible = false;
+      }
+      if (split) c.state.step(c.age - c.releaseAt); // Proxies and expiry still see the end-of-frame pose.
       for (const p of c.proxies) {
         let on = true;
         for (let b = p.bone; b && b !== c.inst.root; b = b.parent)
@@ -1883,37 +2047,42 @@ export class Renderer {
             on = false;
             break;
           }
-        if (on && !p.on) {
-          const bone = p.bone,
-            pos = new THREE.Vector3();
-          if (this.fxParticles.state(p.name) === 'ready') {
-            bone.updateWorldMatrix(true, false);
-            p.sys = this.fxParticles.spawn(
-              p.name,
-              f => {
-                bone.getWorldPosition(pos);
-                f.x = pos.x;
-                f.y = pos.y;
-                f.z = pos.z;
-                f.rot = 0;
-                f.scale = 1;
-                f.vx = f.vy = 0;
-              },
-              { basis: basisOf(bone.matrixWorld.elements) }
-            );
-          } else {
-            bone.getWorldPosition(pos);
-            this.explosion(pos.x, pos.y, pos.z, 40);
+        if (!on) {
+          if (p.sys) {
+            p.sys.stop();
+            p.sys = null;
           }
-        } else if (!on && p.on && p.sys) {
-          p.sys.stop();
-          p.sys = null;
+          p.on = false;
+          continue;
         }
-        p.on = on;
-      }
-      if (c.flight && !c.path && !c.detached && Number.isFinite(c.limit) && c.age >= c.releaseAt) {
-        c.detached=true;
-        if(this.spaceWrecks?.spawn(c.holder,c.flight,c.radius,c.inst)) c.holder.visible=false;
+        if (p.on) continue;
+        const bone = p.bone,
+          pos = new THREE.Vector3(),
+          state = this.fxParticles.state(p.name);
+        // A spawn is dropped while its file resolves. Leave p.on false and ask again,
+        // or this section keeps the fallback blast and never draws its own effect.
+        if (state === 'loading') continue;
+        if (state === 'ready') {
+          bone.updateWorldMatrix(true, false);
+          p.sys = this.fxParticles.spawn(
+            p.name,
+            f => {
+              bone.getWorldPosition(pos);
+              f.x = pos.x;
+              f.y = pos.y;
+              f.z = pos.z;
+              f.rot = 0;
+              f.scale = 1;
+              f.vx = f.vy = 0;
+            },
+            { basis: basisOf(bone.matrixWorld.elements) }
+          );
+          if (!p.sys) continue;
+        } else {
+          bone.getWorldPosition(pos);
+          this.explosion(pos.x, pos.y, pos.z, 40);
+        }
+        p.on = true;
       }
       if (!flying || c.age > c.limit) {
         const h = c.holder.position;
@@ -1956,6 +2125,9 @@ export class Renderer {
 
   render(world, dt, drawOverlay) {
     planetClock.value += dt;
+    // Presentation clock for world-space blast light: frozen while the battle is paused and
+    // scaled by the speed control, exactly like the particles and the blast field beside it.
+    this.presentClock = (this.presentClock || 0) + dt;
     if (this.cameraOverride) this.cameraOverride(dt);
     else {
       this.rig.apply(dt);
@@ -1964,8 +2136,9 @@ export class Renderer {
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
-    const sp = this.sprites;
+    const sp = this.sprites, heads = this.missileHeads;
     sp.begin();
+    heads.begin();
     const ps = this.particles;
     let n = 0;
     for (let i = 0; i < ps.length; i++) {
@@ -2039,12 +2212,12 @@ export class Renderer {
         }
       }
       if (this.blasts) {
-        const now = performance.now();
-        this.blasts = this.blasts.filter(b => now < b.until);
+        const clock = this.presentClock || 0;
+        this.blasts = this.blasts.filter(b => clock - b.born < SPACE_BOLT.blastTime);
         for (const b of this.blasts) {
           const r = b.r * zk;
           if (_frustum.intersectsSphere(_sphere.set(_boltAt.set(b.x, b.y, b.z), r)))
-            lit.add(b.x, b.y, b.z, r, 1, 0.7, 0.4, SPACE_BOLT.blastPower * ((b.until - now) / (SPACE_BOLT.blastTime * 1000)), 1, (cpos.distanceTo(_boltAt) * SPACE_BOLT.camK * 0.5) ** 2);
+            lit.add(b.x, b.y, b.z, r, 1, 0.7, 0.4, SPACE_BOLT.blastPower * Math.max(0, 1 - (clock - b.born) / SPACE_BOLT.blastTime), 1, (cpos.distanceTo(_boltAt) * SPACE_BOLT.camK * 0.5) ** 2);
         }
       }
     } else this.blasts = null;
@@ -2091,15 +2264,17 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = 1 / p.speed;
         const look = this.shotModels.lookOf(p.def);
-        if (p.fxs === null) p.fxs = look && look.proxies.length ? this.startShotFx(p, look) : NO_FX;
-        if (look) {
-          if (look.parts.length) this.shotModels.add(look.parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
-        } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
-          laser(p, inv);
-        } else if (p.missile) {
-          sp.add(p.x, p.y, p.z, 7 + p.width, p.r, p.g, p.b, 1.2);
-          if (Math.random() < dt * 40) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 4, 6, 0.5, p.r * 0.6, p.g * 0.6, p.b * 0.6, 0.6);
-        } else laser(p, inv);
+        this.shotModels.attachFx(p, look, this.attachShotFx);
+        if (look?.parts.length) {
+          this.shotModels.add(look.parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+        } else if (p.missile && !(P._cr > 0)) {
+          // Some mounted missile ALOs supply an exhaust emitter, but no body.
+          // Keep a visible nose even after the trail loads. Intentional invisible
+          // models are not replaced with markers.
+          if (/INVISIBLE/i.test(P._sm)) continue;
+          heads.add(p.x, p.y, p.z, 7 + p.width, p.r, p.g, p.b, 1.2);
+          if (!look && Math.random() < dt * 40) this.spawnParticle(p.x, p.y, p.z, 0, 0, 0, 4, 6, 0.5, p.r * 0.6, p.g * 0.6, p.b * 0.6, 0.6);
+        } else if (!look) laser(p, inv);
       }
       if (lit && cand.length) {
         cand.sort((a, b) => a.prio - b.prio);
@@ -2135,12 +2310,12 @@ export class Renderer {
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       for (const u of world.units) {
         if (u.dead) continue;
-        let seen = (!viewer || (u.seenBy & viewer) !== 0) && !u.scriptHidden;
+        let seen = spaceContactVisible(world, world.viewer, u);
         // A pad built on hides under its building, but only where the viewer sees that building; elsewhere the
         // asteroid stays in view as the viewer last saw it.
         if (seen && u.isPad && u.padChild) {
           const c = u.padChild;
-          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && c.player.team !== world.viewer.team && !(c.seenBy & viewer));
+          seen = !(u._hidesBuilt ??= u.type.bool('Hides_When_Built_On', true)) || (!!viewer && !spaceContactVisible(world, world.viewer, c));
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
@@ -2177,19 +2352,25 @@ export class Renderer {
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
         if (u.isMobile && !u.hyper && u.engineGlows.length) {
-          const c = Math.cos(u.heading),
-            s = Math.sin(u.heading);
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
-          const ro = u.roll || 0,
+          const V = u.view || u,
+            c = Math.cos(V.heading),
+            s = Math.sin(V.heading),
+            ro = V.roll || 0,
             cro = Math.cos(ro),
-            sro = Math.sin(ro);
+            sro = Math.sin(ro),
+            pit = V.pitch || 0,
+            cpi = Math.cos(pit),
+            spi = Math.sin(pit);
           for (const g of u.engineGlows) {
             if (g.hp && !g.hp.alive) continue;
             const l = g.local,
               size = Math.max(6, u.visualRadius * 0.16) * g.size * thrust;
             const ly = l.y * cro + l.z * sro,
-              lz = l.z * cro - l.y * sro;
-            sp.add(u.x + c * l.x - s * ly, u.y + s * l.x + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
+              rz = l.z * cro - l.y * sro,
+              lx = pit ? l.x * cpi - rz * spi : l.x,
+              lz = pit ? l.x * spi + rz * cpi : rz;
+            sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
         if (!u.smokingPoints) continue;
@@ -2252,6 +2433,11 @@ export class Renderer {
           superLasers.push({ from: from.clone(), to: new THREE.Vector3(t.x, t.y, tz), width: b.width, color: b.color, ...look });
           continue;
         }
+        // One thickness per fired shot. Re-rolling the jitter every render made a bolt
+        // pulse in thickness during its short life and kept a paused bolt flickering.
+        const jitter = (this.beamJitter ||= new WeakMap());
+        let widthK = jitter.get(b);
+        if (widthK === undefined) jitter.set(b, (widthK = 0.8 + Math.random() * 0.4));
         bolts.add(
           from.x,
           from.y,
@@ -2259,7 +2445,7 @@ export class Renderer {
           t.x,
           t.y,
           tz,
-          b.width * (0.8 + Math.random() * 0.4),
+          b.width * widthK,
           b.color[0],
           b.color[1],
           b.color[2]
@@ -2270,8 +2456,9 @@ export class Renderer {
     if (lit) lit.end();
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam, sp);
-    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
+    if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam, this.presentClock || 0);
     sp.end();
+    heads.end();
     bolts.end();
     pills.end();
     kites.end();
@@ -2283,6 +2470,10 @@ export class Renderer {
     if (world) this.updateFog(world, dt || 0.016);
     diag.lap('fog');
     for (const sky of this.skydomes) sky.root.position.copy(cam.position);
+    if (this.impactFx) {
+      if (world && !world.attract && impactFxOn(gfx)) this.impactFx.frame(dt || 0, cam, world);
+      else { this.impactFx.clear(); this.impactFx = null; }
+    }
     this.draw(world, this.renderer, dt);
     if (this.blastField) {
       this.blastField.advance(dt);
@@ -2312,13 +2503,36 @@ export class Renderer {
   }
 
   draw(world, r, dt) {
+    const draw = () => {
+      const orbital = this.fiberOrbital;
+      if (orbital && world && !world.attract && r === this.renderer) {
+        try {
+          return orbital.render(world, dt, disk => this.shotModels.drawCinematic(() => this.drawNative(world, r, dt, disk)));
+        } catch (error) {
+          this.fiberOrbital = null;
+          orbital.dispose();
+          r.setRenderTarget(null);
+          console.warn('Takram draw failed; retaining the authored sky.', error);
+        }
+      }
+      return this.drawNative(world, r, dt);
+    };
+    return r.isFiberRenderer ? r.fiberFrame(draw) : draw();
+  }
+
+  drawNative(world, r, dt, orbitDisk) {
     const cam = this.camera;
     r.autoClear = false;
-    const prefs = battlePrefs(gfx), universal = gfx.battleRealism === 'on';
+    const atmosphere = !!world && !world.attract && hasBattleAtmosphere(gfx);
+    const prefs = battlePrefs(gfx, atmosphere), universal = gfx.battleRealism === 'on';
     const look = world ? spaceBattleLook(prefs) : prefs;
     const stage = look.orbitStage || 0;
     this.spaceBackdrop.use(stage === 4);
-    const disk = world && prefs.orbitalLighting === 'bounce' ? planetDisk(this,r,world) : null;
+    const contactLight = !!world && !world.attract && gfx.battleContactLight === true;
+    // Fiber reflects its actual displayed world by default. A null source
+    // explicitly suppresses bounce if the planet has been destroyed.
+    const disk = orbitDisk !== undefined ? orbitDisk :
+      world && (contactLight || prefs.orbitalLighting === 'bounce') ? planetDisk(this,r,world) : null;
     this.separatePlanet=disk?.source.mesh;
     if (stage >= 3) bindOrbitProbe(this, r, lighting, stage === 4);
     if (world && (prefs.destroyerDetail === 'detail' || prefs.destroyerDetail === 'finish'))
@@ -2327,22 +2541,33 @@ export class Renderer {
     const workshop = world && ['finish','orbit'].includes(prefs.destroyerSurface) ? (this.hullWorkshop ||= new HullWorkshop()) : null;
     const surfaces = workshop?.prepare(this,world,r,prefs.destroyerSurface,stage,lighting);
     if (!workshop && this.hullWorkshop?.roster) this.hullWorkshop.clear();
-    setBattleSurface(!!world, look, stage, !!r.hdrPass);
+    const steadyBattle = !!world && !world.attract;
+    setBattleSurface(!!world, look, stage, !!r.hdrPass, prefs, steadyBattle);
     const finish=world && prefs.mapReflections && finishProbe(this,r,stage===4)?.texture;
+    this.blastSmoke?.hide();
     this.updateShadows(world, r);
+    if (this.blastSmoke) {
+      if (world && !world.attract && gfx.battleSmokeDepth === true) this.blastSmoke.frame(dt || 0, cam, world, lighting.sunDir.value);
+      else { this.blastSmoke.dispose(); this.blastSmoke = null; }
+    }
     if (!universal && this.closeSubject) this.closeSubject.last = null;
     const lead = universal && world ? (this.closeSubject ||= new CloseSubject()).pick(world, cam, this.flybySubject) : this.destroyerLook?.lead;
     const close = prefs.closeHullShadows === true && this.shadowsOn && world && lead &&
       (this.closeShadow ||= new HullShadow()).draw(r,lead,this.destroyerLook?.slots.get(lead),lighting,depthMaterial);
     if (!close && this.closeShadow?.focus) this.closeShadow.park();
     diag.lap('shadows');
+    refreshModEffects();
     const post = this.post;
     post.r = r;
     post.battleImage = !!world;
+    post.atmosphere = atmosphere;
+    post.sceneLight = prefs.sceneLight;
+    post.steadyBattle = steadyBattle;
     post.fleetBattle = post.spaceBattle = !!world;
     post.closeNear = !!(world && lead);
     post.glare = world ? look.lensStreaks : 0;
     post.contact = world ? (universal ? prefs.contactShade : look.contactShade) : 0;
+    post.contactSun = contactLight && this.shadowsOn ? lighting.sunDir.value : null;
     useGrade(post, !!world && extraFxOn());
     const offscreen = post.begin();
     r.clear();
@@ -2377,8 +2602,9 @@ export class Renderer {
       workshop?.bindLoose(batch ? this.instances : null);
       gpuEnv.refitOrbit = !!workshop?.probe?.texture;
       // Scope incident light to the tactical scene, never the sky, environment probes or HUD.
-      if (world && prefs.litPuffs) lighting.receiverMode.value.x = prefs.hullBlastLight ? 1 : 2;
-      if (world && this.blastField && (prefs.hullBlastLight || prefs.litPuffs)) this.blastField.bind(blastLights, world, cam);
+      const impacts = world && !world.attract && impactFxOn(gfx);
+      if (world && (prefs.litPuffs || impacts)) lighting.receiverMode.value.x = prefs.hullBlastLight || impacts ? 1 : 2;
+      if (world && this.blastField && (prefs.hullBlastLight || prefs.litPuffs || impacts)) this.blastField.bind(blastLights, world, cam);
       if (disk) bindPlanetDisk(disk,lighting);
       const color = () => close ? this.closeShadow.renderScene(r,this.scene,cam,lighting) : r.render(this.scene,cam);
       if (detail && this.instances?.fleetLod !== false) {
@@ -2540,7 +2766,8 @@ const _frustum = new THREE.Frustum(),
   _shadowCentre = new THREE.Vector3(),
   _shadowPoint = new THREE.Vector3();
 const _tq = new THREE.Quaternion(),
-  _up = new THREE.Vector3(0, 0, 1);
+  _up = new THREE.Vector3(0, 0, 1),
+  _tl = { x: 0, y: 0, z: 0 };
 const _sq = new THREE.Quaternion(),
   _sr = new THREE.Quaternion(),
   _sX = new THREE.Vector3(1, 0, 0),

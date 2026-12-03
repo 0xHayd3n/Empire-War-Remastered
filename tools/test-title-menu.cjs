@@ -1,8 +1,8 @@
-// Real Chrome, isolated browser storage and the installed stock game. No player saves are touched.
+// Real Brave, isolated browser storage and the installed stock game. No player saves are touched.
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   { spawn } = require('node:child_process'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 // Any opaque warm colour in a computed paint is enough for the gold Play entry.
 const warm = str =>
   [...str.matchAll(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/g)].some(m => {
@@ -24,7 +24,7 @@ const warm = str =>
       });
       server.once('exit', code => no(Error('Server exited: ' + code)));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(40000);
     const errors = [];

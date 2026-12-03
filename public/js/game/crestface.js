@@ -2,7 +2,7 @@
 // positive instead of a knockout, and multiple relief heights. Never use
 // participant paint and never flatten a complete opaque badge into a disc.
 import { referenceSvg } from './crestrefs.js';
-import { masterFaceSvg } from './crestmasters.js';
+import { masterFaceSvg, masterSvg } from './crestmasters.js';
 
 // Native contours are measured on the winning private source crop. Keep the
 // disconnected islands and counters together as a compound even-odd path.
@@ -37,6 +37,14 @@ function contourFace(o, treatment, ink, cutLine) {
   const edge = treatment === 'hairline' ? `stroke="${ink}" stroke-width="35" stroke-linejoin="round" ` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="${x} ${y} ${size} ${size}">${mask}<path fill="${ink}" fill-rule="evenodd" ${seam ? 'mask="url(#cut)" ' : ''}${edge}d="${path(rings)}"/></svg>`;
 }
+// Flat mask of the projector's actual device, not the separate picker face.
+export function commandProjectionSvg(mark) {
+  if (!mark) return '';
+  if (mark.reference) return referenceSvg(mark.reference, true);
+  if (mark.master) return masterSvg(mark.master, true);
+  return contourFace(mark.outline, '', '#ffffff');
+}
+
 export function commandFaceSvg(mark) {
   const ink = mark?.faceColor;
   if (!/^#[0-9a-f]{6}$/i.test(ink)) return '';

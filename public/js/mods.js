@@ -123,9 +123,10 @@ export async function removeMod(id) {
 }
 
 const DISMISSED = 'swr-local-removed';
-const plainPath = p => p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+// Linux and macOS paths (they start with /) tell letter cases apart and keep \ as a letter of a name
+const plainPath = p => (p.startsWith('/') ? p.replace(/\/+$/, '') : p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase());
 const samePath = (a, b) => !!a && !!b && plainPath(a) === plainPath(b);
-const within = (p, dir) => plainPath(p).startsWith(plainPath(dir) + '\\');
+const within = (p, dir) => plainPath(p).startsWith(plainPath(dir) + (dir.startsWith('/') ? '/' : '\\'));
 export function dismissedLocal() {
   try {
     return JSON.parse(localStorage.getItem(DISMISSED) || '[]');
@@ -842,6 +843,7 @@ function pickAgain(mods, stuck = false) {
 
 export let openStep = '';
 export async function openOverlay() {
+  if (globalThis.document?.querySelector('meta[name="swr-clean-stock"]')) return null;
   if (!foldersSupported() && !archivesSupported()) return null;
   openStep = 'reading the saved game folder';
   const game = foldersSupported() ? await getGame() : null;

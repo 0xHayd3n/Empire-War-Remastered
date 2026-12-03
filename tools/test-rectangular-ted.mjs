@@ -16,10 +16,13 @@ function fixture(w,h,vertices=w*h) {
     flags.writeUInt32LE(label,4*(x*h+y));
   }
   const info=chunk(0,Buffer.concat([header(0,w),header(1,h),header(4,w*h)]));
-  return Uint8Array.from(chunk(1,Buffer.concat([chunk(0x101,Buffer.concat([info,chunk(5,grid)]),true),chunk(0x10a,flags)]),true)).buffer;
+  return Uint8Array.from(chunk(1,Buffer.concat([chunk(0x101,Buffer.concat([info,chunk(5,grid)]),true),chunk(0x10a,flags),chunk(0x10b,Buffer.alloc(0),true)]),true)).buffer;
 }
 for(const [w,h] of [[4,3],[3,4],[4,4]]){
   const m=parseTED(fixture(w,h)),t=m.terrain;assert.ok(t,`decode complete ${w}x${h} terrain`);assert.deepEqual([t.width,t.height,t.size],[w,h,Math.max(w,h)]);
+  const survey=parseTED(fixture(w,h),{survey:true});
+  assert.deepEqual(m.zones,[]); assert.equal(survey.zones,undefined); assert.equal(survey.terrain.passability,null);
+  assert.deepEqual(survey.terrain,{...t,passability:null}); assert.deepEqual(survey.max,m.max);
   assert.deepEqual(m.max,[(w-1)*20,(h-1)*20]);assert.deepEqual(m.playMax,m.max);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=y*t.size+x,label=10*y+x;assert.equal(t.heights[i],label*25/512);assert.equal(t.passability[i],label);assert.equal(t.layerIndex[i],x);assert.equal(t.shade[i],y+1);

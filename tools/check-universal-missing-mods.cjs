@@ -1,6 +1,6 @@
 // Native title screen, actual stock-only Universal library on disposable loopback ports.
 // No modification of the normal library or Steam subscriptions.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   fs = require('node:fs'),
   os = require('node:os'),
   path = require('node:path'),
@@ -22,7 +22,7 @@ const { chromium } = require('playwright-core'),
       });
       server.once('exit', () => no(Error('Test server failed to start')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } }),
       errors = [];
     page.on('pageerror', e => errors.push(e.message));

@@ -1,3 +1,4 @@
+import { markAtlasImage } from './portraitbadge.js';
 import { db } from '../gamedata.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell } from './nativepanel.js';
@@ -227,6 +228,7 @@ export class CorruptionPanel extends NativePanel {
         if (!slot) return;
         const rect = iconCanvasRect(icon);
         slot.img.src = iconUrl(icon);
+        markAtlasImage(slot.img, kind === 'unit' ? value : null, icon);
         slot.img.style.width = (rect?.w || 48) + 'px';
         slot.img.style.height = (rect?.h || 48) + 'px';
         slot.img.hidden = false;
@@ -267,7 +269,7 @@ export class CorruptionPanel extends NativePanel {
     const marks = list('Corruption_Mission_Requirement_Icon_Name'),
       names = list('Corruption_Choice_Name');
     if (kind === 'unit')
-      this.tip.showInfo(value.str('Icon_Name'), db.t(value.str('Text_ID')) || value.name, db.t('TEXT_CORRUPTION_UNIT_REQUIREMENT'));
+      this.tip.showInfo(value.str('Icon_Name'), db.t(value.str('Text_ID')) || value.name, db.t('TEXT_CORRUPTION_UNIT_REQUIREMENT'), value);
     else if (kind === 'planet')
       this.tip.showInfo(marks[8] || '', db.t(db.type(value)?.str('Text_ID')) || String(value), db.t('TEXT_CORRUPTION_PLANET_REQUIREMENT'));
     else this.tip.showInfo(marks[value] || '', db.t(names[value]), db.t('TEXT_CORRUPTION_MISSION_REQUIREMENT'));

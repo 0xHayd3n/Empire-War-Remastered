@@ -13,8 +13,12 @@ async function server() {
   // The unchanged registry/hash algorithm is covered in test-title-workshop.mjs.
   const net = require('node:net'),
     listen = net.Server.prototype.listen;
+  const mapped = new Map();
   net.Server.prototype.listen = function (port, ...rest) {
-    if (+port >= 30000 && +port < 47000) port = 9048;
+    if (+port >= 30000 && +port < 47000) {
+      if (!mapped.has(port)) mapped.set(port, 9048 + mapped.size);
+      port = mapped.get(port);
+    }
     assert(+port >= 9030 && +port <= 9049);
     return listen.call(this, port, ...rest);
   };
@@ -32,7 +36,7 @@ async function server() {
 }
 
 async function check() {
-  const { chromium } = require('playwright-core');
+  const { launchBrave } = require('./brave-browser.cjs');
   const { buildPack } = await import('./universal-library.mjs');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eaw-exchange-')),
     steam = path.join(tmp, 'steam'),
@@ -134,8 +138,8 @@ async function check() {
     assert(catalog.mods.every(m => !m.nativeId && !m.baseId));
     assert(!JSON.stringify(catalog).includes(JSON.stringify(tmp).slice(1, -1)));
     assert.equal(catalog.mods.find(m => m.id === ids[0]).ready, true, JSON.stringify(catalog.mods.find(m => m.id === ids[0])));
-    browser = await chromium.launch({ channel: 'chrome' });
-    const ctx = await browser.newContext({ viewport: { width: 1360, height: 850 } }),
+    browser = await launchBrave();
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 850 }, serviceWorkers: 'block' }),
       page = await ctx.newPage();
     page.setDefaultTimeout(9000);
     const errors = [],
@@ -216,9 +220,14 @@ async function check() {
     await btn('Use collection order').click();
     const order = f.locator('.set-order strong');
     assert.deepEqual(await order.allTextContents(), ['Screen group', 'Thrawn’s Revenge']);
+    await btn('Inspect file conflicts').click();
+    await f.getByText(/PRIORITY.TXT · Screen group wins over Thrawn’s Revenge/i).waitFor();
     await btn('Raise Thrawn’s Revenge').click();
     assert.deepEqual(await order.allTextContents(), ['Thrawn’s Revenge', 'Screen group']);
     assert(await btn('Lower Thrawn’s Revenge').evaluate(e => e === document.activeElement));
+    await btn('Inspect file conflicts').click();
+    await f.getByText(/PRIORITY.TXT · Thrawn’s Revenge wins over Screen group/i).waitFor();
+    console.log('PASS Workshop conflict inspector: winner flips with priority without opening the playset');
     await f.getByLabel('Playset name').fill('Vanguard');
     await btn('Save playset').click();
     await btn('Remove from playset').click();
@@ -237,15 +246,58 @@ async function check() {
     const game = await popup;
     await game.waitForURL(gameUrl, { waitUntil: 'commit' });
     const layers = await game.request.get(new URL('/api/mounted', gameUrl).href);
-    assert.deepEqual(
-      (await layers.json()).map(r => r.workshop),
-      ['33', ids[0]]
-    );
+    const metadata = await layers.json();
+    assert.deepEqual(metadata.map(r => r.workshop), [ids[0], '33'], 'Save metadata lists highest precedence first');
+    await f.getByText('Mounted content', { exact: true }).click();
+    await f.locator('.wx-mounted details').getByText('Recover a campaign save’s playset', { exact: true }).click();
+    const filePicker = f.getByLabel('Campaign save to recover');
+    const save = { format: 'sw-revival-save', version: 2, mode: 'galactic', name: 'Disposable playset save', setup: { campaign: 'Fixture' }, galaxy: { planets: [] }, content: { edition: 'foc', mods: metadata.map(m => ({ ...m, source: 'mounted' })) } };
+    const selectSave = () => filePicker.setInputFiles({ name: 'fixture.swrsave', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(save)) });
+    await selectSave();
+    await btn('Prepare recorded playset').click();
+    const verified = f.getByRole('link', { name: 'Open verified playset in a new tab' });
+    await verified.waitFor();
+    assert.equal(await verified.getAttribute('href'), gameUrl);
+    save.content.mods[0].files = 'inv1:' + '0'.repeat(64);
+    await selectSave();
+    await btn('Prepare recorded playset').click();
+    await f.getByText(/Installed Workshop files differ from this save/).waitFor();
+    assert(!(await verified.isVisible()));
+    console.log('PASS Save-to-playset Recovery: exact order opens the same origin; changed revisions refuse without switching profiles');
     assert.equal(
       await (await game.request.get(new URL('/asset/Data/priority.txt', gameUrl).href)).text(),
       ids[0],
       'First item wins real asset lookup'
     );
+    if (process.env.EW_CHECK_FINAL_WORKSHOP) {
+      await f.getByText('Playset safety & portability', { exact:true }).click();
+      await btn('Check dependencies').click();
+      await f.getByText(/no local dependency declaration/).first().waitFor();
+      const exported = page.waitForEvent('download');
+      await btn('Export playset lockfile').click();
+      const lock = JSON.parse(require('node:fs').readFileSync(await (await exported).path(),'utf8'));
+      assert.deepEqual(lock.mods.map(m=>m.workshop),[ids[0],'33']);
+      const picker = f.getByLabel('Playset lockfile');
+      const select = () => picker.setInputFiles({ name:'fixture.swrplayset', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(lock)) });
+      await select();
+      await btn('Verify and prepare locked playset').click();
+      const separate = f.getByRole('link',{name:'Open separate game'});
+      await separate.waitFor();
+      assert.equal(await separate.getAttribute('href'),gameUrl);
+      lock.mods[0].files='inv1:'+'0'.repeat(64);
+      await select();
+      await btn('Verify and prepare locked playset').click();
+      await f.getByText(/files differ from this save or lockfile/).last().waitFor();
+      assert(!await separate.isVisible());
+      await btn('Prepare clean stock game').click();
+      await separate.waitFor();
+      const clean = await separate.getAttribute('href');
+      assert.notEqual(clean,gameUrl);
+      assert.match(await (await fetch(clean)).text(), /name="swr-clean-stock"/);
+      assert.deepEqual(await (await fetch(new URL('/api/mounted',clean))).json(),[]);
+      assert.deepEqual(await order.allTextContents(),['Thrawn’s Revenge','Screen group']);
+      console.log('PASS Workshop portability: dependency report, exact lockfile, mismatch refusal, stock-only safe origin, unchanged working order');
+    }
     await game.close();
     // Only mutate our temp inventory. Handoff did not install 66. Explicit refresh discovers it.
     createItem('66', 'Newly local');
@@ -306,8 +358,9 @@ async function check() {
     // Standalone playset: mounted doesn't mean installed; no Steam builder actions.
     await ctx.route('http://127.0.0.1:9048/exchange', r => r.fulfill({ contentType: 'text/html', body: shell(false) }));
     await page.goto('http://127.0.0.1:9048/exchange');
-    await page.getByRole('heading', { name: 'Screen group', exact: true }).waitFor();
-    assert.equal(await page.locator('[data-mod]').count(), 2);
+    const mountedItems = page.locator('[data-mod]');
+    try { await mountedItems.first().waitFor(); } catch (e) { console.error(await page.locator('body').innerText()); throw e; }
+    assert.equal(await mountedItems.count(), 2);
     assert.equal(await page.getByRole('button', { name: 'Add to playset' }).count(), 0);
     assert.equal(await page.getByRole('link', { name: 'Manage local mods' }).getAttribute('href'), 'index.html');
     assert.equal(await page.getByRole('button', { name: /installed/i }).count(), 0);

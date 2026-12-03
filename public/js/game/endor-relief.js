@@ -106,7 +106,7 @@ export function reliefPatch(ground, t, heights, donorBySlot = null, composition 
     firstCorner = new Uint8Array(4),
     displacement = new Float64Array(4),
     corners = [0, 1, 5, 2],
-    coverWeights = new Float64Array(7);
+    coverWeights = new Float64Array(composition?.slots?.length||7);
   function physicalHeight(s, x, y, z) {
     const u = U.texU.value[s],
       v = U.texV.value[s],
@@ -294,7 +294,7 @@ export function reliefPatch(ground, t, heights, donorBySlot = null, composition 
                     composition.sample(x, y, coverWeights);
                     let total = 0,
                       natural = 0;
-                    for (let k = 0; k < 7; k++)
+                    for (let k = 0; k < coverWeights.length; k++)
                       if (coverWeights[k] > 0) {
                         const s = composition.slots[k],
                           ht = physicalHeight(s, x, y, z),

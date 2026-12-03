@@ -1,12 +1,12 @@
-// Run on the mounted Universal host with an isolated Chrome profile. No game/window settings are changed on the host.
-const { chromium } = require('playwright-core');
+// Run on the mounted Universal host with an isolated Brave profile. No game/window settings are changed on the host.
+const { launchBrave } = require('./brave-browser.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const out = path.resolve(process.env.HDR_SHOTS || 'tools/baselines/hdr');
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(90000);

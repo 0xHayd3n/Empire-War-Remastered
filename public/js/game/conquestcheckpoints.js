@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { cycleNumber } from './galacticeconomy.js';
 import { snapshot, putSave } from './savegame.js';
 import { viewOptions as prefs } from './viewpreferences.js';
+import { archiveCycle, checkpointBranch, newCheckpointBranch } from './checkpoint-history.js';
 
 export const cycleSlot = 'conquest-cycle';
 const clocks = new WeakMap();
@@ -9,7 +10,8 @@ const clocks = new WeakMap();
 export function saveBeforeConflict(game) {
   if (game.noSave || game.net || game.setup.net || (game.setup.menuFamily === 'conquest' && !prefs.saveBeforeBattle)) return;
   try {
-    return putSave(snapshot(game, db.t('TEXT_GUI_AUTO_SAVE')), 'autosave').catch(e => console.warn('Pre-battle save unavailable', e));
+    const branch = game.setup.menuFamily === 'conquest' && checkpointBranch(game.setup.checkpointBranch);
+    return putSave(snapshot(game, db.t('TEXT_GUI_AUTO_SAVE')), branch ? `conquest-prebattle-${branch}` : 'autosave').catch(e => console.warn('Pre-battle save unavailable', e));
   } catch (e) {
     console.warn('Pre-battle save unavailable', e);
   }
@@ -58,8 +60,11 @@ export function cycleCheckpoint(game) {
     game.message?.('The cycle checkpoint could not be saved. Use a manual save or download from the Save menu.');
   };
   try {
-    clock.writing = putSave(snapshot(game, `Cycle checkpoint · ${game.saveName()}`), cycleSlot)
-      .catch(failed)
+    let branch = checkpointBranch(game.setup.checkpointBranch);
+    if (!branch && prefs.checkpointHistory) game.setup.checkpointBranch = branch = newCheckpointBranch();
+    const snap = snapshot(game, `Cycle checkpoint · ${game.saveName()}`);
+    const write = branch && prefs.checkpointHistory ? archiveCycle(snap, branch) : putSave(snap, branch ? `${cycleSlot}-${branch}` : cycleSlot);
+    clock.writing = write.catch(failed)
       .finally(() => {
         clock.writing = null;
       });

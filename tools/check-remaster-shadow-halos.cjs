@@ -1,6 +1,6 @@
 // A real rock cluster and deployed infantry. Measure *where* contact darkens the final
 // frame, not just how many pixels changed. Keep the cast maps identical during masking.
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 const { PNG } = require('pngjs');
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
@@ -49,7 +49,7 @@ function evidence(frames) {
 }
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const p = await browser.newPage({ viewport: { width: 1120, height: 720 }, deviceScaleFactor: 1 }),
       errors = [];

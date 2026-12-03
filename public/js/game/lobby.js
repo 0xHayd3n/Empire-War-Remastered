@@ -307,7 +307,7 @@ function bindStaging(dlg, model, { factions, start, audio, cancel, matchOnly }) 
   return true;
 }
 
-export async function advancedOptions(st, matchOnly = false) {
+export async function advancedOptions(st, matchOnly = false, offerCoop = false, multiplayer = false) {
   const dlg = await openDialog('IDD_INTERNET_STAGING_DIALOG_ADVANCED_SKIRMISH_OPTIONS');
   if (!dlg) return;
   if (typeof st.shooter !== 'boolean') st.shooter = !!globalThis.shooterMode;
@@ -356,7 +356,10 @@ export async function advancedOptions(st, matchOnly = false) {
   const popText = () => dlg.setText('IDC_POP_CAP_VALUE', st.popCap ? st.popCap.toLocaleString() : T('TEXT_DEFAULT', 'Default'));
   const like = dlg.def.controls.find(c => c.id === 'IDC_ALLOW_HEROES');
   const fog = dlg.ctl('IDC_ALLOW_HEROES').cloneNode(true);
+  // Reuse the appearance, not the disabled state of the stock control.
   fog.classList.remove('off', 'on');
+  fog.removeAttribute('aria-disabled');
+  delete fog.dataset.id;
   fog.style.left = like.x + 300 + 'px';
   fog.style.width = '220px';
   fog.lastChild.textContent = 'Fog of War';
@@ -367,13 +370,65 @@ export async function advancedOptions(st, matchOnly = false) {
   dlg.el.appendChild(fog);
   const gun = fog.cloneNode(true);
   gun.style.top = parseFloat(fog.style.top || like.y) + 30 + 'px';
-  gun.lastChild.textContent = 'Battlefront mode (land)';
+  gun.lastChild.textContent = 'Battlefront mode';
   gun.classList.toggle('on', !!st.shooter);
+  // multiplayer: the host may keep the game listed and open while the battle runs
+  const hot = multiplayer ? fog.cloneNode(true) : null;
+  const showHot = () => {
+    if (!hot) return;
+    hot.classList.toggle('on', !!st.hotjoin);
+    hot.setAttribute('aria-checked', String(!!st.hotjoin));
+  };
   gun.onclick = () => {
     st.shooter = !st.shooter;
     gun.classList.toggle('on', st.shooter);
+    showHot();
   };
+  const paintCoop = () => {
+    if (!offerCoop) return;
+    gun.classList.toggle('on', !!st.reserveHandoff);
+    gun.setAttribute('aria-checked', String(!!st.reserveHandoff));
+  };
+  if (offerCoop) {
+    gun.lastChild.textContent = 'Co-op reserve handoff (experimental)';
+    gun.tabIndex = 0;
+    gun.setAttribute('role', 'checkbox');
+    paintCoop();
+    gun.onclick = () => {
+      st.reserveHandoff = !st.reserveHandoff;
+      if (st.reserveHandoff) st.hotjoin = false;
+      paintCoop();
+      showHot();
+    };
+    gun.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) gun.click();
+    };
+  }
   dlg.el.appendChild(gun);
+  if (hot) {
+    hot.style.top = parseFloat(gun.style.top) + 30 + 'px';
+    hot.lastChild.textContent = 'Hot join';
+    hot.title = 'Let players take open slots after the match starts. Not combined with co-op reserve handoff.';
+    hot.tabIndex = 0;
+    hot.setAttribute('role', 'checkbox');
+    hot.onclick = () => {
+      st.hotjoin = !st.hotjoin;
+      if (st.hotjoin) st.reserveHandoff = false;
+      showHot();
+      paintCoop();
+    };
+    hot.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) hot.click();
+    };
+    dlg.el.appendChild(hot);
+    showHot();
+  }
   show();
   return new Promise(done => {
     dlg.on('IDC_BUTTON_ACCEPT', () => {
@@ -392,7 +447,11 @@ export async function advancedOptions(st, matchOnly = false) {
       st.popCap = 0;
       st.fog = true;
       st.shooter = false;
+      st.reserveHandoff = false;
+      st.hotjoin = false;
       gun.classList.toggle('on', false);
+      if (offerCoop) gun.setAttribute('aria-checked', 'false');
+      showHot();
       show();
     });
   });

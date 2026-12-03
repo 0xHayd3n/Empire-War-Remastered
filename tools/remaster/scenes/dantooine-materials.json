@@ -1,0 +1,20 @@
+{
+  "job": "5405ae26b9d75d50938c7d4a39aa950fd85785dc826e2d82b6bdd399422f8fd4",
+  "map": "_MP_LAND_DANTOOINE.TED",
+  "stamp": "8bd0c3b0fb59f2cfa2f6682a29d3b16a6884d9ab9f7a5e1e7fd4aa84d01bfb35",
+  "legend": {
+    "meadow-turf": {"neighbors":"Sward and weathered loam.","forbid":"Active trail centre and sheer stone.","near":"Fine matte organic grain.","mid":"Read as a connected shoulder.","broad":"Olive mantle, not a tile field."},
+    "steppe-sward": {"neighbors":"Turf, fine gravel and occasional soil.","forbid":"Exposed crest faces and active aprons.","near":"Short pasture at boot scale.","mid":"Dry interrupted pasture patches.","broad":"Warm pasture distinct from rock."},
+    "fan-gravel": {"neighbors":"Worn ground, ledge foot and sward.","forbid":"Deep pools and paved pads.","near":"Fine pebbles, not cobbles.","mid":"Natural broken edge at the slope foot.","broad":"Quiet ochre gravel sheets."},
+    "track-earth": {"neighbors":"Gravel fan and pasture shoulder.","forbid":"Steep exposed rock or water bed.","near":"Compacted fine particles underfoot.","mid":"Worn crossing around the ruin.","broad":"A legible crossing, not a road grid."},
+    "bed-gravel": {"neighbors":"Sediment bars, mud and gravel fan.","forbid":"Dry plateau summits and pads.","near":"Stream-sized grains and stones.","mid":"Fine deposition near channel edges.","broad":"Low broken strip below the pasture."},
+    "rock": {"neighbors":"Gravel apron and weathered soil.","forbid":"Dominating level muster and wet bed.","near":"Check grain on oblique rock and side pan.","mid":"Foot debris gives way to exposed ledge.","broad":"Broken ledges, not a painted cliff stripe."},
+    "mud": {"neighbors":"Bed gravel and damp soil.","forbid":"High dry flats and exposed crest.","near":"Fine rather than blocky mineral grain.","mid":"Isolated wet sediment pockets.","broad":"Subordinate to the pasture and rock."},
+    "concrete": {"neighbors":"Only the real pad footprint and natural fallback.","forbid":"Wilderness and ruins outside live construction.","near":"Intentional aligned manufactured grain.","mid":"An abrupt real construction boundary.","broad":"A footprint, never a repeated field."}
+  },
+  "regions": [
+    {"view":"ruin-squad","role":"natural-edge","cause":"Wear links compact ground and shallow gravel beside the ruin; taller slopes expose rock.","scale":"Read stone and loose gravel at infantry scale; the ruin itself is not a terrain material sample."},
+    {"view":"ruin-crossing","role":"natural-edge","cause":"Exposed ledge grades into granular runout and a worn crossing; keep the shoulder legible.","scale":"Use the low view and pan to check whether grain crawls along the slope.","area":[{"slots":[16,15,17],"share":[0.10,0.38]},{"slots":[28,24],"share":[0.48,0.83]}],"edge":{"slots":[[16,15,17],[28,24]],"transect":[[2220,2140],[2260,2140]],"maxMixed":40,"points":[[0.42,0.43],[0.65,0.48]],"basis":"Bare lower face at left and open crossing below the lower ruin wall.","minContrast":0.05,"keepStock":0.75}},
+    {"view":"command","role":"open-control","cause":"Keep the muster open and understated rather than manufacturing extra pavement or an abrupt path.","scale":"Retain broad clear ground for units; close detail can recede.","area":[{"slots":[28,24],"share":[0.65,0.96]}]}
+  ]
+}

@@ -284,6 +284,16 @@ function startLeg(galaxy, fleet, a, b) {
   fleet.pos = fleet.leg.from.slice();
 }
 
+export function directTravelSeconds(g, fleet, to) {
+  const from = fleet.planet;
+  if (to === from || !g.links[from]?.some(l => l.to === to)) return null;
+  const speed = baseSpeed(fleet) * legFactor(g, from, to, fleet.owner);
+  if (!(speed > 0)) return null;
+  const preview = { ...fleet };
+  startLeg(g, preview, from, to);
+  return legFrames(preview.leg) / LOGIC_FPS;
+}
+
 function legFrames(L) {
   const len = Math.hypot(L.to[0] - L.from[0], L.to[1] - L.from[1], L.to[2] - L.from[2]);
   return Math.max(1, Math.floor(len / L.speed - 2) + 1);

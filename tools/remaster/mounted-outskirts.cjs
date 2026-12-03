@@ -1,7 +1,7 @@
 // A visible sky is correct above an oblique skyline. Test for backdrop *below* the
 // skyline, not for a globally sky-free image. Keep the real HUD on for every capture.
 const path = require('node:path');
-module.exports = async (body, page, out, PNG) => {
+module.exports = async (body, page, out, PNG, { reverse = [] } = {}) => {
   const { rimViews } = await import('./outskirts.mjs');
   // Let the launch message expire normally; its CSS fades on wall time even in a
   // frozen battle and would contaminate whole-skyline A/Bs. Do not hide the HUD.
@@ -151,6 +151,21 @@ module.exports = async (body, page, out, PNG) => {
           audit.control = { before: prior, after: s.exposed };
           audit.rollback = { changed: diff(original, await shot(null, { on: false, file: stem + '-restored' }), band, false).exposed };
         }
+      }
+    }
+    if (reverse.length) {
+      audit.reverse = [];
+      for (const view of reverse) {
+        const s = audit.samples.find(r => r.view === view && r.band === 'maximum');
+        if (!s) throw Error('Unknown rim reverse view: ' + view);
+        const c = s.c.map((v, i) => i === 4 ? v + Math.PI : v);
+        const shot = async (bg, file) => {
+          await body.evaluate((_, a) => rimShot(a), { c, bg, hide: false, trim: false });
+          return PNG.sync.read(await page.screenshot(file ? { path: path.join(out, file) } : {}));
+        };
+        const result = diff(await shot(0), await shot(0x00ff60), 'maximum', true);
+        await shot(null, `outskirts-${view}-reverse.png`);
+        audit.reverse.push({ view, c, ...result, boundsUnchanged: true });
       }
     }
     audit.boundsUnchanged = true;

@@ -1,5 +1,14 @@
 import { simRandom } from './simrandom.js';
 
+// Deterministic projectile/terrain changes are opt-in for new local battles.
+export const PROJECTILE_SWEEP_RULE = 9;
+
+// Authored range takes precedence over lifetime (callers may exempt a category).
+export function remainingFlight(age, flown, speed, reach, life) {
+  if (reach > 0) return flown >= reach ? 0 : speed > 0 ? (reach - flown) / speed : Infinity;
+  return life > 0 ? Math.max(0, life - age) : Infinity;
+}
+
 export const CAT = {
   DEFAULT: 0,
   MISSILE: 1,
@@ -14,6 +23,10 @@ export const CAT = {
 };
 
 export const categoryOf = P => (P._cat ??= CAT[P.str('Projectile_Category').trim().toUpperCase()] ?? 0);
+
+export function projectileImpactCue(projectile) {
+  return projectile.str('Projectile_SFXEvent_Detonate').trim() || projectile.str('Projectile_SFXEvent_Detonate_Reduced_By_Armor').trim();
+}
 
 export const aimsOff = cat => cat < 8 && ((0xd9 >> cat) & 1) === 1;
 

@@ -1,0 +1,150 @@
+/* Separate the pause light from the interactive overlay. The rim sits just
+   above the battlefield canvas, behind every HUD control. */
+.game-pause-ui,
+.game-pause-rim {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.game-pause-ui {
+  z-index: 55;
+}
+.game-pause-rim {
+  z-index: 2;
+}
+.game-pause-rim:not(.game-pause-edge),
+body:has(#cmdbar[data-battle-line]) > .game-pause-rim {
+  display: none;
+}
+.game-pause-edge {
+  --frost: clamp(14px, 3.6vmin, 38px);
+  box-shadow:
+    inset 0 0 0 1px #d3eff7aa,
+    inset 0 0 var(--frost) #9bd0e8a3;
+  background: radial-gradient(ellipse 24% 32% at 0 0, #b4dce555, transparent 92%),
+    radial-gradient(ellipse 24% 32% at 100% 100%, #b4dce544, transparent 92%);
+  animation: game-pause-breathe 3.2s ease-in-out infinite alternate;
+}
+@keyframes game-pause-breathe {
+  from {
+    opacity: 0.52;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-pause-edge {
+    animation: none;
+  }
+}
+.game-pause-ui[hidden],
+.game-pause-play[hidden],
+body:has(#cmdbar[data-battle-line] .deck-map-playback > [data-component='B_PLAY_PAUSE_T']:not([hidden]))
+  > .game-pause-ui
+  > .game-pause-play,
+body:has(#menu:not(.hidden)) > .game-pause-ui,
+body:is(.hud-hidden, .cinematic, .shooter-on, .chase-view) > .game-pause-ui:not([data-frost]) {
+  display: none;
+}
+.game-pause-play {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: max(10px, env(safe-area-inset-top));
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #c4dce5aa;
+  border-radius: 50%;
+  background: #0b1b28eb;
+  color: #f1f6f5;
+  box-shadow: 0 2px 6px #0007;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.game-pause-play svg {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.game-pause-play:hover {
+  background: #243b49;
+  border-color: currentColor;
+}
+.game-pause-play:focus-visible {
+  outline: 2px solid #ffe1a2;
+  outline-offset: 3px;
+}
+.game-pause-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.game-pause-event .game-pause-status {
+  left: 50%;
+  top: calc(max(10px, env(safe-area-inset-top)) + 52px);
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  height: auto;
+  padding: 6px 12px;
+  clip-path: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font:
+    600 14px/1.35 system-ui,
+    sans-serif;
+  color: #f1f6f5;
+  background: #0b1b28;
+  border: 1px solid #c4dce5aa;
+}
+/* Battle line already has a live Resume control by the chart. Use the same
+   status text/announcement without washing out the battlefield. */
+body:has(#cmdbar[data-battle-line]) > .game-pause-ui[data-frost] > .game-pause-status {
+  top: max(clamp(62px, 11vh, 116px), calc(env(safe-area-inset-top) + 58px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  height: auto;
+  padding: 8px 28px;
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0 50%);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  font: 700 clamp(20px, 3.3vh, 30px)/1.2 var(--ui-font);
+  color: #ceebf5;
+  background: #101f2c;
+  border: 0;
+  box-shadow: inset 0 1px #5f7b8b;
+  text-shadow: 0 1px 2px #050b10;
+}
+.game-pause-sample {
+  position: absolute;
+  z-index: 0;
+  animation: none;
+}
+.game-pause-sample button {
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .game-pause-edge {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .game-pause-play:focus-visible {
+    outline-color: Highlight;
+  }
+}

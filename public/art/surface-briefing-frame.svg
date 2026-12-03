@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="48" viewBox="0 0 128 48">
+  <!-- Nine-sliced by the surface deck. Keep the notch, cut corner and line
+       weight fixed as reports reflow, rather than stretching a screenshot. -->
+  <path d="M4.5 1H36l5 5 5-5h75l6 6v36.5a3.5 3.5 0 0 1-3.5 3.5H4.5A3.5 3.5 0 0 1 1 43.5v-39A3.5 3.5 0 0 1 4.5 1Z" fill="#101113" fill-opacity=".78" stroke="#b9b9b6" stroke-opacity=".56" stroke-width="1.15"/>
+</svg>

@@ -9,8 +9,13 @@ import { battleHostile } from './galacticbattles.js';
 import { openDialog } from './dialogs.js';
 import { intelligence, VIS } from './galacticfog.js';
 import { fleetsVisibleAt } from './orbitpanes.js';
+import { fleetReadiness, mountFleetReadiness } from './fleet-readiness.js';
+import { battleRisk, paintBattleRisk } from './battle-risk.js';
+import { landingChoices, mountLandingWave } from './landing-wave.js';
+import { reliefStage } from './relief-operation.js';
 
 const key = x => String(x || '').toUpperCase();
+const shellParent = (ui, name) => ui.shells.get(name).root;
 export const PENDING_SHELLS = ['PENDING_BATTLE_SHELL', 'STORY_PENDING_BATTLE_SHELL'];
 const SHELLS = PENDING_SHELLS;
 const color = s => {
@@ -81,13 +86,12 @@ export class PendingBattle {
     return !!p.station && sides.has(key(p.owner)) && flagged(p.station);
   }
   allowed(request) {
-    return !this.restricted(request.p) && !this.forbidden(request);
+    return !this.restricted(request.p) && !this.forbidden(request) && !reliefStage(this.game.galaxy, request);
   }
   single(request) {
     return (
       db.constants.bool('AlwaysBypassAutoResolve') ||
-      this.restricted(request.p) ||
-      this.forbidden(request) ||
+      !this.allowed(request) ||
       this.tutorial() ||
       !!this.game.pendingLinkedTactical
     );
@@ -267,6 +271,7 @@ export class PendingBattle {
   }
 
   fight(request) {
+    if (request.options?.opening && !landingChoices(this.game, request).includes(request.options.opening)) delete request.options.opening;
     this.game.startBattle(request.p, request.attacker, request.defender, request.mode, request.options);
     if (request.linked && this.game.battle) this.game.battle.linked = request.linked;
     return true;
@@ -312,6 +317,17 @@ export class PendingBattle {
     }
     ui.place(this.name, [0, Math.max(768, (1024 * innerHeight) / innerWidth) / 2]);
     this.paint();
+    this.readiness?.remove();
+    this.preview?.remove();
+    if (!game.net && game.galaxy.universalPath) {
+      const shell = shellParent(ui, this.name);
+      const data = fleetReadiness(game.galaxy, request, game.me);
+      const label = t => nameOf(t) || 'Unknown unit';
+      if (data) this.readiness = mountFleetReadiness(shell, data, label);
+      if (request.mode === 'space' && this.name === SHELLS[0] && this.allowed(request) && !request.linked)
+        this.preview = paintBattleRisk(shell, battleRisk(game, request), label);
+      else if (request.mode === 'land') this.preview = mountLandingWave(shell, game, request);
+    }
     ui.play(this.name);
     return true;
   }
@@ -437,6 +453,10 @@ export class PendingBattle {
     const game = this.game,
       request = this.request;
     this.generation++;
+    this.readiness?.remove();
+    this.readiness = null;
+    this.preview?.remove();
+    this.preview = null;
     if (request) {
       for (const n of SHELLS) game.scriptUI?.visibility(n, false);
       game.radar?.flash(request.p, false);

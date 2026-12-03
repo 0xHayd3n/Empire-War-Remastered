@@ -1,6 +1,6 @@
 // Installed-library benchmark. All times use the game document's clock, not Playwright's
 // locator polling. Only the UI drives selection. A dark fallback globe is not ready art.
-const { chromium } = require('playwright-core'),
+const { launchBrave } = require('./brave-browser.cjs'),
   { spawn } = require('node:child_process'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -16,7 +16,7 @@ const { chromium } = require('playwright-core'),
       s.stdout.on('data', d => d.toString().includes('Universal game:') && ok());
       s.once('exit', () => no(Error('Test server exited')));
     });
-    browser = await chromium.launch({ channel: 'chrome' });
+    browser = await launchBrave();
     for (let n = 0; n < Number(process.env.SWR_SWITCH_SESSIONS || 3); n++) {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
       page.setDefaultTimeout(120000);

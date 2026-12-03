@@ -1,5 +1,5 @@
 import { BUILD } from '../build.js';
-import { contentNow } from '../content.js';
+import { contentDifferences, contentNow, loadContent } from '../content.js';
 import { stageStart } from './transit.js';
 import { isPlainObject } from './plainobject.js';
 
@@ -41,8 +41,10 @@ export async function captureReplay(game) {
     content: contentNow(),
     setup: plainSetup(setup),
     until: log.step,
+    ...(game.setup.replay?.takeover && !game.replayTakeoverWaiting ? { forkStep: game.setup.replay.until } : {}),
     inputs: log.inputs,
-    checks: log.checks
+    checks: log.checks,
+    timeline: log.timeline || []
   };
 }
 
@@ -68,6 +70,41 @@ export async function readReplayFile(file) {
   return replay;
 }
 
-export function startReplay(replay) {
-  stageStart({ ...replay.setup, replay: { inputs: replay.inputs, checks: replay.checks || [], until: replay.until } });
+export async function replayContentWarning(replay) {
+  const differences = contentDifferences(replay.content, await loadContent());
+  if (!differences.length) return null;
+  const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
+  return `This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`;
+}
+
+export function startReplay(replay, moment = null) {
+  const until = moment ? Math.min(replay.until, Math.max(1, moment.until)) : replay.until;
+  const forkStep = replay.forkStep;
+  return stageStart({
+    ...replay.setup,
+    replay: {
+      inputs: replay.inputs,
+      checks: replay.checks || [],
+      until,
+      ...(!moment?.takeover && Number.isSafeInteger(replay.until) && replay.until >= 1 ? {
+        review: {
+          end: replay.until, version: replay.version, build: replay.build, saved: replay.saved, content: replay.content,
+          // Export the recorded setup, not the settings normalized by the running game.
+          setup: replay.setup,
+          ...(Number.isSafeInteger(forkStep) && forkStep >= 1 && forkStep < replay.until ? { forkStep } : {}),
+          timeline: replay.timeline || [], bookmarks: Array.isArray(replay.bookmarks) ? replay.bookmarks.slice(0, 24) : [], viewer: moment?.viewer
+        }
+      } : {}),
+      ...(moment ? { focus: { x: moment.x, y: moment.y }, ...(moment.takeover ? { takeover: true } : {}) } : {})
+    }
+  });
+}
+
+export function downloadReplay(replay, name = 'battle-original') {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(replay)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name + REPLAY_EXT;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

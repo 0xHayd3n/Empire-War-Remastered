@@ -151,7 +151,6 @@ export class ArmorDamage {
       return false;
     if (time - (this.globalTime ?? -Infinity) < 0.075) return false;
     this.globalTime = time;
-    this.last.set(u, time);
     root.updateWorldMatrix(true, true);
     const point = new T.Vector3(x, y, z),
       local = new T.Vector3(),
@@ -198,6 +197,9 @@ export class ArmorDamage {
       this.rows.set(obj, row);
     } else obj.geometry.dispose();
     obj.geometry = row.current = newGeo;
+    // Only a real cut spends the per-unit window; a rejected projection must not
+    // block the next valid hit on the same unit.
+    this.last.set(u, time);
     row.hits++;
     row.breaches = (row.breaches || 0) + Number(breach);
     return true;

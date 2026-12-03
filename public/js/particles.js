@@ -7,6 +7,7 @@ import { puffShader } from './fieldreceivers.js';
 import { dustSpriteShader } from './immersive-weather.js';
 import { lighting, blastLights } from './model.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
+import { compactParticleDirection } from './gpu/env.js';
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
@@ -400,7 +401,7 @@ const BATCH_MIN = 256,
   BATCH_SHRINK_SETS = 1200;
 
 export class Batch {
-  constructor(texture, additive, noDepth, heat, frames, dustAir) {
+  constructor(texture, additive, noDepth, heat, frames, dustAir, stretch = null) {
     this.cap = BATCH_MIN;
     this.count = 0;
     this.peak = 0;
@@ -424,17 +425,20 @@ export class Batch {
           vec3 at = center.xyz;
           if (slot >= 0.0) {
             vec4 fa = texelFetch(frames, ivec2(0, int(slot + 0.5)), 0), fb = texelFetch(frames, ivec2(1, int(slot + 0.5)), 0);
-            float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x);
-            float lx = at.x * co + at.z * so, lz = at.z * co - at.x * so;
-            at = vec3(fa.x + cr * lx - sr * at.y, fa.y + sr * lx + cr * at.y, fa.z + lz);
+            float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x), cq = cos(fb.y), sq = sin(fb.y);
+            float lx = at.x * co + at.z * so, rz = at.z * co - at.x * so;
+            float ly = at.y * cq + rz * sq, lz = rz * cq - at.y * sq;
+            at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
           }
           vec4 mv = viewMatrix * vec4(at, 1.0);
           if (dir.w > 0.0) {
             vec3 v = mat3(viewMatrix) * dir.xyz;
             float sp = length(v.xy);
             if (sp > 0.0) {
-              vec4 c0 = projectionMatrix * mv, c1 = projectionMatrix * vec4(mv.xyz + normalize(v) * 100.0, 1.0);
-              vec2 d = (c1.xy / c1.w - c0.xy / c0.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+              // A fixed 100-unit endpoint falls behind the eye up close, so dividing by its clip w flipped the axis.
+              // The projected direction is a homogeneous delta, so no finite endpoint is needed.
+              vec4 c0 = projectionMatrix * mv, cv = projectionMatrix * vec4(normalize(v), 0.0);
+              vec2 d = (cv.xy * c0.w - c0.xy * cv.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
               float dl = length(d);
               if (dl > 0.0) {
                 vec2 u = d / dl, w = vec2(u.y, -u.x);
@@ -462,6 +466,8 @@ export class Batch {
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor
     });
+    // Only an explicit batch descriptor can rule out future stretch data.
+    this.material.userData.particleStretch = stretch;
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = additive ? 5 : 3;
@@ -486,6 +492,15 @@ export class Batch {
     geo.instanceCount = 0;
     this.mesh.geometry = geo;
     old.dispose();
+  }
+  // The texture belongs to the load cache and can be shared by a batch per blend
+  // mode, so only what this batch allocated is released here.
+  dispose() {
+    liveBatches.delete(this);
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    this.count = 0;
   }
   set(count, center, tint, cell, slot, dir) {
     this.peak = Math.max(this.peak, count);
@@ -585,33 +600,41 @@ export class ParticleManager {
     this.worker.onerror = e => console.warn('particles: the thread failed', e.message || e);
   }
 
-  // a battle or galaxy that ends hands its particles back: the thread stops, and nothing kept at module level
-  // (the depth list of batches) still reaches this scene, so the old scene can be collected
+  // The manager owns the worker, its simulation and every batch drawn for this scene.
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
     this.worker.onmessage = this.worker.onerror = null;
     this.worker.terminate();
-    this.kept?.[0]?.material.uniforms.map.value.dispose();
-    for (const b of [...this.batches.values(), ...(this.kept || [])]) b.dispose();
+    for (const b of this.batches.values()) b.dispose();
     this.batches.clear();
+    for (const b of this.kept || []) b.dispose();
     this.kept = null;
     this.systems.length = 0;
     this.byId.clear();
     this.sent.clear();
+    this.freeSlots.length = 0;
+    this.spare = null;
+    this.framesSpare = null;
     this.frameTex.dispose();
-    this.spare = this.framesSpare = null;
+    this.keptTex?.dispose();
+    this.heatScene = null;
+    this.busy = false;
+    this.total = 0;
   }
 
   prepare(renderer, camera) {
     if (this.kept || this.disposed) return;
-    const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    const tex = (this.keptTex = new THREE.DataTexture(new Uint8Array(4), 1, 1));
     tex.needsUpdate = true;
     this.kept = [
       [false, false],
       [true, false],
       [false, true]
     ].map(([additive, heat]) => new Batch(tex, additive, false, heat, this.frames, this.dustAir));
+    if (compactParticleDirection && renderer.device)
+      for (const [additive, heat] of [[false, false], [true, false], [false, true]])
+        this.kept.push(new Batch(tex, additive, false, heat, this.frames, this.dustAir, false));
     const g = new THREE.Group();
     for (const b of this.kept) {
       b.mesh.visible = true;
@@ -636,7 +659,7 @@ export class ParticleManager {
       if (!b) {
         if (!o.desc) continue;
         const d = o.desc;
-        b = new Batch(loadTexture(d.texture, { repeat: false }), d.additive, d.noDepth, d.heat, this.frames, this.dustAir);
+        b = new Batch(loadTexture(d.texture, { repeat: false }), d.additive, d.noDepth, d.heat, this.frames, this.dustAir, d.stretch);
         this.batches.set(o.key, b);
         (d.heat && this.heatScene ? this.heatScene : this.scene).add(b.mesh);
       }
@@ -719,6 +742,7 @@ export class ParticleManager {
     d[i + 2] = f.z;
     d[i + 3] = f.rot;
     d[i + 4] = f.roll || 0;
+    d[i + 5] = f.pitch || 0;
   }
 
   burst(name, x, y, z, scale = 1, maxEmit = 2.5) {
@@ -789,6 +813,7 @@ export class ParticleManager {
         frames[k + 20] = f.vz || 0;
         frames[k + 21] = !camera || _frustum.intersectsSphere(_near.set(_nearAt.set(f.x, f.y, f.z), 400)) ? 1 : 0;
         frames[k + 22] = f.energy ?? 1;
+        frames[k + 23] = f.pitch || 0;
         k += FRAME;
       }
       list[n++] = h;

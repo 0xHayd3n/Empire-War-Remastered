@@ -20,7 +20,9 @@ function sizes(leaf) {
     const extra = layout && !subtitle[2].toLowerCase().split(' ').includes(layout) ? ' · ' + layout[0].toUpperCase() + layout.slice(1) : '';
     return [subtitle[1], subtitle[2] + extra];
   }
-  const suffix = /^(.+?)(?:\s+[-–—]\s+|\s+)(Large|Medium|Small|Lite|Standard|Grand)$/i.exec(title);
+  // A native selector can append an estimated planet count to a size name.
+  // The atlas shows its own count separately; the suffix is still the size.
+  const suffix = /^(.+?)(?:\s+[-–—]\s+|\s+)(Large|Medium|Small|Lite|Standard|Grand)(?:\s+\(~?\d+\))?$/i.exec(title);
   if (suffix) return [suffix[1], suffix[2]];
   const layout = /^(Full|Lite) (.+ Layout)$/i.exec(title);
   return layout && [layout[2], layout[1]];

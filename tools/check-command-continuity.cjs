@@ -2,9 +2,9 @@
 // jumps to its family. Count actual canvas pixels, not cached-model or DOM flags.
 // Directory picks now name one exact roster under its family grouping key.
 const assert = require('node:assert/strict'),
-  { chromium } = require('playwright-core');
+  { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] });
+  const b = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await b.newPage({ viewport: { width: 1280, height: 820 } }),
       errors = [];

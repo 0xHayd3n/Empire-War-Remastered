@@ -28,7 +28,7 @@ export function planetPool() {
     const { q } = job;
     try {
       worker.postMessage({ ...q, backplate: hasPlate ? null : q.backplate });
-      if (q.pass !== 'backdrop') hasPlate = true;
+      if (q.backplate) hasPlate = true;
       if (!q.laneKit) for (const w of q.worlds) names.add(w[0]);
     } catch (e) {
       job.reject(e);

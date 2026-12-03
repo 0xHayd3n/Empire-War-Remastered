@@ -100,6 +100,8 @@ export async function videoTab(panel, game, signal) {
   );
   const land = group(pages['Graphics Quality'], 'Land battle lighting');
   const tune = (k, v) => { gfx[k]=v; storeGfx(); };
+  check(land, 'Linear land lighting', gfx.landSceneLight === true, on => tune('landSceneLight', on),
+    'WebGPU preview: mixes ground and effects before bloom and display in strategy battles. Uses more video memory. WebGL keeps the current lighting.');
   slider(land,'Foreground foliage fade',gfx.canopyFade,0,1,.05,v=>tune('canopyFade',v),percent,'See units through nearby trees and foliage around the centre of the tactical view. Set to 0% to turn it off.');
   check(land, 'Keep fallen infantry', gfx.keepInfantryBodies === true, on => {
     gfx.keepInfantryBodies = on; storeGfx();
@@ -185,6 +187,8 @@ export async function videoTab(panel, game, signal) {
       gfx.postAA,
       value => saveImage('postAA', value)
     );
+    check(aa, 'Steady battle image', gfx.battleSteady === true, on => saveImage('battleSteady', on),
+      'Filters detail that is too fine to resolve. At native scale, adds bounded edge samples with Standard AA. At reduced scale, keeps your chosen resolution. No frame history.');
     select(
       aa,
       'Texture magnification',
@@ -258,6 +262,8 @@ export async function videoTab(panel, game, signal) {
     syncImage();
     slider(advanced, 'Bloom intensity', gfx.bloomGain, 0, 2, 0.05, v => update({ bloomGain: v }), percent);
     slider(advanced, 'Heat distortion strength', gfx.heatGain, 0, 2, 0.05, v => update({ heatGain: v }), percent);
+    select(advanced, 'Large space battle target', [['0', 'Off'], ['30', '30 FPS'], ['45', '45 FPS'], ['60', '60 FPS']], String(gfx.battleRenderTarget || 0), v => update({ battleRenderTarget: +v }));
+    advanced.append(el('p', 'us-help', 'In large space battles, shrink the distance for shadows and distant extra explosion effects under sustained load. Orders, unit models and fog stay the same.'));
     slider(advanced, 'Particle detail', gfx.particle, 0, 1, 0.05, v => update({ particle: v }), percent);
     slider(
       advanced,

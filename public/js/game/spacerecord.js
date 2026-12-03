@@ -1,6 +1,6 @@
-export const UNIT = 16,
+export const UNIT = 17,
   SHOT = 9,
-  POINT = 5,
+  POINT = 7,
   ABILITY = 5;
 
 export const beamMessage = beam => [
@@ -31,6 +31,12 @@ function sameValue(a, b) {
   return typeof a === 'number' && typeof b === 'number' && a !== a && b !== b;
 }
 
+// Ship orders use targetHp separately; a squadron carries its selected part on the order itself.
+function orderHardpointIndex(order) {
+  const hp = order.kind === 'attack' && order.hp;
+  return hp?.alive && hp.unit === order.target && !hp.unit.dead ? hp.unit.hardpoints.indexOf(hp) : -1;
+}
+
 export class SpaceRecorder {
   constructor(world) {
     this.world = world;
@@ -52,7 +58,19 @@ export class SpaceRecorder {
     this.sentAbilities = new Map();
     this.props = [];
     this.teams = [];
+    this.roster = undefined;
+    this.rosterSignature = '';
     this.world_ = [];
+  }
+
+  // Which players and teams the battle has, sent only when that changes: a story script can bring a faction in
+  // mid-battle or move a player to another side (Make_Ally / Make_Enemy), and the page draws units by their player.
+  recordRoster(w) {
+    const teams = w.teams.map(t => [t.id, t.factionName]),
+      players = [...w.players, ...(w.bystanders || [])].map(p => [p.id, p.team.id, p.team.factionName, p.factionName]),
+      signature = JSON.stringify([teams, players]);
+    this.roster = signature === this.rosterSignature ? undefined : { teams, players };
+    this.rosterSignature = signature;
   }
 
   changed(id, v) {
@@ -93,7 +111,8 @@ export class SpaceRecorder {
       sentOrder[0] === o.kind &&
       sentOrder[1] === (o.x ?? null) &&
       sentOrder[2] === (o.y ?? null) &&
-      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1)
+      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1) &&
+      (sentOrder[4] ?? -1) === orderHardpointIndex(o)
     );
   }
 
@@ -126,7 +145,8 @@ export class SpaceRecorder {
       sentOrder[0] === o.kind &&
       sentOrder[1] === (o.x ?? null) &&
       sentOrder[2] === (o.y ?? null) &&
-      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1)
+      sentOrder[3] === (o.target && !o.target.dead ? o.target.id : -1) &&
+      (sentOrder[4] ?? -1) === orderHardpointIndex(o)
     );
   }
 
@@ -134,8 +154,13 @@ export class SpaceRecorder {
     const w = this.world;
     let live = 0;
     this.props = [];
-    const order = o =>
-      o && o.kind && o.kind !== 'idle' ? [o.kind, o.x ?? null, o.y ?? null, o.target && !o.target.dead ? o.target.id : -1] : null;
+    const order = o => {
+      if (!o?.kind || o.kind === 'idle') return null;
+      const packed = [o.kind, o.x ?? null, o.y ?? null, o.target && !o.target.dead ? o.target.id : -1];
+      const i = orderHardpointIndex(o);
+      if (i >= 0) packed.push(i);
+      return packed;
+    };
     for (const u of w.units) {
       if (u.dead) continue;
       live++;
@@ -181,6 +206,7 @@ export class SpaceRecorder {
       for (const id of this.sent.keys()) if (!seen.has(id)) this.sent.delete(id);
     }
     this.teams = w.teams.map(t => (t.station && !t.station.dead ? t.station.id : -1));
+    this.recordRoster(w);
     this.world_ = [
       w.lastViewerCombat ?? null,
       (w.reveals || []).map(r => [w.teams.indexOf(r.team), r.x, r.y, r.r, r.until === Infinity ? -1 : r.until]),
@@ -232,6 +258,8 @@ export class SpaceRecorder {
       U[o + 13] = u.seenBy || 0;
       U[o + 14] = u.target && !u.target.dead ? u.target.id : -1;
       U[o + 15] = u.aim === undefined ? NaN : u.aim;
+      // Live line of sight, excluding remembered structures.
+      U[o + 16] = u.visMask ?? NaN;
       o += UNIT;
     }
     let np = 0;
@@ -246,22 +274,30 @@ export class SpaceRecorder {
       // Only the hardpoints that changed since the page last heard of them are written: in a big battle nearly all
       // of the thousands of hardpoints are the same from one step to the next.
       let sent = this.sentPoints.get(u.id);
-      if (!sent || sent.length !== hs.length * 3) this.sentPoints.set(u.id, (sent = new Float64Array(hs.length * 3).fill(NaN)));
+      if (!sent || sent.length !== hs.length * 5) this.sentPoints.set(u.id, (sent = new Float64Array(hs.length * 5).fill(NaN)));
       for (let k = 0; k < hs.length; k++) {
         const hp = hs[k],
           alive = hp.alive ? 1 : 0,
           target = hp.target && !hp.target.dead ? hp.target.id : -1,
           health = hp.maxHealth ? hp.health / hp.maxHealth : 1,
-          at = k * 3;
-        if (sent[at] === alive && sent[at + 1] === target && sent[at + 2] === health) continue;
+          // (a turret hardpoint's turn and barrel lift, so the page draws the turret where its shots leave from)
+          yaw = hp.turretPivot ? hp.turretPivot.yaw : 0,
+          pitch = hp.turretPivot ? hp.turretPivot.pitch : 0,
+          at = k * 5;
+        if (sent[at] === alive && sent[at + 1] === target && sent[at + 2] === health && sent[at + 3] === yaw && sent[at + 4] === pitch)
+          continue;
         sent[at] = alive;
         sent[at + 1] = target;
         sent[at + 2] = health;
+        sent[at + 3] = yaw;
+        sent[at + 4] = pitch;
         H[h] = u.id;
         H[h + 1] = k;
         H[h + 2] = alive;
         H[h + 3] = target;
         H[h + 4] = health;
+        H[h + 5] = yaw;
+        H[h + 6] = pitch;
         h += POINT;
       }
     }
@@ -371,7 +407,8 @@ export class SpaceRecorder {
       r: p.r,
       g: p.g,
       b: p.b,
-      missile: !!p.missile
+      missile: !!p.missile,
+      from: p.from ? p.from.id : 0
     });
   }
 

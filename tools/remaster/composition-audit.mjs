@@ -1,5 +1,59 @@
 import { patchMetrics } from './patch-metrics.mjs';
 const unit = v => Number.isFinite(v) && v >= 0 && v <= 1;
+// Separate placement (a hard rule) from local visual leads. Readback is the
+// 20-world-unit control grid, not a pixel-aligned segmentation or shader mip probe.
+export function auditMaterialUse({role, use, sample, region, contrast}) {
+  if (!['natural-edge','built-edge','open-control'].includes(role)) throw Error('Unknown material review role');
+  if (!use || ![use.checked,use.natural,use.built,use.oldIllegal,use.rerouted].every(n=>Number.isInteger(n)&&n>=0) ||
+      !use.natural || use.checked!==use.natural+use.built || use.illegal!==0 || use.oldIllegal!==use.rerouted)
+    throw Error('Ground use failed: unauthorized paving or missing drawn terrain evidence');
+  const {width,height,origin,step,cells,channels}=sample;
+  const visible=cells.filter(c=>c?.framed && c.surface);
+  if(!visible.length || !Number.isInteger(width) || !Number.isInteger(height) || cells.length!==width*height ||
+    !visible.every(c=>c.weights.length===channels.length && c.weights.every(n=>Number.isInteger(n)&&n>=0&&n<=255)))
+    throw Error('Missing mounted material coverage');
+  const built=visible.filter(c=>c.builtSlot!==null);
+  if(built.some(c=>!c.aligned) || (role==='built-edge' && (!built.length || !use.built)) || (role!=='built-edge' && built.length))
+    throw Error('Need an aligned, authorized built edge or a separate natural control');
+  const natural=visible.filter(c=>c.builtSlot===null && c.weights.reduce((a,b)=>a+b,0)===255);
+  if(!natural.length)throw Error('Missing normalized natural coverage');
+  const weight=(c,slots)=>channels.reduce((n,s,i)=>n+(slots.includes(s.id)?c.weights[i]:0),0)/255;
+  const findings=[], coverage=(region.area||[]).map(a=>{
+    if(!a.slots.every(s=>channels.some(c=>c.id===s)) || !a.share?.every(unit) || a.share.length!==2 || a.share[0]>a.share[1])throw Error('Invalid material area budget');
+    const share=natural.reduce((n,c)=>n+weight(c,a.slots),0)/natural.length;
+    if(share<a.share[0]||share>a.share[1])findings.push({code:'area-share',message:'Mounted natural weight outside the planned area range for slots '+a.slots.join(', ')});
+    return {...a,actual:share};
+  });
+  let mixed=null;
+  const e=region.edge;
+  if(role==='natural-edge' && e) {
+    if(e.transect){
+      const pair=e.slots;
+      if(pair?.length!==2 || !pair.every(group=>group.length&&group.every(s=>channels.some(c=>c.id===s))) || pair[0].some(s=>pair[1].includes(s)) ||
+        !Number.isFinite(e.maxMixed)||e.maxMixed<=0)throw Error('Invalid material transition budget');
+      const [[x0,y0],[x1,y1]]=e.transect.map(p=>p.map((n,i)=>(n-origin[i])/step));
+      const dx=x1-x0,dy=y1-y0,count=Math.max(Math.abs(dx),Math.abs(dy));
+      if (![x0,y0,x1,y1].every(Number.isInteger) || count<2 || count>Math.max(width,height)) throw Error('Transect must follow the mounted sample grid');
+      const line=Array.from({length:count+1},(_,i)=>{
+        const x=Math.round(x0+i*dx/count),y=Math.round(y0+i*dy/count),c=cells[y*width+x];
+        return x>=0&&x<width&&y>=0&&y<height&&c?.framed&&c.surface&&c.builtSlot===null?pair.map(s=>weight(c,s)):null;
+      });
+      if(line.every(p=>p&&p[0]+p[1]>=.75) && line[0][0]>=.8 && line.at(-1)[1]>=.8){
+        let run=0,maxRun=0;
+        for(const [a,b] of line){run=a>=.2&&b>=.2?run+1:0;maxRun=Math.max(maxRun,run);}
+        mixed=maxRun*step*Math.hypot(dx,dy)/count;
+        if(mixed>e.maxMixed)findings.push({code:'wide-blend',message:'Blend exceeds the planned grid budget; compare grain in the albedo and composed frames.'});
+      }else findings.push({code:'transect-unresolved',message:'No continuous visible two-family transect with anchored ends. Do not infer blend width.'});
+    }
+    if(contrast){
+      if(![contrast.original,contrast.ground,contrast.albedo,contrast.atmosphere,e.minContrast,e.keepStock].every(unit))throw Error('Invalid local palette comparison');
+      const limit=Math.max(e.minContrast,e.keepStock*contrast.original);
+      if(contrast.ground<limit||contrast.atmosphere<limit) findings.push({code:'palette-collapse',message:'One matched lit view falls below the local separation budget. Check lighting, haze and material assignments; this does not establish a cause.'});
+    }
+  }
+  return {visible:visible.length,built:built.length,natural:natural.length,coverage,mixed,contrast:contrast||null,findings};
+}
+
 export function validatePatchReview(c, brief) {
   if (
     !c?.design?.trim() ||

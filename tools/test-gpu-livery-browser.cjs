@@ -1,27 +1,17 @@
 // Optional integration test for the WebGPU Army Painter path, in a real browser.
 // It builds the model shader the renderer would build for a painted hull, runs
-// it through Chrome's WebGPU with the same bind group layouts and the same
+// it through Brave's WebGPU with the same bind group layouts and the same
 // per-material palette block, draws quads (plain and instanced) and compares the
 // pixels with sampleLivery() from the shared table. No retail data is used.
-//
-// CHROME=<path to chrome> node tools/test-gpu-livery-browser.cjs
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-
-const CHROME =
-  process.env.CHROME ||
-  [
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium'
-  ].find(f => fs.existsSync(f));
+const { launchBrave } = require('./brave-browser.cjs');
 
 const SIZE = 32;
+const PASS_BYTES = 1536; // Matches the renderer's 256-byte-aligned pass uniforms.
 const C = 0.24; // palette used below; only the shape matters, not the art
 
 const page = (config, ports) => `<!doctype html><meta charset="utf-8"><body><script>
@@ -54,7 +44,7 @@ window.__done = (async () => {
   // draw slot and arena.
   const g0 = device.createBindGroupLayout({
     entries: [
-      { binding: 0, visibility: V, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 1024 } },
+      { binding: 0, visibility: V, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: ${PASS_BYTES} } },
       { binding: 1, visibility: V, texture: { sampleType: 'depth' } },
       { binding: 2, visibility: V, sampler: { type: 'comparison' } },
       { binding: 3, visibility: V, texture: { sampleType: 'float' } },
@@ -82,7 +72,7 @@ window.__done = (async () => {
   const compare = device.createSampler({ compare: 'less', magFilter: 'linear', minFilter: 'linear' });
 
   // Pass: identity view and projection, flat ambient light, no fog, no shadow.
-  const passBuf = device.createBuffer({ size: 1024, usage: UNIFORM });
+  const passBuf = device.createBuffer({ size: ${PASS_BYTES}, usage: UNIFORM });
   const pass = new Float32Array(256);
   pass[0] = pass[5] = pass[10] = pass[15] = 1;
   pass[16] = pass[21] = pass[26] = pass[31] = 1;
@@ -112,7 +102,7 @@ window.__done = (async () => {
   const g0Group = device.createBindGroup({
     layout: g0,
     entries: [
-      { binding: 0, resource: { buffer: passBuf, offset: 0, size: 1024 } },
+      { binding: 0, resource: { buffer: passBuf, offset: 0, size: ${PASS_BYTES} } },
       { binding: 1, resource: depthTex.createView() },
       { binding: 2, resource: compare },
       { binding: 3, resource: fow.createView() },
@@ -161,7 +151,7 @@ window.__done = (async () => {
     return { pipe, g1: materialGroup(gl, layout), stride };
   };
 
-  // Chrome throws on an invalid pipeline; a stock layout without the palette
+  // The browser throws on an invalid pipeline; a stock layout without the palette
   // block still has to validate, and the shadow twin has to compile.
   const stock = pipelines(CONFIG.stock.layout, CONFIG.stock.wgsl, 'stock', false);
   const painted = pipelines(CONFIG.layout, CONFIG.wgsl, 'painted', false);
@@ -255,95 +245,28 @@ window.__done = (async () => {
 })();
 </script></body>`;
 
-const spawnChrome = (file, profile) =>
-  spawn(
-    CHROME,
-    [
-      '--headless=new',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      '--enable-unsafe-swiftshader',
-      '--allow-file-access-from-files',
-      '--remote-debugging-port=0',
-      '--user-data-dir=' + profile,
-      pathToFileURL(file).href
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-
-const wait = ms => new Promise(r => setTimeout(r, ms));
-
-// WebGPU work is asynchronous, so the page cannot be read with --dump-dom. Talk
-// to it over the DevTools protocol instead and await its result promise.
+// Load the generated test page from a secure local origin for WebGPU.
 async function runPage(html) {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu-livery-'));
-  const file = path.join(profile, 'check.html');
-  fs.writeFileSync(file, html);
-  const child = spawnChrome(file, profile);
-  let stderr = '';
-  child.stderr.on('data', d => (stderr += d));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu-livery-'));
+  let browser;
   try {
-    const portFile = path.join(profile, 'DevToolsActivePort');
-    let port = 0;
-    for (let i = 0; i < 300 && !port; i++) {
-      try {
-        port = Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]) || 0;
-      } catch {}
-      if (!port) await wait(100);
-    }
-    assert(port, 'Chrome did not open a DevTools port: ' + stderr.slice(0, 600));
-    let target;
-    for (let i = 0; i < 200 && !target; i++) {
-      const list = await fetch('http://127.0.0.1:' + port + '/json/list')
-        .then(r => r.json())
-        .catch(() => []);
-      target = (list || []).find(t => t.type === 'page' && t.webSocketDebuggerUrl);
-      if (!target) await wait(100);
-    }
-    assert(target, 'Chrome opened no page target: ' + stderr.slice(0, 600));
-    const ws = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((res, rej) => {
-      ws.onopen = res;
-      ws.onerror = err => rej(new Error('devtools socket: ' + err.message));
-    });
-    let id = 0;
-    const send = (method, params) =>
-      new Promise((res, rej) => {
-        const mine = ++id;
-        const onMsg = e => {
-          const m = JSON.parse(e.data);
-          if (m.id !== mine) return;
-          ws.removeEventListener('message', onMsg);
-          if (m.error) rej(new Error(method + ': ' + m.error.message));
-          else res(m.result);
-        };
-        ws.addEventListener('message', onMsg);
-        ws.send(JSON.stringify({ id: mine, method, params }));
-        setTimeout(() => rej(new Error(method + ' timed out')), 180000);
-      });
-    await send('Runtime.enable', {});
-    const run = await send('Runtime.evaluate', {
-      expression: 'window.__done',
-      awaitPromise: true,
-      returnByValue: true
-    });
-    ws.close();
-    if (run.exceptionDetails) throw new Error('page threw: ' + JSON.stringify(run.exceptionDetails).slice(0, 1200));
-    return run.result.value;
+    const file = path.join(dir, 'check.html');
+    fs.writeFileSync(file, html);
+    browser = await launchBrave({ args: ['--enable-unsafe-swiftshader'] });
+    const tab = await browser.newPage();
+    await tab.goto(pathToFileURL(file).href);
+    const result = await tab.waitForFunction(() => window.__done, null, { timeout: 180000 });
+    return await result.jsonValue();
   } finally {
-    child.kill();
     try {
-      fs.rmSync(profile, { recursive: true, force: true });
-    } catch {}
+      await browser?.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 
 (async () => {
-  if (!CHROME) {
-    console.log('SKIP: Chrome not found; set CHROME=<path> to run the WebGPU paint check.');
-    return;
-  }
   const livery = await import(pathToFileURL(path.join(__dirname, '../public/js/livery.js')).href);
   const gpu = await import(pathToFileURL(path.join(__dirname, '../public/js/gpu/livery.js')).href);
   const { env } = await import(pathToFileURL(path.join(__dirname, '../public/js/gpu/env.js')).href);

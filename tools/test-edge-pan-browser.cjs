@@ -1,9 +1,8 @@
-// Chrome + retail-mounted dev server. Real mouse events, no simulated scroll keys.
+// Brave + retail-mounted dev server. Real mouse events, no simulated scroll keys.
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright-core');
+const { launchBrave } = require('./brave-browser.cjs');
 (async () => {
-  const browser = await chromium.launch({
-    ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+  const browser = await launchBrave({
     args: ['--enable-unsafe-swiftshader']
   });
   try {

@@ -165,7 +165,7 @@ const screen = (name, test, spec) =>
     ...spec
   });
 
-import { displayEnergy, energyBloom } from '../sceneenergy.js';
+import { atmosphereDisplay, displayEnergy, energyBloom } from '../sceneenergy.js';
 
 const bright = screen('bright', f => f.includes('uniform float cutoff;'), {
   textures: ['map'],
@@ -242,11 +242,11 @@ const combine = depth => screen(depth ? 'combineAO-' + depth : 'combine', (f,m) 
     ['bloom', 'f'],
     ['haze', 'f'],
     ['glare', 'f'],
-    ['edges', 'f'], ['displayLight','f'],
-    ...(depth ? [['contactParams','v4'],['waterPlane','v4'],['terrainContactMask','f'],['contactMaxSpan','f']] : [])
+    ['edges', 'f'], ['displayLight','f'], ['atmosphere','f'],
+    ...(depth ? [['contactParams','v4'],['waterPlane','v4'],['contactLens','v4'],['contactSun','v4'],['terrainContactMask','f'],['contactMaxSpan','f']] : [])
   ],
   code: () =>
-    screenVS + displayEnergy(true) + (depth ? contactWGSL : '') +
+    screenVS + displayEnergy(true) + atmosphereDisplay(true) + (depth ? contactWGSL : '') +
     `
 const L = vec3f(0.299, 0.587, 0.114);
 fn smoothEdges(uv: vec2f) -> vec3f {
@@ -279,7 +279,9 @@ fn smoothEdges(uv: vec2f) -> vec3f {
     c = base + g * (1.0 - base) + max(c - 1.0, vec3f(0.0)) + max(gl - 1.0, vec3f(0.0)) * D.bloom;
   }
   if (D.glare > 0.0) { c += textureSampleLevel(streakT,streakS,v.vUv,0.0).rgb * D.glare * vec3f(0.72,0.87,1.0); }
-  if(D.displayLight>0.0){c=orbitEncode(select(orbitShoulder(c),c,D.displayLight>1.5));}
+  if (D.displayLight>1.5) { c=orbitEncode(c); }
+  else if (D.displayLight>0.0) { c=orbitEncode(select(orbitShoulder(c),atmosphericSDR(c,1.0),D.atmosphere>0.0)); }
+  else if (D.atmosphere>0.0) { c=orbitEncode(atmosphericSDR(orbitDecode(clamp(c,vec3f(0.0),vec3f(1.0))),0.52)); }
   return vec4f(c, 1.0);
 }`
 });

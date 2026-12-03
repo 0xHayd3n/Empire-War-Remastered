@@ -32,7 +32,7 @@ async function run(browser, relay, kind) {
     }, { relay, name, type: space ? 'space' : instant ? 'instant' : campaign ? 'campaign' : 'land', shooter });
     const page = await ctx.newPage();
     page.setDefaultTimeout(40000);
-    page.on('pageerror', e => errors.push(e.message));
+    page.on('pageerror', e => errors.push(String(e.stack || e.message).split('\n').slice(0, 5).join('\n')));
     await page.goto(base);
     const frame = page.frames().find(f => f.parentFrame() === page.mainFrame());
     const ui = page.frameLocator('#game');
